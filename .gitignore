@@ -1,0 +1,31 @@
+# Gradle
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# Loom / Minecraft run directories
+/run/
+/run-*/
+/logs/
+*.log
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.settings/
+.classpath
+.project
+out/
+bin/
+
+# Local configs and client voice profiles
+/config/
+/voicesorcery/
+*.local.json
+
+# OS
+.DS_Store
+Thumbs.db

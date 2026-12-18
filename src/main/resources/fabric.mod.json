@@ -1,0 +1,27 @@
+{
+	"schemaVersion": 1,
+	"id": "voicesorcery",
+	"version": "${version}",
+	"name": "VoiceSorcery",
+	"description": "Cast player-named spells with your voice or keyboard.",
+	"authors": [
+		"VoiceSorcery"
+	],
+	"license": "CC0-1.0",
+	"icon": "assets/voicesorcery/icon.png",
+	"environment": "*",
+	"entrypoints": {
+		"main": [
+			"dev.voicesorcery.VoiceSorcery"
+		],
+		"client": [
+			"dev.voicesorcery.client.VoiceSorceryClient"
+		]
+	},
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~1.21.11",
+		"java": ">=21",
+		"fabric-api": "*"
+	}
+}
