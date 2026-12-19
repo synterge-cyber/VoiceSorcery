@@ -9,6 +9,11 @@ import java.util.UUID;
 
 import dev.voicesorcery.VoiceSorcery;
 import dev.voicesorcery.balance.WandTier;
+import dev.voicesorcery.program.SpellProgram;
+import dev.voicesorcery.program.SpellProgramBuilder;
+import dev.voicesorcery.program.SpellcraftTemplates;
+import dev.voicesorcery.program.model.ShapeKind;
+import dev.voicesorcery.program.model.TriggerKind;
 import dev.voicesorcery.blueprint.Blueprint;
 import dev.voicesorcery.program.SpellDocument;
 import dev.voicesorcery.program.compile.CompileContext;
@@ -21,7 +26,9 @@ import dev.voicesorcery.progression.PlayerProgress;
 import dev.voicesorcery.progression.ProgressionService;
 import dev.voicesorcery.registry.ModAttachments;
 import dev.voicesorcery.registry.ModItems;
+import dev.voicesorcery.spell.CastMode;
 import dev.voicesorcery.spell.CastService;
+import dev.voicesorcery.spell.CastSource;
 import dev.voicesorcery.spell.FlickProjectile;
 import dev.voicesorcery.word.WordRegistry;
 
@@ -88,6 +95,10 @@ public final class CastStressTest {
 	}
 
 	public static int start(CommandSourceStack source, int seconds, int casterCount) {
+		return start(source, seconds, casterCount, "mixed");
+	}
+
+	public static int start(CommandSourceStack source, int seconds, int casterCount, String scenario) {
 		if (running != null) {
 			source.sendFailure(Component.literal("Cast stress test already running: " + lastStatus));
 			return 0;
@@ -100,10 +111,17 @@ public final class CastStressTest {
 			source.sendFailure(Component.literal("casters must be between 1 and 16"));
 			return 0;
 		}
-		Runner runner = new Runner(source, seconds, casterCount);
+		String resolvedScenario = scenario == null ? "mixed" : scenario.toLowerCase(Locale.ROOT);
+		if (!List.of("mixed", "multi_zone", "beam_heavy", "trigger_heavy").contains(resolvedScenario)) {
+			source.sendFailure(Component.literal(
+					"scenario must be one of mixed, multi_zone, beam_heavy, trigger_heavy"));
+			return 0;
+		}
+		Runner runner = new Runner(source, seconds, casterCount, resolvedScenario);
 		running = runner;
-		lastStatus = "running casters=" + casterCount + " seconds=" + seconds;
-		VoiceSorcery.LOGGER.info("{} START casters={} seconds={}", LOG_PREFIX, casterCount, seconds);
+		lastStatus = "running scenario=" + resolvedScenario + " casters=" + casterCount + " seconds=" + seconds;
+		VoiceSorcery.LOGGER.info("{} START scenario={} casters={} seconds={}",
+				LOG_PREFIX, resolvedScenario, casterCount, seconds);
 		try {
 			runner.setup();
 		} catch (Throwable throwable) {
@@ -135,8 +153,11 @@ public final class CastStressTest {
 		final float yaw;
 		final List<GrimoirePage> pages = new ArrayList<>();
 		final List<CompiledSpell> graphPages = new ArrayList<>();
+		final List<CompiledSpell> shoutGraphPages = new ArrayList<>();
 		int cursor;
 		int graphCursor;
+		int shoutGraphCursor;
+		int shoutCursor;
 
 		CasterState(int index, TestDummyPlayer player, Vec3 home, float yaw) {
 			this.index = index;
@@ -160,6 +181,7 @@ public final class CastStressTest {
 		final CommandSourceStack source;
 		final int seconds;
 		final int casterCount;
+		final String scenario;
 		final int activeTicksTarget;
 		final int totalCaster;
 		final List<CasterState> casters = new ArrayList<>();
@@ -187,13 +209,15 @@ public final class CastStressTest {
 		int maxActiveTriggers;
 		int maxProgramTasks;
 		int graphCasts;
+		int shoutCasts;
 		int entityScanCounter;
 		boolean negativeAetherSeen;
 
-		Runner(CommandSourceStack source, int seconds, int casterCount) {
+		Runner(CommandSourceStack source, int seconds, int casterCount, String scenario) {
 			this.source = source;
 			this.seconds = seconds;
 			this.casterCount = casterCount;
+			this.scenario = scenario;
 			this.activeTicksTarget = seconds * 20;
 			this.totalCaster = seconds * 20;
 			this.tickSamples = new double[activeTicksTarget];
@@ -234,18 +258,29 @@ public final class CastStressTest {
 			originalDayTime = serverLevel.getDayTime();
 			serverLevel.setDayTime(18000L);
 
-			List<Blueprint> blueprints = stressBlueprints();
+			List<Blueprint> blueprints = stressBlueprints(scenario);
 			ServerConfig stressConfig = VoiceSorcery.serverConfig();
 			List<CompiledSpell> graphPrograms = new ArrayList<>();
-			for (String fixtureName : List.of("zone_each_tick", "charge_repeat_beam", "aura_damage_taken",
-					"skyfall_volley", "zone_enter")) {
+			List<CompiledSpell> shoutGraphPrograms = new ArrayList<>();
+			for (String fixtureName : stressFixtureNames(scenario)) {
 				ProgramFixtures.Fixture fixture = ProgramFixtures.findValid(fixtureName).orElse(null);
 				if (fixture != null) {
 					var result = SpellCompiler.compile(fixture.document(),
 							new CompileContext(stressConfig.toBalanceDefaults(), stressConfig, null));
 					if (result.success()) {
-						graphPrograms.add(result.orThrow());
+						addGraphProgram(result.orThrow(), stressConfig, graphPrograms, shoutGraphPrograms);
 					}
+				}
+			}
+			for (String templateId : stressTemplateNames(scenario)) {
+				SpellcraftTemplates.Template template = SpellcraftTemplates.find(templateId);
+				if (template == null) {
+					continue;
+				}
+				var result = SpellCompiler.compile(template.build(),
+						new CompileContext(stressConfig.toBalanceDefaults(), stressConfig, null));
+				if (result.success()) {
+					addGraphProgram(result.orThrow(), stressConfig, graphPrograms, shoutGraphPrograms);
 				}
 			}
 			for (int i = 0; i < casterCount; i++) {
@@ -265,6 +300,7 @@ public final class CastStressTest {
 				player.setAttached(ModAttachments.PLAYER_PROGRESS, new PlayerProgress());
 				CasterState state = new CasterState(i, player, home, yaw);
 				state.graphPages.addAll(graphPrograms);
+				state.shoutGraphPages.addAll(shoutGraphPrograms);
 				for (int p = 0; p < 4; p++) {
 					Blueprint blueprint = blueprints.get((i * 4 + p) % blueprints.size());
 					GrimoirePage page = ProgressionService.debugCreatePage(
@@ -294,8 +330,40 @@ public final class CastStressTest {
 			maxMobs = MOB_COUNT;
 		}
 
-		private List<Blueprint> stressBlueprints() {
-			return List.of(
+		private void addGraphProgram(CompiledSpell compiled, ServerConfig config,
+				List<CompiledSpell> graphPrograms, List<CompiledSpell> shoutGraphPrograms) {
+			graphPrograms.add(compiled);
+			if (dev.voicesorcery.program.compile.ShoutRules.profile(compiled, config, WandTier.ADEPT).supported()) {
+				shoutGraphPrograms.add(compiled);
+			}
+		}
+
+		private List<String> stressFixtureNames(String scenario) {
+			return switch (scenario) {
+				case "multi_zone" -> List.of("zone_each_tick", "zone_enter", "aura_damage_taken",
+						"aura_toll_rime", "sigil_exit_vortex", "skyfall_volley");
+				case "beam_heavy" -> List.of("charge_repeat_beam", "beam_delay_toll",
+						"seeking_flick_shock", "seeking_flick_shock");
+				case "trigger_heavy" -> List.of("zone_enter", "zone_each_tick", "aura_damage_taken",
+						"sigil_exit_vortex", "aura_toll_rime");
+				default -> List.of("zone_each_tick", "charge_repeat_beam", "aura_damage_taken",
+						"skyfall_volley", "zone_enter", "sigil_exit_vortex", "seeking_flick_shock",
+						"aura_toll_rime", "beam_delay_toll");
+			};
+		}
+
+		private List<String> stressTemplateNames(String scenario) {
+			return switch (scenario) {
+				case "multi_zone" -> List.of("vortex_crucible", "frost_trap", "meteor_storm");
+				case "beam_heavy" -> List.of("charged_beam", "seeking_arc", "tempest_cone");
+				case "trigger_heavy" -> List.of("thorn_ward", "frost_trap", "vortex_crucible");
+				default -> List.of("charged_beam", "tempest_cone", "vortex_crucible", "frost_trap",
+						"seeking_arc", "thorn_ward");
+			};
+		}
+
+		private List<Blueprint> stressBlueprints(String scenario) {
+			List<Blueprint> legacy = List.of(
 					Blueprint.forged(WordRegistry.FLICK, WordRegistry.SHOCK, List.of(), 0, 1)
 							.withMutation(MutationRegistry.OVERLOAD),
 					Blueprint.forged(WordRegistry.FLICK, WordRegistry.REND, List.of(), 0, 1)
@@ -324,8 +392,63 @@ public final class CastStressTest {
 							.withMutation(MutationRegistry.CONCUSSION),
 					Blueprint.forged(WordRegistry.BEAM, WordRegistry.QUAKE, List.of(WordRegistry.PIERCE), 0, 0)
 			);
+			List<Blueprint> newForms = List.of(
+					Blueprint.forged(WordRegistry.AURA, WordRegistry.RIME),
+					Blueprint.forged(WordRegistry.AURA, WordRegistry.VORTEX, List.of(), 0, 1)
+							.withMutation(MutationRegistry.COLLAPSE),
+					Blueprint.forged(WordRegistry.ZONE, WordRegistry.VORTEX)
+							.withMutation(MutationRegistry.CRUSH),
+					Blueprint.forged(WordRegistry.ZONE, WordRegistry.QUAKE),
+					Blueprint.forged(WordRegistry.SIGIL, WordRegistry.RIME),
+					Blueprint.forged(WordRegistry.SIGIL, WordRegistry.EMBER),
+					Blueprint.forged(WordRegistry.SKYFALL, WordRegistry.EMBER),
+					Blueprint.forged(WordRegistry.SKYFALL, WordRegistry.REND)
+			);
+			List<Blueprint> beam = List.of(
+					Blueprint.forged(WordRegistry.BEAM, WordRegistry.SHOCK),
+					Blueprint.forged(WordRegistry.BEAM, WordRegistry.EMBER,
+							List.of(WordRegistry.PIERCE), 0, 1),
+					Blueprint.forged(WordRegistry.CONE, WordRegistry.GALE, List.of(), 0, 1),
+					Blueprint.forged(WordRegistry.CONE, WordRegistry.RIME, List.of(), 0, 0),
+					Blueprint.forged(WordRegistry.BEAM, WordRegistry.VORTEX),
+					Blueprint.forged(WordRegistry.BEAM, WordRegistry.QUAKE,
+							List.of(WordRegistry.PIERCE), 0, 0)
+			);
+			List<Blueprint> trigger = List.of(
+					Blueprint.forged(WordRegistry.SIGIL, WordRegistry.RIME),
+					Blueprint.forged(WordRegistry.SIGIL, WordRegistry.VORTEX),
+					Blueprint.forged(WordRegistry.AURA, WordRegistry.RIME),
+					Blueprint.forged(WordRegistry.AURA, WordRegistry.GALE),
+					Blueprint.forged(WordRegistry.ZONE, WordRegistry.EMBER),
+					Blueprint.forged(WordRegistry.ZONE, WordRegistry.VORTEX),
+					Blueprint.forged(WordRegistry.SKYFALL, WordRegistry.SHOCK),
+					Blueprint.forged(WordRegistry.FLICK, WordRegistry.EMBER),
+					Blueprint.forged(WordRegistry.WARD, WordRegistry.RIME),
+					Blueprint.forged(WordRegistry.FLICK, WordRegistry.SHOCK)
+			);
+			return switch (scenario) {
+				case "multi_zone" -> {
+					List<Blueprint> combined = new ArrayList<>(newForms);
+					combined.addAll(legacy);
+					yield List.copyOf(combined);
+				}
+				case "beam_heavy" -> {
+					List<Blueprint> combined = new ArrayList<>(beam);
+					combined.addAll(legacy);
+					yield List.copyOf(combined);
+				}
+				case "trigger_heavy" -> {
+					List<Blueprint> combined = new ArrayList<>(trigger);
+					combined.addAll(new ArrayList<>(newForms));
+					yield List.copyOf(combined);
+				}
+				default -> {
+					List<Blueprint> combined = new ArrayList<>(legacy);
+					combined.addAll(newForms);
+					yield List.copyOf(combined);
+				}
+			};
 		}
-
 		void spawnTarget(TargetState target) {
 			Zombie zombie = new TestZombie(level).disableAiGoals();
 			zombie.setPos(target.home.x, target.home.y, target.home.z);
@@ -406,15 +529,40 @@ public final class CastStressTest {
 				data.setAether(160);
 				data.clearCooldowns();
 				if (service.activeSession(player).isEmpty() && ((activeTicks + state.index) % 2 == 0)) {
-					GrimoirePage page = state.pages.get(state.cursor % state.pages.size());
-					state.cursor++;
-					service.begin(player, page.id());
+					boolean shoutIntent = ((activeTicks + state.index) % 12 == 0);
+					if (shoutIntent && !state.pages.isEmpty()) {
+						GrimoirePage shoutPage = state.pages.get(state.shoutCursor % state.pages.size());
+						state.shoutCursor++;
+						CastService.BeginResult shoutResult = service.begin(player, shoutPage.id(),
+								CastSource.KEYBOARD, CastMode.SHOUT);
+						if (shoutResult.accepted() && shoutResult.session().mode() == CastMode.SHOUT) {
+							shoutCasts++;
+						}
+					} else {
+						GrimoirePage page = state.pages.get(state.cursor % state.pages.size());
+						state.cursor++;
+						service.begin(player, page.id());
+					}
 				}
-				if (!state.graphPages.isEmpty() && ((activeTicks + state.index) % 5 == 0)) {
-					CompiledSpell graph = state.graphPages.get(state.graphCursor % state.graphPages.size());
-					state.graphCursor++;
-					if (service.instances().start(player, graph, WandTier.ADEPT, null, UUID.randomUUID()) != null) {
+				int graphCadence = "beam_heavy".equals(scenario) || "trigger_heavy".equals(scenario) ? 3 : 5;
+				if (!state.graphPages.isEmpty() && ((activeTicks + state.index) % graphCadence == 0)) {
+					boolean shoutGraph = ((activeTicks + state.index) % (graphCadence * 3) == 0)
+							&& !state.shoutGraphPages.isEmpty();
+					CompiledSpell graph;
+					CastMode graphMode = shoutGraph ? CastMode.SHOUT : CastMode.NORMAL;
+					if (shoutGraph) {
+						graph = state.shoutGraphPages.get(state.shoutGraphCursor % state.shoutGraphPages.size());
+						state.shoutGraphCursor++;
+					} else {
+						graph = state.graphPages.get(state.graphCursor % state.graphPages.size());
+						state.graphCursor++;
+					}
+					if (service.instances().start(player, graph, WandTier.ADEPT, null, UUID.randomUUID(),
+							graphMode, null) != null) {
 						graphCasts++;
+						if (shoutGraph) {
+							shoutCasts++;
+						}
 					}
 				}
 				if (data.aether() < 0) {
@@ -619,6 +767,11 @@ public final class CastStressTest {
 			} else {
 				failures.add("stress did not exercise schema-2 graph casts");
 			}
+			if (shoutCasts > 0) {
+				checks++;
+			} else {
+				failures.add("stress did not exercise Shout casts");
+			}
 			CastService.Stats stats = service.stats();
 			if (stats.castsCompleted() > 0 && stats.projectilesSpawned() > 0) {
 				checks++;
@@ -628,16 +781,16 @@ public final class CastStressTest {
 			}
 
 			String metrics = String.format(Locale.ROOT,
-					"casters=%d seconds=%d castsCompleted=%d castsCancelled=%d castsRejected=%d "
+					"scenario=%s casters=%d seconds=%d castsCompleted=%d castsCancelled=%d castsRejected=%d "
 							+ "projectilesSpawned=%d splitChildren=%d maxSessions=%d maxTrackedProjectiles=%d "
 							+ "maxActualProjectiles=%d maxMobs=%d maxActiveStatuses=%d maxPendingPulses=%d mobRespawns=%d "
 							+ "graphCasts=%d maxCastInstances=%d maxPersistentEmitters=%d maxActiveTriggers=%d "
-							+ "maxProgramTasks=%d avgTickMs=%.2f earlyAvgMs=%.2f lateAvgMs=%.2f maxTickMs=%.2f",
-					casterCount, seconds, stats.castsCompleted(), stats.castsCancelled(), stats.castsRejected(),
+							+ "maxProgramTasks=%d shoutCasts=%d avgTickMs=%.2f earlyAvgMs=%.2f lateAvgMs=%.2f maxTickMs=%.2f",
+					scenario, casterCount, seconds, stats.castsCompleted(), stats.castsCancelled(), stats.castsRejected(),
 					stats.projectilesSpawned(), stats.splitChildrenSpawned(), maxSessions, maxTrackedProjectiles,
 					maxActualProjectiles, maxMobs, maxActiveStatuses, maxPendingPulses, totalMobRespawns(),
 					graphCasts, maxCastInstances, maxPersistentEmitters, maxActiveTriggers, maxProgramTasks,
-					avgTick, earlyAvg, lateAvg, maxTick);
+					shoutCasts, avgTick, earlyAvg, lateAvg, maxTick);
 			cleanup();
 			if (!failures.isEmpty()) {
 				String reason = String.join("; ", failures);

@@ -175,7 +175,7 @@ public final class Phase5SelfTest {
 							&& opened.rankCap() == 1
 							&& opened.pages().isEmpty()
 							&& opened.codex().isEmpty()
-							&& opened.research().size() == 11
+							&& opened.research().size() == 16
 							&& opened.upgrade().hasRankOne() == false
 							&& opened.upgrade().canUpgrade() == false);
 
@@ -465,10 +465,10 @@ public final class Phase5SelfTest {
 			caster.getInventory().add(new ItemStack(Items.FLINT, 2));
 			TableSyncS2C ready = TableRequestHandler.buildSync(caster, progress, TableSyncS2C.ActionResult.none());
 			long readyCount = ready.research().stream().filter(TableSyncS2C.ResearchView::canResearch).count();
-			check("research-sync-shows-eleven-recipes-materials-and-readiness",
-					ready.research().size() == 11
-							&& readyCount == 5
-							&& ready.research().stream().filter(TableSyncS2C.ResearchView::parentKnown).count() == 9
+			check("research-sync-shows-sixteen-recipes-materials-and-readiness",
+					ready.research().size() == 16
+							&& readyCount == 6
+							&& ready.research().stream().filter(TableSyncS2C.ResearchView::parentKnown).count() == 13
 							&& ready.research().stream().flatMap(view -> view.materials().stream())
 									.anyMatch(material -> material.itemId().equals("minecraft:lapis_lazuli")
 											&& material.need() == 1 && material.have() == 1)
@@ -568,7 +568,7 @@ public final class Phase5SelfTest {
 							&& ProgressionService.countItem(caster, Items.IRON_INGOT) == 0
 							&& ProgressionService.countItem(caster, Items.GUNPOWDER) == 0
 							&& ProgressionService.countItem(caster, Items.FIRE_CHARGE) == 0
-							&& detonate.research().stream().allMatch(TableSyncS2C.ResearchView::known));
+							&& detonate.research().stream().filter(TableSyncS2C.ResearchView::known).count() == 11);
 
 			caster.setItemSlot(EquipmentSlot.MAINHAND, ModItems.adeptWand());
 			Blueprint multiDraft = Blueprint.forged(WordRegistry.BEAM, WordRegistry.EMBER,

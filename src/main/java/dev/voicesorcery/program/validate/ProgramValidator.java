@@ -350,18 +350,23 @@ public final class ProgramValidator {
 			}
 		}
 		if (ctx.proficiency() != null) {
-			CostPlan costPlan = ProgramCostRules.plan(program.nodes(), balance, config);
-			BudgetUsage usage = ProficiencyRules.compute(program, costPlan, config, ctx.proficiency());
-			if (!usage.withinComplexity()) {
-				add(errors, ProgramError.COMPLEXITY_BUDGET_EXCEEDED,
-						"used=" + usage.complexityUsed() + ",limit=" + usage.complexityLimit(), null);
-			}
-			if (!usage.withinPower()) {
-				add(errors, ProgramError.POWER_BUDGET_EXCEEDED,
-						"used=" + usage.powerUsed() + ",limit=" + usage.powerLimit()
-								+ ",base=" + usage.basePowerLimit()
-								+ ",charge=" + usage.chargeAllowance()
-								+ ",toll=" + usage.tollAllowance(), null);
+			try {
+				CostPlan costPlan = ProgramCostRules.plan(program.nodes(), balance, config);
+				BudgetUsage usage = ProficiencyRules.compute(program, costPlan, config, ctx.proficiency());
+				if (!usage.withinComplexity()) {
+					add(errors, ProgramError.COMPLEXITY_BUDGET_EXCEEDED,
+							"used=" + usage.complexityUsed() + ",limit=" + usage.complexityLimit(), null);
+				}
+				if (!usage.withinPower()) {
+					add(errors, ProgramError.POWER_BUDGET_EXCEEDED,
+							"used=" + usage.powerUsed() + ",limit=" + usage.powerLimit()
+									+ ",base=" + usage.basePowerLimit()
+									+ ",charge=" + usage.chargeAllowance()
+									+ ",toll=" + usage.tollAllowance(), null);
+				}
+			} catch (RuntimeException unpriceable) {
+				// Unknown/wrong-category Words already produced a structured error
+				// above; skip budget scoring instead of throwing out of validation.
 			}
 		}
 

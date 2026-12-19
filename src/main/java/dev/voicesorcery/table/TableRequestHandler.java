@@ -2,6 +2,7 @@ package dev.voicesorcery.table;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import dev.voicesorcery.VoiceSorcery;
 import dev.voicesorcery.balance.BalanceDefaults;
@@ -362,15 +363,25 @@ public final class TableRequestHandler {
 		try {
 			if (SpellShareCode.looksLikeShareCode(raw)) {
 				program = SpellShareCode.decode(raw, serverConfig.caps.maxGraphDocumentChars);
+				canonicalJson = SpellProgramCodec.encodeCanonical(program);
+				signature = SpellSignature.of((SpellDocument) program);
 			} else {
 				if (raw.length() > serverConfig.caps.maxGraphDocumentChars) {
 					throw new IllegalArgumentException("document exceeds maxGraphDocumentChars");
 				}
 				SpellProgram decoded = SpellProgramCodec.decode(raw);
-				program = ProgramCanonicalizer.canonicalize(decoded);
+				program = decoded;
+				try {
+					program = ProgramCanonicalizer.canonicalize(decoded);
+					canonicalJson = SpellProgramCodec.encodeCanonical(program);
+					signature = SpellSignature.of((SpellDocument) program);
+				} catch (RuntimeException canonicalFailure) {
+					// Leave the decoded draft for ProgramValidator so invalid topology
+					// (orphans, cycles, multiple parents) reports structured errors.
+					canonicalJson = "";
+					signature = "";
+				}
 			}
-			canonicalJson = SpellProgramCodec.encodeCanonical(program);
-			signature = SpellSignature.of((SpellDocument) program);
 		} catch (RuntimeException exception) {
 			documentOk = false;
 			program = null;
@@ -395,9 +406,21 @@ public final class TableRequestHandler {
 					: ProgressionService.FIRST_INSCRIPTION_PAPER;
 			inscriptionAether = knownSignature ? 0 : ProgressionService.FIRST_INSCRIPTION_AETHER;
 			ProficiencyProfile profile = ProficiencyService.profile(player, heldTier, progress, serverConfig);
-			CostPlan costPlan = ProgramCostRules.plan(program.nodes(), balance, serverConfig);
-			BudgetUsage usage = ProficiencyRules.compute(program, costPlan, serverConfig, profile);
-			String requiredTier = ProgressionService.requiredTier(program, costPlan, serverConfig);
+			CostPlan costPlan = null;
+			BudgetUsage usage = null;
+			String requiredTier = "";
+			try {
+				costPlan = ProgramCostRules.plan(program.nodes(), balance, serverConfig);
+				usage = ProficiencyRules.compute(program, costPlan, serverConfig, profile);
+				requiredTier = ProgressionService.requiredTier(program, costPlan, serverConfig);
+			} catch (RuntimeException invalidGraph) {
+				// Invalid/unknown words fail during pricing; validator below reports the
+				// structured error codes while preview fields stay safely zeroed.
+			}
+			if (usage == null) {
+				usage = new BudgetUsage(0, profile.complexityBudget(), 0, profile.powerBudget(),
+						profile.powerBudget(), 0, 0, true, true, Map.of());
+			}
 			ProgramValidator.ValidationContext validationContext = new ProgramValidator.ValidationContext(
 					balance, serverConfig, (double) player.getMaxHealth(), (double) player.getHealth())
 					.withBudget(profile, progress.knownWords());
@@ -431,7 +454,7 @@ public final class TableRequestHandler {
 			}
 			CompiledSpell compiled = compiledResult.compiled();
 			boolean weightOk = true;
-			int weight = costPlan.weight();
+			int weight = costPlan == null ? 0 : costPlan.weight();
 			if (compiled != null) {
 				weight = compiled.costPlan().weight();
 				weightOk = weight <= balance.caps(heldTier).weightCap();
@@ -454,7 +477,7 @@ public final class TableRequestHandler {
 			boolean canInscribe = compiledResult.success() && weightOk && ownershipOk && complexityOk
 					&& powerOk && tierRankOk && tierOk && sessionValid && nameError.isEmpty() && affordable
 					&& !progress.isBlocked() && progress.firstAttunementComplete();
-			if (compiled != null && compiledResult.success()) {
+			if (compiled != null && compiledResult.success() && tierOk) {
 				CostModel.Preview stats = new CostModel(balance).preview(compiled);
 				CostModel.Preview voiceStats = CastTuning.effective(stats, CastSource.VOICE,
 						serverConfig.voice.bonusEnabled, serverConfig.voice.channelMultiplier,

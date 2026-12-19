@@ -199,10 +199,7 @@ public final class CastInstanceService {
 		try {
 			if (executionSpell.isLegacyBlueprint()) {
 				executeLegacy(instance, context);
-				if (instance.active()) {
-					instance.setState(CastInstance.State.COMPLETED);
-					removeInstance(instance);
-				}
+				completeIfIdle(instance);
 			} else {
 				CompiledOpExecutor.execute(this, context, executionSpell.entryOp());
 				completeIfIdle(instance);

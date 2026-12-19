@@ -130,13 +130,13 @@ public final class SpellcraftTemplates {
 	private static SpellProgram meteorStorm() {
 		EmitterNode zone = emitter("zone", EmitterKind.ZONE, 0.0, 1, 8, 1.0, 8.0, 0.0, 0.0,
 				1, 0.0, 0.0, 0.0, 3.0, 0.0, 0, 0, 0.0, 0, 0.0, false);
-		ShapeNode zoneShape = new ShapeNode("zone_shape", ShapeKind.ZONE, 3.0, 8.0, 0.0, 0.0, 0.0, "aim");
-		TimingNode persist = new TimingNode("persist", TimingKind.PERSIST, 0, 60, 20, 1);
+		ShapeNode zoneShape = new ShapeNode("zone_shape", ShapeKind.POINT, 3.0, 8.0, 0.0, 0.0, 0.0, "aim");
+		TimingNode persist = new TimingNode("persist", TimingKind.PERSIST, 0, 20, 20, 1);
 		TriggerNode periodic = new TriggerNode("volley_tick", TriggerKind.EACH_TICK, 2, 0, 0.0);
 		TimingNode repeat = new TimingNode("volley_repeat", TimingKind.REPEAT, 0, 0, 10, 1);
 		EmitterNode skyfall = emitter("skyfall", EmitterKind.SKYFALL, 0.0, 1, 2, 1.0, 12.0, 0.0, 0.0,
 				3, 2.0, 10.0, 0.0, 2.0, 0.0, 0, 0, 0.0, 0, 0.0, false);
-		ShapeNode impactShape = new ShapeNode("impact_shape", ShapeKind.SPHERE, 2.0, 0.0, 0.0, 0.0, 0.0, "aim");
+		ShapeNode impactShape = new ShapeNode("impact_shape", ShapeKind.POINT, 2.0, 0.0, 0.0, 0.0, 0.0, "aim");
 		EffectNode ember = new EffectNode("ember", WordRegistry.EMBER, null, 1.0, true);
 		CostNode toll = new CostNode("cost_aether", CostKind.AETHER, 4.0);
 		List<ProgramNode> nodes = List.of(zone, zoneShape, persist, periodic, repeat, skyfall, impactShape, ember, toll);
@@ -184,7 +184,7 @@ public final class SpellcraftTemplates {
 	private static SpellProgram frostTrap() {
 		EmitterNode sigil = emitter("sigil", EmitterKind.SIGIL, 0.0, 1, 2, 1.0, 16.0, 0.0, 0.0,
 				1, 0.0, 0.0, 0.0, 2.5, 0.0, 0, 0, 0.0, 0, 0.0, false);
-		ShapeNode zone = new ShapeNode("zone", ShapeKind.ZONE, 2.5, 16.0, 0.0, 0.0, 0.0, "aim");
+		ShapeNode zone = new ShapeNode("zone", ShapeKind.POINT, 2.5, 16.0, 0.0, 0.0, 0.0, "aim");
 		TimingNode arm = new TimingNode("arm_delay", TimingKind.DELAY, 20, 0, 0, 1);
 		TimingNode persist = new TimingNode("persist", TimingKind.PERSIST, 0, 60, 20, 1);
 		TriggerNode entry = new TriggerNode("entry", TriggerKind.ON_ENTER, 1, 0, 0.0);
@@ -201,11 +201,11 @@ public final class SpellcraftTemplates {
 	private static SpellProgram vortexCrucible() {
 		EmitterNode zone = emitter("zone", EmitterKind.ZONE, 0.0, 1, 2, 1.0, 8.0, 0.0, 0.0,
 				1, 0.0, 0.0, 0.0, 3.5, 0.0, 0, 0, 0.0, 0, 0.0, false);
-		ShapeNode shape = new ShapeNode("zone_shape", ShapeKind.ZONE, 3.5, 8.0, 0.0, 0.0, 0.0, "aim");
-		TimingNode persist = new TimingNode("persist", TimingKind.PERSIST, 0, 40, 20, 1);
+		ShapeNode shape = new ShapeNode("zone_shape", ShapeKind.POINT, 3.5, 8.0, 0.0, 0.0, 0.0, "aim");
+		TimingNode persist = new TimingNode("persist", TimingKind.PERSIST, 0, 20, 20, 1);
 		TimingNode repeat = new TimingNode("pulse_repeat", TimingKind.REPEAT, 0, 0, 20, 1);
 		TriggerNode tick = new TriggerNode("crucible_tick", TriggerKind.EACH_TICK, 2, 0, 0.0);
-		EffectNode vortex = new EffectNode("vortex", WordRegistry.VORTEX, MutationRegistry.CRUSH, 1.0, true);
+		EffectNode vortex = new EffectNode("vortex", WordRegistry.VORTEX, null, 1.0, true);
 		EffectNode quake = new EffectNode("quake", WordRegistry.QUAKE, null, 0.6, false);
 		return new SpellProgram(SpellProgram.CURRENT_SCHEMA, "zone",
 				List.of(zone, shape, persist, repeat, tick, vortex, quake), List.of(

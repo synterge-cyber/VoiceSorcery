@@ -273,6 +273,8 @@ public final class DebugCommands {
 										WandTier tier;
 										if (tierValue.equals("adept")) {
 											tier = WandTier.ADEPT;
+										} else if (tierValue.equals("masters")) {
+											tier = WandTier.MASTERS;
 										} else if (tierValue.equals("apprentice")) {
 											tier = WandTier.APPRENTICE;
 										} else {
@@ -406,6 +408,10 @@ public final class DebugCommands {
 									.executes(context -> dev.voicesorcery.debug.Phase10SelfTest.start(context.getSource()))
 									.then(Commands.literal("status").executes(context ->
 											dev.voicesorcery.debug.Phase10SelfTest.status(context.getSource()))))
+							.then(Commands.literal("phase11selftest")
+									.executes(context -> dev.voicesorcery.debug.Phase11SelfTest.start(context.getSource()))
+									.then(Commands.literal("status").executes(context ->
+											dev.voicesorcery.debug.Phase11SelfTest.status(context.getSource()))))
 							.then(programCommand())
 							.then(stressCommand())));
 		});
@@ -425,6 +431,54 @@ public final class DebugCommands {
 					context.getSource().sendSuccess(() -> Component.literal(text), false);
 					return 1;
 				}))
+				.then(Commands.literal("templates").executes(context -> {
+					if (!debugEnabled(context.getSource())) {
+						return 0;
+					}
+					StringBuilder builder = new StringBuilder("Spellcraft templates:");
+					for (dev.voicesorcery.program.SpellcraftTemplates.Template template
+							: dev.voicesorcery.program.SpellcraftTemplates.all()) {
+						builder.append(' ').append(template.id());
+					}
+					String text = builder.toString();
+					context.getSource().sendSuccess(() -> Component.literal(text), false);
+					return 1;
+				}))
+				.then(Commands.literal("template")
+						.then(Commands.argument("id", StringArgumentType.word()).executes(context -> {
+							if (!debugEnabled(context.getSource())) {
+								return 0;
+							}
+							String id = StringArgumentType.getString(context, "id");
+							dev.voicesorcery.program.SpellcraftTemplates.Template template =
+									dev.voicesorcery.program.SpellcraftTemplates.find(id);
+							if (template == null) {
+								context.getSource().sendFailure(Component.literal("Unknown template: " + id));
+								return 0;
+							}
+							ServerConfig config = VoiceSorcery.serverConfig();
+							var program = template.build();
+							var validation = dev.voicesorcery.program.validate.ProgramValidator.validate(program,
+									new dev.voicesorcery.program.validate.ProgramValidator.ValidationContext(config)
+											.withBudget(dev.voicesorcery.progression.ProficiencyService.profile(
+													WandTier.MASTERS,
+													config.balance.researchComplexityBonusMax,
+													config.balance.completedPagePowerBonusMax, config),
+													WordRegistry.allIds()));
+							var plan = dev.voicesorcery.program.compile.ProgramCostRules.plan(program.nodes(),
+									config.toBalanceDefaults(), config);
+							String required = dev.voicesorcery.progression.ProgressionService.requiredTier(
+									program, plan, config);
+							String share = dev.voicesorcery.progression.ProgressionService.safeShareCode(program);
+							String text = "template " + template.id() + " valid=" + validation.valid()
+									+ " requiredTier=" + required + " shareCode=" + share.length() + " chars";
+							if (validation.valid()) {
+								context.getSource().sendSuccess(() -> Component.literal(text), false);
+								return 1;
+							}
+							context.getSource().sendFailure(Component.literal(text + " errors=" + validation.errors()));
+							return 0;
+						})))
 				.then(Commands.literal("inspect")
 						.then(Commands.argument("fixture", StringArgumentType.word()).executes(context -> {
 							if (!debugEnabled(context.getSource())) {
@@ -515,6 +569,8 @@ public final class DebugCommands {
 		if (tierName != null) {
 			if (tierName.equalsIgnoreCase("adept")) {
 				tier = WandTier.ADEPT;
+			} else if (tierName.equalsIgnoreCase("masters")) {
+				tier = WandTier.MASTERS;
 			} else if (!tierName.equalsIgnoreCase("apprentice")) {
 				source.sendFailure(Component.literal("Unknown wand tier: " + tierName));
 				return 0;
@@ -564,7 +620,13 @@ public final class DebugCommands {
 								.executes(context -> dev.voicesorcery.debug.CastStressTest.start(
 										context.getSource(),
 										IntegerArgumentType.getInteger(context, "seconds"),
-										IntegerArgumentType.getInteger(context, "casters")))));
+										IntegerArgumentType.getInteger(context, "casters")))
+								.then(Commands.argument("scenario", StringArgumentType.word())
+										.executes(context -> dev.voicesorcery.debug.CastStressTest.start(
+												context.getSource(),
+												IntegerArgumentType.getInteger(context, "seconds"),
+												IntegerArgumentType.getInteger(context, "casters"),
+												StringArgumentType.getString(context, "scenario"))))));
 	}
 
 	private static boolean debugEnabled(CommandSourceStack source) {

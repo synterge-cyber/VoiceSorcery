@@ -109,6 +109,33 @@ public final class ProgramFixtures {
 						.cost(Cost.aether(5))
 						.cost(Cost.cooldown(10))
 						.build());
+		register("sigil_exit_vortex", "SIGIL trap with PERSIST expiry and ON_EXIT Vortex",
+				SpellProgramBuilder.program()
+						.entryEmitter(Kind.SIGIL)
+						.shape(ShapeKind.ZONE)
+						.select("sigil")
+						.timing(Timing.persist(60, 10))
+						.select("sigil")
+						.trigger(TriggerKind.ON_EXIT, 2)
+						.effect(WordRegistry.VORTEX)
+						.build());
+		register("seeking_flick_shock", "PROJECTILE SEEK lock with chain-jump parameters and Shock",
+				SpellProgramBuilder.program()
+						.entryEmitter(Kind.PROJECTILE)
+						.withParam("projectile", "chainJumps", 2)
+						.shape(ShapeKind.SEEK)
+						.effect(WordRegistry.SHOCK)
+						.build());
+		register("aura_toll_rime", "owner AURA PERSIST EACH_TICK Rime with health toll",
+				SpellProgramBuilder.program()
+						.entryEmitter(Kind.AURA)
+						.shape(ShapeKind.SELF)
+						.timing(Timing.persist(80, 20))
+						.select("aura")
+						.trigger(TriggerKind.EACH_TICK, 2)
+						.effect(WordRegistry.RIME)
+						.cost(Cost.healthToll(1.0))
+						.build());
 
 		registerInvalid("invalid_repeat_interval", "REPEAT with zero interval",
 				SpellProgramBuilder.program()
@@ -141,6 +168,19 @@ public final class ProgramFixtures {
 						.entryEmitter(Kind.BEAM)
 						.effect(WordRegistry.EMBER)
 						.cost(Cost.healthToll(50.0))
+						.build());
+		registerInvalid("invalid_enter_on_aura", "ON_ENTER on an Aura source",
+				SpellProgramBuilder.program()
+						.entryEmitter(Kind.AURA)
+						.shape(ShapeKind.SELF)
+						.trigger(TriggerKind.ON_ENTER, 1)
+						.effect(WordRegistry.RIME)
+						.build());
+		registerInvalid("invalid_seek_teleport", "SEEK shape on a TELEPORT emitter",
+				SpellProgramBuilder.program()
+						.entryEmitter(Kind.TELEPORT)
+						.shape(ShapeKind.SEEK)
+						.effect(WordRegistry.GALE)
 						.build());
 	}
 

@@ -4,8 +4,9 @@
 Requires a JDK 25 in JAVA_HOME (or at ~/.local/jdk25) because Fabric Loom 1.19
 uses a JDK 25 Gradle JVM. The script temporarily enables RCON in the ignored
 run/server.properties, runs /voicesorcery debug stress <seconds> <casters>
-through RCON, waits for its PASS/FAIL result, stops the server, and restores
-the properties file.
+[scenario] through RCON, waits for its PASS/FAIL result, stops the server, and
+restores the properties file. Scenarios are mixed (default), multi_zone,
+beam_heavy, and trigger_heavy.
 
 Defaults are 30 seconds and 8 casters for a quick automated gate; use
 `python3 scripts/phase7-stress.py 900 8` for the full 15-minute soak and
@@ -188,16 +189,31 @@ def main() -> int:
     args = sys.argv[1:]
     spark = "--spark" in args
     args = [arg for arg in args if arg != "--spark"]
+    scenario = "mixed"
+    if "--scenario" in args:
+        index = args.index("--scenario")
+        if index + 1 >= len(args):
+            log("usage: phase7-stress.py [seconds casters] [--scenario mixed|multi_zone|beam_heavy|trigger_heavy]")
+            return 2
+        scenario = args[index + 1].lower()
+        del args[index:index + 2]
+    for value in list(args):
+        if value.startswith("--scenario="):
+            scenario = value.split("=", 1)[1].lower()
+            args.remove(value)
+    if scenario not in ("mixed", "multi_zone", "beam_heavy", "trigger_heavy"):
+        log("scenario must be one of mixed, multi_zone, beam_heavy, trigger_heavy")
+        return 2
     if len(args) == 0:
         seconds, casters = 30, 8
     elif len(args) == 2:
         try:
             seconds, casters = int(args[0]), int(args[1])
         except ValueError:
-            log("usage: phase7-stress.py [seconds casters]")
+            log("usage: phase7-stress.py [seconds casters] [--scenario mixed|multi_zone|beam_heavy|trigger_heavy]")
             return 2
     else:
-        log("usage: phase7-stress.py [seconds casters]")
+        log("usage: phase7-stress.py [seconds casters] [--scenario mixed|multi_zone|beam_heavy|trigger_heavy]")
         return 2
     if not (5 <= seconds <= 900) or not (1 <= casters <= 16):
         log("seconds must be 5-900 and casters must be 1-16")
@@ -240,7 +256,7 @@ def main() -> int:
                 stdout=log_handle,
                 stderr=subprocess.STDOUT,
             )
-            log(f"starting dedicated server for stress test ({seconds}s, {casters} casters)")
+            log(f"starting dedicated server for stress test (scenario={scenario}, {seconds}s, {casters} casters)")
             wait_for_server(process)
             rcon = connect_rcon()
             if spark:
@@ -248,7 +264,7 @@ def main() -> int:
                 spark_start = rcon.command(f"spark profiler start --timeout {seconds + 180}")
                 log(spark_start.strip() or "(no spark start response)")
             log("server ready; starting cast stress test")
-            started = rcon.command(f"voicesorcery debug stress {seconds} {casters}")
+            started = rcon.command(f"voicesorcery debug stress {seconds} {casters} {scenario}")
             log(started.strip() or "(no start response)")
 
             deadline = time.time() + seconds + 300.0
@@ -287,7 +303,9 @@ def main() -> int:
                 raise RuntimeError("could not read the PASS check count from the log")
             if "graphCasts=0" in log_text or "maxCastInstances=" not in log_text:
                 raise RuntimeError("stress log did not report schema-2 graph cast activity")
-            log(f"PASS: dedicated-server Phase 7 cast stress test passed {checks.group(1)} checks")
+            if "shoutCasts=0" in log_text or f"scenario={scenario}" not in log_text:
+                raise RuntimeError("stress log did not report Shout/scenario activity")
+            log(f"PASS: dedicated-server Phase 7 cast stress test ({scenario}) passed {checks.group(1)} checks")
             log("  graph/legacy stress metrics present; zero-leak checks enforced by PASS marker")
             result = 0
     except Exception as exception:  # noqa: BLE001

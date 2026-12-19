@@ -8,6 +8,7 @@ import dev.voicesorcery.debug.Phase6SelfTest;
 import dev.voicesorcery.debug.Phase8SelfTest;
 import dev.voicesorcery.debug.Phase9SelfTest;
 import dev.voicesorcery.debug.Phase10SelfTest;
+import dev.voicesorcery.debug.Phase11SelfTest;
 import dev.voicesorcery.network.ModNetworking;
 import dev.voicesorcery.progression.ProgressionService;
 import dev.voicesorcery.registry.ModBlocks;
@@ -69,6 +70,7 @@ public class VoiceSorcery implements ModInitializer {
 		Phase8SelfTest.register();
 		Phase9SelfTest.register();
 		Phase10SelfTest.register();
+		Phase11SelfTest.register();
 		CastStressTest.register();
 		DebugCommands.register();
 	}

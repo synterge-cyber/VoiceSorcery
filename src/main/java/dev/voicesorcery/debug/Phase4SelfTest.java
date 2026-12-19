@@ -234,8 +234,8 @@ public final class Phase4SelfTest {
 							&& progress.knownWords().size() == 9
 							&& ProgressionService.countItem(caster, Items.IRON_INGOT) == 0
 							&& ProgressionService.countItem(caster, Items.FLINT) == 0);
-			check("research-defaults-expose-eleven-recipes",
-					ResearchService.recipes().size() == 11);
+			check("research-defaults-expose-sixteen-recipes",
+					ResearchService.recipes().size() == 16);
 			caster.getInventory().add(new ItemStack(Items.SPYGLASS, 1));
 			caster.getInventory().add(new ItemStack(Items.PRISMARINE_CRYSTALS, 2));
 			caster.getInventory().add(new ItemStack(Items.WIND_CHARGE, 1));
