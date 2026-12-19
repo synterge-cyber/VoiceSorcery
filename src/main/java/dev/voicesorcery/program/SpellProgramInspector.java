@@ -123,7 +123,7 @@ public final class SpellProgramInspector {
 							"document is null", null)),
 					List.of(), ProgramLimits.from(config),
 					new CostPlan(0, 0, 0, 0), new ProgramPreview(0, 0.0, 0.0, 0.0, 0, 0, 0, 0, 0, 0, 0, 0,
-							java.util.Map.of(), true),
+							java.util.Map.of(), true, null),
 					dev.voicesorcery.program.model.ProgramCapabilities.capabilityReport(), false, false);
 		}
 		SpellProgram program;
@@ -166,7 +166,7 @@ public final class SpellProgramInspector {
 		}
 		CostPlan cost = compiled == null ? new CostPlan(0, 0, 0, 0) : compiled.costPlan();
 		ProgramPreview preview = compiled == null
-				? new ProgramPreview(0, 0.0, 0.0, 0.0, 0, 0, 0, 0, 0, 0, 0, 0, java.util.Map.of(), false)
+				? new ProgramPreview(0, 0.0, 0.0, 0.0, 0, 0, 0, 0, 0, 0, 0, 0, java.util.Map.of(), false, null)
 				: ProgramPreview.compute(compiled, config, tier);
 		return new Inspection(
 				document.schema(),

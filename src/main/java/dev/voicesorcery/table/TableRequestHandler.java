@@ -341,15 +341,27 @@ public final class TableRequestHandler {
 	}
 
 	public static TableSyncS2C handleUpgrade(ServerPlayer player) {
+		return handleUpgrade(player, dev.voicesorcery.network.WandUpgradeC2S.Target.ADEPT);
+	}
+
+	public static TableSyncS2C handleUpgrade(ServerPlayer player,
+			dev.voicesorcery.network.WandUpgradeC2S.Target target) {
 		if (player == null) {
 			return null;
 		}
+		dev.voicesorcery.network.WandUpgradeC2S.Target resolved = target == null
+				? dev.voicesorcery.network.WandUpgradeC2S.Target.ADEPT : target;
+		String action = resolved == dev.voicesorcery.network.WandUpgradeC2S.Target.MASTERS
+				? "upgrade_masters" : "upgrade";
 		PlayerProgress progress = ProgressionService.progress(player);
 		TableSyncS2C.ActionResult result;
 		if (!TableSessionManager.isBound(player)) {
-			result = new TableSyncS2C.ActionResult("upgrade", false, "table_unbound", "", "", "", false);
+			result = new TableSyncS2C.ActionResult(action, false, "table_unbound", "", "", "", false);
 		} else {
-			result = toActionResult("upgrade", ProgressionService.upgradeToAdept(player));
+			ProgressionService.Result serviceResult = resolved == dev.voicesorcery.network.WandUpgradeC2S.Target.MASTERS
+					? ProgressionService.upgradeToMasters(player)
+					: ProgressionService.upgradeToAdept(player);
+			result = toActionResult(action, serviceResult);
 		}
 		TableSyncS2C sync = buildSync(player, progress, result);
 		send(player, sync);
@@ -505,32 +517,46 @@ public final class TableRequestHandler {
 			));
 		}
 
-		boolean alreadyAdept = heldTier == WandTier.ADEPT;
+		boolean alreadyMasters = heldTier == WandTier.MASTERS;
+		boolean alreadyAdept = heldTier == WandTier.ADEPT || alreadyMasters;
 		boolean hasRankOne = progress.pages().values().stream().anyMatch(page -> page.rank() >= 1);
+		boolean hasDeed = progress.pages().values().stream().anyMatch(GrimoirePage::hasCompletedTrialRequirement);
 		List<TableSyncS2C.MaterialView> upgradeMaterials = new ArrayList<>();
 		boolean upgradeMaterialsPresent = true;
-		List<ItemCost> upgradeCosts = List.of(
-				new ItemCost(ModItems.APPRENTICE_WAND, 1),
-				new ItemCost(Items.GOLD_INGOT, 1),
-				new ItemCost(Items.LAPIS_BLOCK, 1),
-				new ItemCost(Items.AMETHYST_CLUSTER, 1)
-		);
-		for (ItemCost cost : upgradeCosts) {
+		for (ItemCost cost : ProgressionService.adeptUpgradeCosts()) {
 			int have = player == null ? 0 : ProgressionService.countItem(player, cost.item());
 			if (have < cost.count()) {
 				upgradeMaterialsPresent = false;
 			}
 			upgradeMaterials.add(new TableSyncS2C.MaterialView(itemId(cost.item()), cost.count(), have));
 		}
+		List<TableSyncS2C.MaterialView> mastersMaterials = new ArrayList<>();
+		boolean mastersMaterialsPresent = true;
+		for (ItemCost cost : ProgressionService.mastersUpgradeCosts()) {
+			int have = player == null ? 0 : ProgressionService.countItem(player, cost.item());
+			if (have < cost.count()) {
+				mastersMaterialsPresent = false;
+			}
+			mastersMaterials.add(new TableSyncS2C.MaterialView(itemId(cost.item()), cost.count(), have));
+		}
 		boolean canUpgrade = !progress.isBlocked()
-				&& !alreadyAdept
+				&& heldTier != WandTier.ADEPT
+				&& heldTier != WandTier.MASTERS
 				&& hasRankOne
 				&& upgradeMaterialsPresent;
+		boolean canUpgradeMasters = !progress.isBlocked()
+				&& heldTier == WandTier.ADEPT
+				&& hasDeed
+				&& mastersMaterialsPresent;
 		TableSyncS2C.UpgradeView upgrade = new TableSyncS2C.UpgradeView(
 				alreadyAdept,
 				hasRankOne,
 				upgradeMaterials,
-				canUpgrade
+				canUpgrade,
+				alreadyMasters,
+				hasDeed,
+				mastersMaterials,
+				canUpgradeMasters
 		);
 
 		return new TableSyncS2C(

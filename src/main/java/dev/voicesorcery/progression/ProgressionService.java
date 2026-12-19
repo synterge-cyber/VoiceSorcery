@@ -437,6 +437,22 @@ public final class ProgressionService {
 		return success("unattuned_page", pageId.toString());
 	}
 
+	public static List<ItemCost> adeptUpgradeCosts() {
+		return List.of(
+				new ItemCost(ModItems.APPRENTICE_WAND, 1),
+				new ItemCost(Items.GOLD_INGOT, 1),
+				new ItemCost(Items.LAPIS_BLOCK, 1),
+				new ItemCost(Items.AMETHYST_CLUSTER, 1)
+		);
+	}
+
+	public static List<ItemCost> mastersUpgradeCosts() {
+		return List.of(
+				new ItemCost(Items.NETHER_STAR, 1),
+				new ItemCost(Items.ENDER_EYE, 2)
+		);
+	}
+
 	public static Result upgradeToAdept(ServerPlayer player) {
 		if (player == null) {
 			return failure("player_required");
@@ -448,16 +464,14 @@ public final class ProgressionService {
 		if (ModItems.tierOf(player.getMainHandItem()).orElse(null) == WandTier.ADEPT) {
 			return failure("already_adept");
 		}
+		if (ModItems.tierOf(player.getMainHandItem()).orElse(null) == WandTier.MASTERS) {
+			return failure("already_masters");
+		}
 		boolean hasRankOne = progress.pages().values().stream().anyMatch(page -> page.rank() >= 1);
 		if (!hasRankOne) {
 			return failure("rank1_page_required");
 		}
-		List<ItemCost> costs = List.of(
-				new ItemCost(ModItems.APPRENTICE_WAND, 1),
-				new ItemCost(Items.GOLD_INGOT, 1),
-				new ItemCost(Items.LAPIS_BLOCK, 1),
-				new ItemCost(Items.AMETHYST_CLUSTER, 1)
-		);
+		List<ItemCost> costs = adeptUpgradeCosts();
 		if (!hasItems(player, costs)) {
 			return failure("insufficient_materials");
 		}
@@ -470,6 +484,42 @@ public final class ProgressionService {
 		}
 		sync(player);
 		return success("upgraded", WandTier.ADEPT.id());
+	}
+
+	/**
+	 * Deterministic Master's Wand upgrade: requires the Adept's Wand in the main
+	 * hand, an owned page with the completed-trial deed, and fixed materials.
+	 * All checks happen before any mutation; failure leaves state untouched.
+	 */
+	public static Result upgradeToMasters(ServerPlayer player) {
+		if (player == null) {
+			return failure("player_required");
+		}
+		PlayerProgress progress = progress(player);
+		if (progress.isBlocked()) {
+			return failure("progress_unavailable");
+		}
+		WandTier held = ModItems.tierOf(player.getMainHandItem()).orElse(null);
+		if (held == WandTier.MASTERS) {
+			return failure("already_masters");
+		}
+		if (held != WandTier.ADEPT) {
+			return failure("not_adept");
+		}
+		boolean hasDeed = progress.pages().values().stream()
+				.anyMatch(GrimoirePage::hasCompletedTrialRequirement);
+		if (!hasDeed) {
+			return failure("deed_required");
+		}
+		List<ItemCost> costs = mastersUpgradeCosts();
+		if (!hasItems(player, costs)) {
+			return failure("insufficient_materials");
+		}
+		// Atomic: all checks passed; consume materials and replace the main-hand wand.
+		consumeItems(player, costs);
+		player.setItemSlot(EquipmentSlot.MAINHAND, ModItems.mastersWand());
+		sync(player);
+		return success("upgraded_masters", WandTier.MASTERS.id());
 	}
 
 	public static Result renamePage(ServerPlayer player, UUID pageId, String rawName) {

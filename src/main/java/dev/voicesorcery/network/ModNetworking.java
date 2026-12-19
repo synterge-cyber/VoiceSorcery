@@ -19,6 +19,7 @@ public final class ModNetworking {
 		PayloadTypeRegistry.playC2S().register(PageActionC2S.TYPE, PageActionC2S.STREAM_CODEC);
 		PayloadTypeRegistry.playC2S().register(ResearchC2S.TYPE, ResearchC2S.STREAM_CODEC);
 		PayloadTypeRegistry.playC2S().register(TableUpgradeC2S.TYPE, TableUpgradeC2S.STREAM_CODEC);
+		PayloadTypeRegistry.playC2S().register(WandUpgradeC2S.TYPE, WandUpgradeC2S.STREAM_CODEC);
 		PayloadTypeRegistry.playC2S().register(VoiceAudioC2S.TYPE, VoiceAudioC2S.STREAM_CODEC);
 		PayloadTypeRegistry.playC2S().register(VoiceAliasC2S.TYPE, VoiceAliasC2S.STREAM_CODEC);
 		PayloadTypeRegistry.playS2C().register(CastSyncS2C.TYPE, CastSyncS2C.STREAM_CODEC);
@@ -58,6 +59,10 @@ public final class ModNetworking {
 		});
 		ServerPlayNetworking.registerGlobalReceiver(TableUpgradeC2S.TYPE, (payload, context) -> {
 			guard("table_upgrade", context.player(), () -> TableRequestHandler.handleUpgrade(context.player()));
+		});
+		ServerPlayNetworking.registerGlobalReceiver(WandUpgradeC2S.TYPE, (payload, context) -> {
+			guard("wand_upgrade", context.player(),
+					() -> TableRequestHandler.handleUpgrade(context.player(), payload.target()));
 		});
 		ServerPlayNetworking.registerGlobalReceiver(VoiceAudioC2S.TYPE, (payload, context) -> {
 			if (VoiceSorcery.voiceService() != null) {

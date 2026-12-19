@@ -51,6 +51,7 @@ public class VoiceSorcery implements ModInitializer {
 		ItemGroupEvents.modifyEntriesEvent(CreativeModeTabs.TOOLS_AND_UTILITIES).register(entries -> {
 			entries.accept(ModItems.APPRENTICE_WAND);
 			entries.accept(ModItems.ADEPT_WAND);
+			entries.accept(ModItems.MASTERS_WAND);
 		});
 		ItemGroupEvents.modifyEntriesEvent(CreativeModeTabs.FUNCTIONAL_BLOCKS).register(entries ->
 				entries.accept(ModBlocks.ARCANE_TABLE_ITEM));

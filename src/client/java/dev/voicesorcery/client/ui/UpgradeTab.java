@@ -91,13 +91,52 @@ public final class UpgradeTab extends TableTab {
 
 		int buttonWidth = Math.min(190, innerWidth);
 		Button upgradeButton = Button.builder(Component.translatable("voicesorcery.table.upgrade.action"),
-				button -> screen.sendUpgrade(TableUpgradeC2S.INSTANCE))
+				button -> screen.sendWandUpgrade(new dev.voicesorcery.network.WandUpgradeC2S(
+						dev.voicesorcery.network.WandUpgradeC2S.Target.ADEPT)))
 				.bounds(0, 0, buttonWidth, TableStyle.BUTTON_HEIGHT).build();
 		upgradeButton.active = upgrade.canUpgrade();
 		FrameLayout buttonRow = new FrameLayout();
 		buttonRow.setMinDimensions(innerWidth, TableStyle.BUTTON_HEIGHT);
 		buttonRow.addChild(upgradeButton, settings -> settings.alignHorizontallyRight());
 		content.addChild(buttonRow);
+
+		content.addChild(TableTextWidget.wrapped(font,
+				Component.translatable("voicesorcery.table.upgrade.masters_intro"), innerWidth,
+				UiKit.COLOR_TEXT, 3));
+		if (upgrade.alreadyMasters()) {
+			content.addChild(TableTextWidget.singleLine(font,
+					Component.translatable("voicesorcery.table.upgrade.already_masters"), innerWidth,
+					UiKit.COLOR_GOOD));
+		}
+		Component deedLine = Component.translatable("voicesorcery.table.upgrade.deed",
+				Component.translatable(upgrade.hasDeed()
+						? "voicesorcery.table.upgrade.met" : "voicesorcery.table.upgrade.not_met"));
+		content.addChild(TableTextWidget.singleLine(font, deedLine, innerWidth,
+				upgrade.hasDeed() ? UiKit.COLOR_GOOD : UiKit.COLOR_BAD));
+		for (TableSyncS2C.MaterialView material : upgrade.mastersMaterials()) {
+			boolean met = material.have() >= material.need();
+			Component line = Component.translatable("voicesorcery.table.upgrade.material_line",
+					UiKit.itemName(material.itemId()), material.have(), material.need(),
+					Component.translatable(met ? "voicesorcery.table.upgrade.met"
+							: "voicesorcery.table.upgrade.not_met"));
+			content.addChild(TableTextWidget.singleLine(font, line, innerWidth,
+					met ? UiKit.COLOR_GOOD : UiKit.COLOR_BAD));
+		}
+		Component mastersStatus = upgrade.canUpgradeMasters()
+				? Component.translatable("voicesorcery.table.upgrade.masters_ready")
+				: Component.translatable("voicesorcery.table.upgrade.masters_not_ready");
+		content.addChild(TableTextWidget.singleLine(font, mastersStatus, innerWidth,
+				upgrade.canUpgradeMasters() ? UiKit.COLOR_GOOD : UiKit.COLOR_BAD));
+		Button mastersButton = Button.builder(
+				Component.translatable("voicesorcery.table.upgrade.masters_action"),
+				button -> screen.sendWandUpgrade(new dev.voicesorcery.network.WandUpgradeC2S(
+						dev.voicesorcery.network.WandUpgradeC2S.Target.MASTERS)))
+				.bounds(0, 0, buttonWidth, TableStyle.BUTTON_HEIGHT).build();
+		mastersButton.active = upgrade.canUpgradeMasters();
+		FrameLayout mastersRow = new FrameLayout();
+		mastersRow.setMinDimensions(innerWidth, TableStyle.BUTTON_HEIGHT);
+		mastersRow.addChild(mastersButton, settings -> settings.alignHorizontallyRight());
+		content.addChild(mastersRow);
 
 		FrameLayout panel = TableCards.panel(content, cardWidth,
 				Component.translatable("voicesorcery.table.tab.upgrade"));

@@ -14,6 +14,10 @@ import dev.voicesorcery.balance.BalanceDefaults;
 import dev.voicesorcery.config.ServerConfig;
 import dev.voicesorcery.program.ProgramCanonicalizer;
 import dev.voicesorcery.program.SpellProgram;
+import dev.voicesorcery.program.compile.BudgetUsage;
+import dev.voicesorcery.program.compile.CostPlan;
+import dev.voicesorcery.program.compile.ProficiencyRules;
+import dev.voicesorcery.program.compile.ProgramCostRules;
 import dev.voicesorcery.program.model.CostKind;
 import dev.voicesorcery.program.model.CostNode;
 import dev.voicesorcery.program.model.EffectNode;
@@ -33,6 +37,7 @@ import dev.voicesorcery.program.model.TimingNode;
 import dev.voicesorcery.program.model.TriggerKind;
 import dev.voicesorcery.program.model.TriggerNode;
 import dev.voicesorcery.progression.MutationRegistry;
+import dev.voicesorcery.progression.ProficiencyProfile;
 import dev.voicesorcery.word.WordRegistry;
 
 import net.minecraft.resources.Identifier;
@@ -54,22 +59,39 @@ public final class ProgramValidator {
 			@Nullable BalanceDefaults balance,
 			@Nullable ServerConfig config,
 			@Nullable Double casterMaxHealth,
-			@Nullable Double availableHealth
+			@Nullable Double availableHealth,
+			@Nullable ProficiencyProfile proficiency,
+			@Nullable Set<Identifier> knownWords
 	) {
+		public ValidationContext {
+			knownWords = knownWords == null ? null : Set.copyOf(knownWords);
+		}
+
 		public ValidationContext() {
-			this(null, null, null, null);
+			this(null, null, null, null, null, null);
 		}
 
 		public ValidationContext(@Nullable ServerConfig config) {
-			this(null, config, null, null);
+			this(null, config, null, null, null, null);
 		}
 
 		public ValidationContext(@Nullable BalanceDefaults balance, @Nullable ServerConfig config) {
-			this(balance, config, null, null);
+			this(balance, config, null, null, null, null);
+		}
+
+		public ValidationContext(@Nullable BalanceDefaults balance, @Nullable ServerConfig config,
+				@Nullable Double casterMaxHealth, @Nullable Double availableHealth) {
+			this(balance, config, casterMaxHealth, availableHealth, null, null);
 		}
 
 		public ValidationContext withHealth(@Nullable Double maxHealth, @Nullable Double available) {
-			return new ValidationContext(balance, config, maxHealth, available);
+			return new ValidationContext(balance, config, maxHealth, available, proficiency, knownWords);
+		}
+
+		public ValidationContext withBudget(@Nullable ProficiencyProfile newProficiency,
+				@Nullable Set<Identifier> newKnownWords) {
+			return new ValidationContext(balance, config, casterMaxHealth, availableHealth,
+					newProficiency, newKnownWords);
 		}
 	}
 
@@ -308,6 +330,39 @@ public final class ProgramValidator {
 		}
 		if (weightEstimate > 100) {
 			add(errors, ProgramError.OVER_BUDGET_NODE, "weight=" + weightEstimate, null);
+		}
+		if (ctx.knownWords() != null) {
+			for (ProgramNode node : program.nodes()) {
+				if (node == null) {
+					continue;
+				}
+				if (node instanceof EmitterNode emitter) {
+					Identifier formWord = emitterWord(emitter.kind());
+					if (formWord != null && WordRegistry.isKnown(formWord)
+							&& !ctx.knownWords().contains(formWord)) {
+						add(errors, ProgramError.WORD_NOT_KNOWN, "word=" + formWord, emitter.id());
+					}
+				} else if (node instanceof EffectNode effect && effect.effect() != null
+						&& WordRegistry.isKnown(effect.effect())
+						&& !ctx.knownWords().contains(effect.effect())) {
+					add(errors, ProgramError.WORD_NOT_KNOWN, "word=" + effect.effect(), effect.id());
+				}
+			}
+		}
+		if (ctx.proficiency() != null) {
+			CostPlan costPlan = ProgramCostRules.plan(program.nodes(), balance, config);
+			BudgetUsage usage = ProficiencyRules.compute(program, costPlan, config, ctx.proficiency());
+			if (!usage.withinComplexity()) {
+				add(errors, ProgramError.COMPLEXITY_BUDGET_EXCEEDED,
+						"used=" + usage.complexityUsed() + ",limit=" + usage.complexityLimit(), null);
+			}
+			if (!usage.withinPower()) {
+				add(errors, ProgramError.POWER_BUDGET_EXCEEDED,
+						"used=" + usage.powerUsed() + ",limit=" + usage.powerLimit()
+								+ ",base=" + usage.basePowerLimit()
+								+ ",charge=" + usage.chargeAllowance()
+								+ ",toll=" + usage.tollAllowance(), null);
+			}
 		}
 
 		// Edges, ports, single-parent topology.
@@ -825,6 +880,22 @@ public final class ProgramValidator {
 			}
 		}
 		return false;
+	}
+
+	private static @Nullable Identifier emitterWord(@Nullable EmitterKind kind) {
+		if (kind == null) {
+			return null;
+		}
+		return switch (kind) {
+			case PROJECTILE -> WordRegistry.FLICK;
+			case BEAM -> WordRegistry.BEAM;
+			case CONE -> WordRegistry.CONE;
+			case SKYFALL -> WordRegistry.SKYFALL;
+			case ZONE -> WordRegistry.ZONE;
+			case AURA -> WordRegistry.AURA;
+			case TELEPORT -> WordRegistry.BLINK;
+			case SIGIL -> WordRegistry.SIGIL;
+		};
 	}
 
 	private static int estimateNodeWeight(ProgramNode node, BalanceDefaults balance) {

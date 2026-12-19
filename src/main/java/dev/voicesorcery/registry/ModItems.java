@@ -18,6 +18,8 @@ public final class ModItems {
 			VoiceSorcery.id("apprentice_wand"));
 	public static final ResourceKey<Item> ADEPT_WAND_KEY = ResourceKey.create(Registries.ITEM,
 			VoiceSorcery.id("adept_wand"));
+	public static final ResourceKey<Item> MASTERS_WAND_KEY = ResourceKey.create(Registries.ITEM,
+			VoiceSorcery.id("masters_wand"));
 	/** Visual-only item sprite rendered by the Flick projectile entity; not obtainable in survival. */
 	public static final ResourceKey<Item> FLICK_PROJECTILE_ITEM_KEY = ResourceKey.create(Registries.ITEM,
 			VoiceSorcery.id("flick_projectile"));
@@ -26,6 +28,8 @@ public final class ModItems {
 			new Item(new Item.Properties().stacksTo(1).setId(APPRENTICE_WAND_KEY)));
 	public static final Item ADEPT_WAND = Registry.register(BuiltInRegistries.ITEM, ADEPT_WAND_KEY,
 			new Item(new Item.Properties().stacksTo(1).setId(ADEPT_WAND_KEY)));
+	public static final Item MASTERS_WAND = Registry.register(BuiltInRegistries.ITEM, MASTERS_WAND_KEY,
+			new Item(new Item.Properties().stacksTo(1).setId(MASTERS_WAND_KEY)));
 	public static final Item FLICK_PROJECTILE_ITEM = Registry.register(BuiltInRegistries.ITEM,
 			FLICK_PROJECTILE_ITEM_KEY,
 			new Item(new Item.Properties().setId(FLICK_PROJECTILE_ITEM_KEY)));
@@ -45,6 +49,10 @@ public final class ModItems {
 		return new ItemStack(ADEPT_WAND);
 	}
 
+	public static ItemStack mastersWand() {
+		return new ItemStack(MASTERS_WAND);
+	}
+
 	public static Optional<WandTier> tierOf(ItemStack stack) {
 		if (stack == null || stack.isEmpty()) {
 			return Optional.empty();
@@ -55,10 +63,16 @@ public final class ModItems {
 		if (stack.is(ADEPT_WAND)) {
 			return Optional.of(WandTier.ADEPT);
 		}
+		if (stack.is(MASTERS_WAND)) {
+			return Optional.of(WandTier.MASTERS);
+		}
 		return Optional.empty();
 	}
 
 	public static ItemStack wandFor(WandTier tier) {
+		if (tier == WandTier.MASTERS) {
+			return mastersWand();
+		}
 		return tier == WandTier.ADEPT ? adeptWand() : apprenticeWand();
 	}
 }

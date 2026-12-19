@@ -14,6 +14,9 @@ import dev.voicesorcery.program.model.ProgramNode;
 import dev.voicesorcery.program.model.TimingKind;
 import dev.voicesorcery.program.model.TimingNode;
 import dev.voicesorcery.program.model.TriggerNode;
+import dev.voicesorcery.progression.ProficiencyProfile;
+import dev.voicesorcery.progression.ProficiencyService;
+import org.jetbrains.annotations.Nullable;
 
 /** Debug/preview record for compiled programs with budget usage and toll. */
 public record ProgramPreview(
@@ -30,15 +33,44 @@ public record ProgramPreview(
 		int opCount,
 		int scheduledTaskEstimate,
 		Map<String, Integer> budgetUsage,
-		boolean withinBudget
+		boolean withinBudget,
+		@Nullable BudgetUsage proficiencyBudget
 ) {
 	public ProgramPreview {
 		budgetUsage = Collections.unmodifiableMap(new LinkedHashMap<>(budgetUsage == null ? Map.of() : budgetUsage));
 	}
 
+	public ProgramPreview(
+			int maxTargets,
+			double areaBlocks,
+			double expectedTotalDamage,
+			double healthToll,
+			int totalDurationTicks,
+			int chargeTicks,
+			int maxRepeatCount,
+			int persistentEmitterCount,
+			int triggerCount,
+			int nodeCount,
+			int opCount,
+			int scheduledTaskEstimate,
+			Map<String, Integer> budgetUsage,
+			boolean withinBudget
+	) {
+		this(maxTargets, areaBlocks, expectedTotalDamage, healthToll, totalDurationTicks, chargeTicks,
+				maxRepeatCount, persistentEmitterCount, triggerCount, nodeCount, opCount, scheduledTaskEstimate,
+				budgetUsage, withinBudget, null);
+	}
+
 	public static ProgramPreview compute(CompiledSpell compiled, ServerConfig config, WandTier tier) {
+		return compute(compiled, config, tier, null);
+	}
+
+	public static ProgramPreview compute(CompiledSpell compiled, ServerConfig config, WandTier tier,
+			@Nullable ProficiencyProfile profile) {
 		ServerConfig cfg = config == null ? new ServerConfig() : config;
 		WandTier actualTier = tier == null ? WandTier.APPRENTICE : tier;
+		ProficiencyProfile actualProfile = profile == null
+				? ProficiencyService.profile(actualTier, 0, 0, cfg) : profile;
 		PreviewMetrics metrics = PreviewMetrics.compute(compiled, cfg, actualTier);
 		ProgramLimits limits = compiled.limits();
 		SpellProgram program = compiled.canonicalProgram();
@@ -108,10 +140,13 @@ public record ProgramPreview(
 				&& scheduled <= limits.maxScheduledProgramTasks()
 				&& duration <= limits.maxDurationTicks()
 				&& toll <= limits.maxTollHp();
+		BudgetUsage proficiencyBudget = ProficiencyRules.compute(program, plan, cfg, actualProfile);
+		Map<String, Integer> mergedBudget = new LinkedHashMap<>(budget);
+		mergedBudget.putAll(proficiencyBudget.asPreviewMap());
 		return new ProgramPreview(
 				metrics.maxTargets(), metrics.areaBlocks(), metrics.expectedTotalDamage(), toll,
 				duration, plan.chargeTicks(), maxRepeat, persistent, triggers,
-				compiled.nodeCount(), compiled.opCount(), scheduled, budget, within);
+				compiled.nodeCount(), compiled.opCount(), scheduled, mergedBudget, within, proficiencyBudget);
 	}
 
 	private static int maxTimelineDuration(CompiledOp op) {

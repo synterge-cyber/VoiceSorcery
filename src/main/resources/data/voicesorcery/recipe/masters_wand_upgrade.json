@@ -1,0 +1,12 @@
+{
+  "type": "voicesorcery:arcane_upgrade",
+  "result": "voicesorcery:masters_wand",
+  "requires_rank_page": 1,
+  "adept_wand": "voicesorcery:adept_wand",
+  "deed": "completed_trials",
+  "materials": [
+    "minecraft:nether_star",
+    "minecraft:ender_eye",
+    "minecraft:ender_eye"
+  ]
+}

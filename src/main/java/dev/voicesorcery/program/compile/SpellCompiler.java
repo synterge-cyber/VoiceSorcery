@@ -144,7 +144,9 @@ public final class SpellCompiler {
 		ProgramValidator.ValidationContext validationContext = new ProgramValidator.ValidationContext(
 				ctx.balance(), ctx.config(),
 				base == null ? null : base.casterMaxHealth(),
-				base == null ? null : base.availableHealth());
+				base == null ? null : base.availableHealth(),
+				base == null ? null : base.proficiency(),
+				base == null ? null : base.knownWords());
 		ProgramValidator.Result validated = ProgramValidator.validate(program, validationContext);
 		if (!validated.valid()) {
 			return CompileResult.failure(validated.errors());

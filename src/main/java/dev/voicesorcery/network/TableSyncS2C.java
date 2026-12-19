@@ -159,10 +159,20 @@ public record TableSyncS2C(
 			boolean alreadyAdept,
 			boolean hasRankOne,
 			List<MaterialView> materials,
-			boolean canUpgrade
+			boolean canUpgrade,
+			boolean alreadyMasters,
+			boolean hasDeed,
+			List<MaterialView> mastersMaterials,
+			boolean canUpgradeMasters
 	) {
 		public UpgradeView {
 			materials = materials == null ? List.of() : List.copyOf(materials);
+			mastersMaterials = mastersMaterials == null ? List.of() : List.copyOf(mastersMaterials);
+		}
+
+		public UpgradeView(boolean alreadyAdept, boolean hasRankOne, List<MaterialView> materials,
+				boolean canUpgrade) {
+			this(alreadyAdept, hasRankOne, materials, canUpgrade, false, false, List.of(), false);
 		}
 	}
 
@@ -233,6 +243,10 @@ public record TableSyncS2C(
 		buffer.writeBoolean(upgrade.hasRankOne());
 		writeMaterials(buffer, upgrade.materials());
 		buffer.writeBoolean(upgrade.canUpgrade());
+		buffer.writeBoolean(upgrade.alreadyMasters());
+		buffer.writeBoolean(upgrade.hasDeed());
+		writeMaterials(buffer, upgrade.mastersMaterials());
+		buffer.writeBoolean(upgrade.canUpgradeMasters());
 	}
 
 	private static TableSyncS2C read(RegistryFriendlyByteBuf buffer) {
@@ -290,6 +304,10 @@ public record TableSyncS2C(
 			));
 		}
 		UpgradeView upgrade = new UpgradeView(
+				buffer.readBoolean(),
+				buffer.readBoolean(),
+				readMaterials(buffer),
+				buffer.readBoolean(),
 				buffer.readBoolean(),
 				buffer.readBoolean(),
 				readMaterials(buffer),

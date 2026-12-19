@@ -370,7 +370,7 @@ public final class ServerConfig {
 	 * Deep-merges a loaded JSON object over current defaults so older config
 	 * files gain additive fields, then deserializes and clamps the result.
 	 */
-	static ServerConfig fromMergedJson(JsonObject loaded) {
+	public static ServerConfig fromMergedJson(JsonObject loaded) {
 		Objects.requireNonNull(loaded, "loaded");
 		JsonObject merged = GSON.toJsonTree(new ServerConfig()).getAsJsonObject();
 		deepMerge(merged, loaded);

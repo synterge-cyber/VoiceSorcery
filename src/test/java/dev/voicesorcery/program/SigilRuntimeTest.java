@@ -21,8 +21,13 @@ class SigilRuntimeTest {
 		CompiledOp source = new CompiledOp.EmitterOp("main",
 				dev.voicesorcery.program.model.EmitterNode.simple("main", EmitterKind.SIGIL), java.util.List.of());
 		TriggerState state = new TriggerState("entry", TriggerKind.ON_ENTER, 1, 16);
+		net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> dimension =
+				net.minecraft.resources.ResourceKey.create(
+						net.minecraft.resources.ResourceKey.createRegistryKey(
+								net.minecraft.resources.Identifier.parse("minecraft:dimension")),
+						net.minecraft.resources.Identifier.parse("minecraft:overworld"));
 		PersistentEmitter anchor = new PersistentEmitter(
-				1L, UUID.randomUUID(), UUID.randomUUID(), net.minecraft.world.level.Level.OVERWORLD,
+				1L, UUID.randomUUID(), UUID.randomUUID(), dimension,
 				EmitterKind.SIGIL, source, null, java.util.List.of(), Map.of("entry", state),
 				10, 200L, new net.minecraft.world.phys.Vec3(1.0, 64.0, 1.0), 20L, 40L);
 		assertFalse(anchor.isArmed(39L));

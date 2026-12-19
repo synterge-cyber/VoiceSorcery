@@ -453,6 +453,10 @@ public final class ArcaneTableScreen extends Screen {
 		send(payload);
 	}
 
+	public void sendWandUpgrade(dev.voicesorcery.network.WandUpgradeC2S payload) {
+		send(payload);
+	}
+
 	private void send(CustomPacketPayload payload) {
 		try {
 			ClientPlayNetworking.send(payload);
