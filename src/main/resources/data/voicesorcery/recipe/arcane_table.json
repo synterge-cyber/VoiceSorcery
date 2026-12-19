@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "key": {
+    "A": "minecraft:amethyst_shard",
+    "B": "minecraft:book",
+    "L": "minecraft:lectern"
+  },
+  "pattern": [
+    "A",
+    "B",
+    "L"
+  ],
+  "result": {
+    "count": 1,
+    "id": "voicesorcery:arcane_table"
+  }
+}

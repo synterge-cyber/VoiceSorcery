@@ -1,0 +1,11 @@
+{
+  "type": "voicesorcery:arcane_upgrade",
+  "result": "voicesorcery:adept_wand",
+  "requires_rank_page": 1,
+  "apprentice_wand": "voicesorcery:apprentice_wand",
+  "materials": [
+    "minecraft:gold_ingot",
+    "minecraft:lapis_block",
+    "minecraft:amethyst_cluster"
+  ]
+}

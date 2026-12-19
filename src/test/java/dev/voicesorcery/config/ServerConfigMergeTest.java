@@ -1,0 +1,261 @@
+package dev.voicesorcery.config;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.google.gson.JsonNull;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import org.junit.jupiter.api.Test;
+
+import dev.voicesorcery.balance.BalanceDefaults;
+import dev.voicesorcery.balance.WandTier;
+import dev.voicesorcery.word.WordRegistry;
+
+/** Config merge, clamping, and old-file compatibility checks. */
+final class ServerConfigMergeTest {
+	private static final double EPSILON = 1.0E-9;
+
+	@Test
+	void oldStyleJsonReceivesNewDefaultsAndKeepsOverrides() {
+		JsonObject old = JsonParser.parseString("""
+				{
+				  "schemaVersion": 1,
+				  "spells": {
+				    "emberDamage": 4.0,
+				    "galeHorizontal": 0.8,
+				    "emberFireTicks": 60
+				  },
+				  "balance": {
+				    "aetherPerWeight": 3,
+				    "wandCaps": {
+				      "apprentice": { "weightCap": 5 }
+				    }
+				  }
+				}
+				""").getAsJsonObject();
+
+		ServerConfig config = ServerConfig.fromMergedJson(old);
+
+		// Existing custom playtest values survive the merge unchanged.
+		assertEquals(4.0, config.spells.emberDamage, EPSILON);
+		assertEquals(0.8, config.spells.galeHorizontal, EPSILON);
+		assertEquals(60, config.spells.emberFireTicks);
+		assertEquals(3, config.balance.aetherPerWeight);
+		assertEquals(5, config.balance.wandCaps.get(WandTier.APPRENTICE.id()).weightCap);
+		assertEquals(100, config.balance.wandCaps.get(WandTier.APPRENTICE.id()).maxAether);
+
+		// Additive v0.1.2 and v0.1.3 fields arrive from defaults.
+		assertEquals(240, config.spells.emberMaxFireTicks);
+		assertEquals(30, config.spells.deepChillBonusFreezeTicks);
+		assertEquals(10.0, config.spells.shockDamage, EPSILON);
+		assertEquals(1.6, config.spells.overloadDamageMultiplier, EPSILON);
+		assertEquals(6.0, config.spells.shockChainRange, EPSILON);
+		assertEquals(2, config.spells.shockChainMaxJumps);
+		assertEquals(0.65, config.spells.shockChainFalloff, EPSILON);
+		assertEquals(5.0, config.spells.rendDamage, EPSILON);
+		assertEquals(0.75, config.spells.rendBleedDamagePerStack, EPSILON);
+		assertEquals(20, config.spells.rendBleedIntervalTicks);
+		assertEquals(100, config.spells.rendBleedDurationTicks);
+		assertEquals(200, config.spells.rendBleedMaxDurationTicks);
+		assertEquals(1.5, config.spells.deepCutBleedMultiplier, EPSILON);
+		assertEquals(20, config.spells.deepCutBonusDurationTicks);
+		assertEquals(0.25, config.spells.sunderArmorReduction, EPSILON);
+		assertEquals(120, config.spells.sunderDurationTicks);
+		assertEquals(5, config.caps.maxBleedStacksPerTarget);
+		assertEquals(256, config.caps.maxActiveStatuses);
+		assertEquals(0.35, config.balance.focusDamageBonusPerPoint, EPSILON);
+		assertEquals(0.10, config.balance.focusControlBonusPerPoint, EPSILON);
+		ServerConfig.WandPowerData apprentice = config.balance.wandPower.get(WandTier.APPRENTICE.id());
+		ServerConfig.WandPowerData adept = config.balance.wandPower.get(WandTier.ADEPT.id());
+		assertNotNull(apprentice);
+		assertNotNull(adept);
+		assertEquals(0.875, apprentice.damageMultiplier, EPSILON);
+		assertEquals(1.00, apprentice.controlMultiplier, EPSILON);
+		assertEquals(2.00, adept.damageMultiplier, EPSILON);
+		assertEquals(1.50, adept.controlMultiplier, EPSILON);
+
+		BalanceDefaults balance = config.toBalanceDefaults();
+		assertEquals(3, balance.aetherPerWeight());
+		assertEquals(5, balance.caps(WandTier.APPRENTICE).weightCap());
+		assertEquals(new WandTier.Power(0.875, 1.00), balance.power(WandTier.APPRENTICE));
+		assertEquals(new WandTier.Power(2.00, 1.50), balance.power(WandTier.ADEPT));
+		assertEquals(0.35, balance.focusDamageBonusPerPoint(), EPSILON);
+		assertEquals(0.10, balance.focusControlBonusPerPoint(), EPSILON);
+		// New Words, mutations, and area factors are filled from defaults when
+		// an old config only carries the original entries.
+		assertEquals(3, balance.wordWeight(WordRegistry.SHOCK));
+		assertEquals(2, balance.wordWeight(WordRegistry.REND));
+		assertEquals(1, balance.effectAreaFactor(WordRegistry.SHOCK));
+		assertEquals(1, balance.effectAreaFactor(WordRegistry.REND));
+		assertEquals(1, balance.mutationWeight(dev.voicesorcery.progression.MutationRegistry.SHOCK_CHAIN));
+		assertEquals(2, balance.mutationWeight(dev.voicesorcery.progression.MutationRegistry.OVERLOAD));
+		assertEquals(2, balance.mutationWeight(dev.voicesorcery.progression.MutationRegistry.DEEP_CUT));
+		assertEquals(1, balance.mutationWeight(dev.voicesorcery.progression.MutationRegistry.SUNDER));
+	}
+
+	@Test
+	void invalidNewValuesAreClampedOrFallBackToDefaults() {
+		JsonObject invalid = JsonParser.parseString("""
+				{
+				  "caps": {
+				    "maxBleedStacksPerTarget": 99,
+				    "maxActiveStatuses": 9999
+				  },
+				  "spells": {
+				    "emberDamage": -3.0,
+				    "emberFireTicks": 100000,
+				    "emberMaxFireTicks": 9999,
+				    "galeHorizontal": -2.0,
+				    "rimeSlowAmplifier": -4,
+				    "frostbiteBonusDamage": 500.0,
+				    "deepChillBonusFreezeTicks": -10,
+				    "shockDamage": 500.0,
+				    "overloadDamageMultiplier": 99.0,
+				    "shockChainRange": -5.0,
+				    "shockChainMaxJumps": 20,
+				    "shockChainFalloff": 5.0,
+				    "rendDamage": -1.0,
+				    "rendBleedDamagePerStack": -0.5,
+				    "rendBleedIntervalTicks": 1,
+				    "rendBleedDurationTicks": 9999,
+				    "rendBleedMaxDurationTicks": 10,
+				    "deepCutBleedMultiplier": 0.2,
+				    "deepCutBonusDurationTicks": -5,
+				    "sunderArmorReduction": 2.0,
+				    "sunderDurationTicks": 5
+				  },
+				  "balance": {
+				    "focusDamageBonusPerPoint": -1.0,
+				    "focusControlBonusPerPoint": 999.0,
+				    "wandPower": {
+				      "apprentice": { "damageMultiplier": -2.0, "controlMultiplier": 50.0 },
+				      "adept": null
+				    }
+				  }
+				}
+				""").getAsJsonObject();
+
+		ServerConfig config = ServerConfig.fromMergedJson(invalid);
+
+		assertEquals(0.0, config.spells.emberDamage, EPSILON);
+		assertEquals(600, config.spells.emberFireTicks);
+		assertEquals(600, config.spells.emberMaxFireTicks);
+		assertEquals(0.0, config.spells.galeHorizontal, EPSILON);
+		assertEquals(0, config.spells.rimeSlowAmplifier);
+		assertEquals(100.0, config.spells.frostbiteBonusDamage, EPSILON);
+		assertEquals(0, config.spells.deepChillBonusFreezeTicks);
+		assertEquals(100.0, config.spells.shockDamage, EPSILON);
+		assertEquals(10.0, config.spells.overloadDamageMultiplier, EPSILON);
+		assertEquals(0.0, config.spells.shockChainRange, EPSILON);
+		assertEquals(4, config.spells.shockChainMaxJumps);
+		assertEquals(1.0, config.spells.shockChainFalloff, EPSILON);
+		assertEquals(0.0, config.spells.rendDamage, EPSILON);
+		assertEquals(0.0, config.spells.rendBleedDamagePerStack, EPSILON);
+		assertEquals(10, config.spells.rendBleedIntervalTicks);
+		assertEquals(600, config.spells.rendBleedDurationTicks);
+		assertEquals(600, config.spells.rendBleedMaxDurationTicks,
+				"max bleed duration is clamped and raised to at least the base duration");
+		assertEquals(1.0, config.spells.deepCutBleedMultiplier, EPSILON);
+		assertEquals(0, config.spells.deepCutBonusDurationTicks);
+		assertEquals(0.8, config.spells.sunderArmorReduction, EPSILON);
+		assertEquals(20, config.spells.sunderDurationTicks);
+		assertEquals(8, config.caps.maxBleedStacksPerTarget);
+		assertEquals(512, config.caps.maxActiveStatuses);
+		assertEquals(0.0, config.balance.focusDamageBonusPerPoint, EPSILON);
+		assertEquals(2.0, config.balance.focusControlBonusPerPoint, EPSILON);
+		assertEquals(0.1, config.balance.wandPower.get(WandTier.APPRENTICE.id()).damageMultiplier, EPSILON);
+		assertEquals(10.0, config.balance.wandPower.get(WandTier.APPRENTICE.id()).controlMultiplier, EPSILON);
+		assertEquals(2.0, config.balance.wandPower.get(WandTier.ADEPT.id()).damageMultiplier, EPSILON);
+		assertEquals(1.5, config.balance.wandPower.get(WandTier.ADEPT.id()).controlMultiplier, EPSILON);
+
+		BalanceDefaults balance = config.toBalanceDefaults();
+		assertEquals(new WandTier.Power(0.1, 10.0), balance.power(WandTier.APPRENTICE));
+		assertEquals(new WandTier.Power(2.0, 1.5), balance.power(WandTier.ADEPT));
+		assertEquals(0.0, balance.focusDamageBonusPerPoint(), EPSILON);
+		assertEquals(2.0, balance.focusControlBonusPerPoint(), EPSILON);
+	}
+
+	@Test
+	void nanAndInfiniteValuesAreClampedToFiniteSafeValues() {
+		JsonObject root = new JsonObject();
+		JsonObject spells = new JsonObject();
+		spells.addProperty("emberDamage", Double.NaN);
+		spells.addProperty("galeUpward", Double.POSITIVE_INFINITY);
+		spells.addProperty("rimeDamage", Double.NaN);
+		spells.addProperty("wardAbsorptionHp", -5);
+		root.add("spells", spells);
+
+		JsonObject balance = new JsonObject();
+		balance.addProperty("focusDamageBonusPerPoint", Double.NaN);
+		balance.addProperty("focusControlBonusPerPoint", Double.NaN);
+		JsonObject apprentice = new JsonObject();
+		apprentice.addProperty("damageMultiplier", Double.NaN);
+		apprentice.addProperty("controlMultiplier", Double.NEGATIVE_INFINITY);
+		JsonObject wandPower = new JsonObject();
+		wandPower.add("apprentice", apprentice);
+		balance.add("wandPower", wandPower);
+		root.add("balance", balance);
+
+		ServerConfig config = ServerConfig.fromMergedJson(root);
+
+		assertTrue(Double.isFinite(config.spells.emberDamage));
+		assertEquals(0.0, config.spells.emberDamage, EPSILON);
+		assertEquals(10.0, config.spells.galeUpward, EPSILON);
+		assertEquals(0.0, config.spells.rimeDamage, EPSILON);
+		assertEquals(0, config.spells.wardAbsorptionHp);
+		assertEquals(0.0, config.balance.focusDamageBonusPerPoint, EPSILON);
+		assertEquals(0.0, config.balance.focusControlBonusPerPoint, EPSILON);
+		assertEquals(0.1, config.balance.wandPower.get(WandTier.APPRENTICE.id()).damageMultiplier, EPSILON);
+		assertEquals(0.1, config.balance.wandPower.get(WandTier.APPRENTICE.id()).controlMultiplier, EPSILON);
+		assertEquals(2.0, config.balance.wandPower.get(WandTier.ADEPT.id()).damageMultiplier, EPSILON);
+		assertEquals(1.5, config.balance.wandPower.get(WandTier.ADEPT.id()).controlMultiplier, EPSILON);
+
+		BalanceDefaults built = config.toBalanceDefaults();
+		assertTrue(Double.isFinite(built.power(WandTier.APPRENTICE).damage()));
+		assertTrue(Double.isFinite(built.power(WandTier.APPRENTICE).control()));
+		assertEquals(0.1, built.power(WandTier.APPRENTICE).damage(), EPSILON);
+		assertEquals(0.1, built.power(WandTier.APPRENTICE).control(), EPSILON);
+	}
+
+	@Test
+	void nullNestedObjectsFallBackWithoutCrashing() {
+		JsonObject root = JsonParser.parseString("""
+				{
+				  "pvp": null,
+				  "caps": null,
+				  "spells": null,
+				  "voice": null,
+				  "balance": null
+				}
+				""").getAsJsonObject();
+		ServerConfig config = ServerConfig.fromMergedJson(root);
+		assertEquals(240, config.spells.emberMaxFireTicks);
+		assertEquals(8.0, config.spells.emberDamage, EPSILON);
+		assertEquals(0.35, config.balance.focusDamageBonusPerPoint, EPSILON);
+		assertEquals(0.875, config.balance.wandPower.get(WandTier.APPRENTICE.id()).damageMultiplier, EPSILON);
+
+		JsonObject nullPower = new JsonObject();
+		JsonObject balance = new JsonObject();
+		balance.add("wandPower", JsonNull.INSTANCE);
+		nullPower.add("balance", balance);
+		ServerConfig fromNullMap = ServerConfig.fromMergedJson(nullPower);
+		assertEquals(2.0, fromNullMap.balance.wandPower.get(WandTier.ADEPT.id()).damageMultiplier, EPSILON);
+		assertEquals(new WandTier.Power(2.0, 1.5), fromNullMap.toBalanceDefaults().power(WandTier.ADEPT));
+	}
+
+	@Test
+	void toBalanceDefaultsFallsBackForInvalidUnvalidatedData() {
+		ServerConfig config = new ServerConfig();
+		config.balance.wandPower.get(WandTier.APPRENTICE.id()).damageMultiplier = Double.NaN;
+		config.balance.wandPower.remove(WandTier.ADEPT.id());
+		config.balance.focusDamageBonusPerPoint = -5.0;
+		BalanceDefaults balance = config.toBalanceDefaults();
+		assertEquals(new WandTier.Power(0.875, 1.0), balance.power(WandTier.APPRENTICE));
+		assertEquals(new WandTier.Power(2.0, 1.5), balance.power(WandTier.ADEPT));
+		assertEquals(0.35, balance.focusDamageBonusPerPoint(), EPSILON);
+		// Existing word weights remain untouched by the new power defaults.
+		assertEquals(2, balance.wordWeight(WordRegistry.EMBER));
+	}
+}

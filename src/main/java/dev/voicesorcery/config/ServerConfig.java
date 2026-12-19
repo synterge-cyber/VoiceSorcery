@@ -1,0 +1,531 @@
+package dev.voicesorcery.config;
+
+import java.io.IOException;
+import java.io.Reader;
+import java.io.Writer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Objects;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.google.gson.JsonSyntaxException;
+
+import dev.voicesorcery.VoiceSorcery;
+import dev.voicesorcery.balance.BalanceDefaults;
+import dev.voicesorcery.balance.WandTier;
+import dev.voicesorcery.progression.MutationRegistry;
+import dev.voicesorcery.word.Word;
+import dev.voicesorcery.word.WordRegistry;
+
+import net.fabricmc.loader.api.FabricLoader;
+
+import net.minecraft.resources.Identifier;
+
+/**
+ * Server-authoritative configuration for VoiceSorcery. The file is generated
+ * with defaults under {@code config/voicesorcery/server.json} and can be
+ * reloaded at runtime with the operator command.
+ */
+public final class ServerConfig {
+	public static final int CURRENT_SCHEMA_VERSION = 1;
+
+	// These limits mirror the hard caps in docs/plan.md Phase 3. Config may
+	// tighten them, but never raise them.
+	public static final int HARD_MAX_PROJECTILES_PER_CASTER = 8;
+	public static final int HARD_MAX_SPLIT_CHILDREN = 2;
+	public static final int HARD_MAX_CANDIDATE_ENTITIES = 16;
+	public static final int HARD_MAX_SHOCK_CHAIN_JUMPS = 4;
+	public static final int HARD_MAX_BLEED_STACKS_PER_TARGET = 8;
+	public static final int HARD_MAX_ACTIVE_STATUSES = 512;
+
+	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
+
+	public int schemaVersion = CURRENT_SCHEMA_VERSION;
+	// Release default: operator debug commands stay off unless a server owner
+	// explicitly enables them in config/voicesorcery/server.json (or /reloads).
+	public boolean debugCommandsEnabled = false;
+	public Pvp pvp = new Pvp();
+	public Caps caps = new Caps();
+	public Spells spells = new Spells();
+	public Voice voice = new Voice();
+	public BalanceData balance = BalanceData.defaults();
+
+	public static final class Pvp {
+		public boolean enabled = true;
+		public double damageScale = 0.5;
+		public double controlScale = 0.5;
+		public boolean friendlyFire = false;
+	}
+
+	public static final class Caps {
+		public int maxProjectilesPerCaster = HARD_MAX_PROJECTILES_PER_CASTER;
+		public int maxSplitChildrenPerProjectile = HARD_MAX_SPLIT_CHILDREN;
+		public int maxCandidateEntitiesPerHit = HARD_MAX_CANDIDATE_ENTITIES;
+		public int maxBleedStacksPerTarget = 5;
+		public int maxActiveStatuses = 256;
+	}
+
+	public static final class WandCapsData {
+		public int weightCap = 6;
+		public int maxAether = 100;
+		public int attunedPages = 3;
+		public int rankCap = 1;
+	}
+
+	public static final class WandPowerData {
+		public double damageMultiplier = 1.0;
+		public double controlMultiplier = 1.0;
+	}
+
+	public static final class BalanceData {
+		public Map<String, Integer> wordWeights = new LinkedHashMap<>();
+		public Map<String, Integer> mutationWeights = new LinkedHashMap<>();
+		public Map<String, Integer> formCooldownBaseTicks = new LinkedHashMap<>();
+		public Map<String, Integer> effectAreaFactors = new LinkedHashMap<>();
+		public Map<String, WandCapsData> wandCaps = new LinkedHashMap<>();
+		public Map<String, WandPowerData> wandPower = new LinkedHashMap<>();
+		public double focusDamageBonusPerPoint = 0.35;
+		public double focusControlBonusPerPoint = 0.10;
+		public int rangeSurchargePerLevel = 1;
+		public int sizeSurchargePerLevel = 1;
+		public int aetherPerWeight = 2;
+		public int channelBaseTicks = 10;
+		public int channelTicksPerWeight = 2;
+		public int cooldownTicksPerWeight = 4;
+		public int cantripAetherCost = 0;
+		public int minRangeLevel = 0;
+		public int maxRangeLevel = 2;
+		public int minSizeLevel = 0;
+		public int maxSizeLevel = 2;
+
+		public static BalanceData defaults() {
+			BalanceData data = new BalanceData();
+			BalanceDefaults defaults = BalanceDefaults.defaults();
+			defaults.wordWeights().forEach((id, value) -> data.wordWeights.put(id.toString(), value));
+			defaults.mutationWeights().forEach((id, value) -> data.mutationWeights.put(id.toString(), value));
+			defaults.formCooldownBaseTicks().forEach((id, value) -> data.formCooldownBaseTicks.put(id.toString(), value));
+			defaults.effectAreaFactors().forEach((id, value) -> data.effectAreaFactors.put(id.toString(), value));
+			for (WandTier tier : WandTier.values()) {
+				WandTier.Caps caps = defaults.caps(tier);
+				WandCapsData capsData = new WandCapsData();
+				capsData.weightCap = caps.weightCap();
+				capsData.maxAether = caps.maxAether();
+				capsData.attunedPages = caps.attunedPages();
+				capsData.rankCap = caps.rankCap();
+				data.wandCaps.put(tier.id(), capsData);
+			}
+			defaults.wandPower().forEach((tier, power) -> {
+				WandPowerData powerData = new WandPowerData();
+				powerData.damageMultiplier = power.damage();
+				powerData.controlMultiplier = power.control();
+				data.wandPower.put(tier.id(), powerData);
+			});
+			data.focusDamageBonusPerPoint = defaults.focusDamageBonusPerPoint();
+			data.focusControlBonusPerPoint = defaults.focusControlBonusPerPoint();
+			data.rangeSurchargePerLevel = defaults.rangeSurchargePerLevel();
+			data.sizeSurchargePerLevel = defaults.sizeSurchargePerLevel();
+			data.aetherPerWeight = defaults.aetherPerWeight();
+			data.channelBaseTicks = defaults.channelBaseTicks();
+			data.channelTicksPerWeight = defaults.channelTicksPerWeight();
+			data.cooldownTicksPerWeight = defaults.cooldownTicksPerWeight();
+			data.cantripAetherCost = defaults.cantripAetherCost();
+			data.minRangeLevel = defaults.minRangeLevel();
+			data.maxRangeLevel = defaults.maxRangeLevel();
+			data.minSizeLevel = defaults.minSizeLevel();
+			data.maxSizeLevel = defaults.maxSizeLevel();
+			return data;
+		}
+	}
+
+	public static final class Voice {
+		public boolean bonusEnabled = true;
+		public double channelMultiplier = 0.6;
+		public double cooldownMultiplier = 0.75;
+		// Voice-only: subtract recognition latency from the channel time (1.0 = one
+		// tick removed per tick the server spent recognizing), down to a small floor.
+		public boolean latencyCompensationEnabled = true;
+		public double latencyCompensationRatio = 1.0;
+		public int minVoiceChannelTicks = 2;
+		public Recognition recognition = new Recognition();
+	}
+
+	/** Host-side whisper.cpp-compatible speech service. Clients send audio to the Minecraft server, which calls this local endpoint. */
+	public static final class Recognition {
+		public boolean enabled = true;
+		public String endpoint = "http://127.0.0.1:9934";
+		public int requestTimeoutMs = 6000;
+		public int maxConcurrentRequests = 10;
+		public int maxQueuedRequests = 10;
+		public int maxAudioMs = 4000;
+		public int healthIntervalMs = 3000;
+	}
+
+	public static final class Spells {
+		public double flickSpeed = 1.5;
+		public int flickLifetimeTicks = 80;
+		public int[] sizeRadii = { 0, 2, 3 };
+		public int[] blinkDistances = { 15, 19, 23 };
+		public int wardDurationTicks = 100;
+		public int wardAbsorptionHp = 4;
+		public double emberDamage = 8.0;
+		public int emberFireTicks = 80;
+		public int emberMaxFireTicks = 240;
+		public int cinderBonusFireTicks = 40;
+		public int flareBonusRadius = 1;
+		public double galeHorizontal = 2.0;
+		public double galeUpward = 0.35;
+		public double gustMultiplier = 1.35;
+		public double updraftBonusLift = 0.45;
+		public double rimeDamage = 2.0;
+		public int rimeSlowTicks = 80;
+		public int rimeSlowAmplifier = 0;
+		public int rimeFreezeTicks = 60;
+		public int deepChillBonusSlowTicks = 40;
+		public int deepChillBonusFreezeTicks = 30;
+		public double frostbiteBonusDamage = 3.0;
+		public double shockDamage = 10.0;
+		public double overloadDamageMultiplier = 1.6;
+		public double shockChainRange = 6.0;
+		public int shockChainMaxJumps = 2;
+		public double shockChainFalloff = 0.65;
+		public double rendDamage = 5.0;
+		public double rendBleedDamagePerStack = 0.75;
+		public int rendBleedIntervalTicks = 20;
+		public int rendBleedDurationTicks = 100;
+		public int rendBleedMaxDurationTicks = 200;
+		public double deepCutBleedMultiplier = 1.5;
+		public int deepCutBonusDurationTicks = 20;
+		public double sunderArmorReduction = 0.25;
+		public int sunderDurationTicks = 120;
+		public double cantripKnockback = 0.2;
+		public double splitChildPotency = 0.6;
+		public int splitChildLifetimeTicks = 40;
+		public double splitSpreadDegrees = 25.0;
+		public int damageDelayInternalCooldownTicks = 5;
+		public int damageDelayCapTicks = 40;
+		public int damageDelayBaseTicks = 5;
+		public double damageDelayPerDamage = 2.5;
+		public double aetherRegenPerSecond = 6.0;
+		public int aetherRegenDelayTicks = 20;
+	}
+
+	public static Path configPath() {
+		return FabricLoader.getInstance().getConfigDir().resolve("voicesorcery").resolve("server.json");
+	}
+
+	/** Loads and validates the config, creating the default file if missing. */
+	public static ServerConfig loadOrCreate() {
+		Path path = configPath();
+		if (!Files.exists(path)) {
+			ServerConfig defaults = new ServerConfig();
+			try {
+				defaults.save(path);
+			} catch (IOException exception) {
+				VoiceSorcery.LOGGER.warn("Could not write default server config to {}: {}", path, exception.getMessage());
+			}
+			return defaults;
+		}
+
+		try (Reader reader = Files.newBufferedReader(path)) {
+			JsonElement fileElement = JsonParser.parseReader(reader);
+			if (!fileElement.isJsonObject()) {
+				throw new IllegalArgumentException("Server config root must be a JSON object");
+			}
+			return fromMergedJson(fileElement.getAsJsonObject());
+		} catch (IOException | JsonSyntaxException | IllegalArgumentException exception) {
+			VoiceSorcery.LOGGER.warn("Invalid server config at {} ({}); using defaults", path, exception.getMessage());
+			return new ServerConfig();
+		}
+	}
+
+	/**
+	 * Deep-merges a loaded JSON object over current defaults so older config
+	 * files gain additive fields, then deserializes and clamps the result.
+	 */
+	static ServerConfig fromMergedJson(JsonObject loaded) {
+		Objects.requireNonNull(loaded, "loaded");
+		JsonObject merged = GSON.toJsonTree(new ServerConfig()).getAsJsonObject();
+		deepMerge(merged, loaded);
+		ServerConfig config = GSON.fromJson(merged, ServerConfig.class);
+		if (config == null) {
+			throw new IllegalArgumentException("Server config deserialized to null");
+		}
+		config.validateAndClamp();
+		return config;
+	}
+
+	private static void deepMerge(JsonObject base, JsonObject overlay) {
+		for (Map.Entry<String, JsonElement> entry : overlay.entrySet()) {
+			JsonElement existing = base.get(entry.getKey());
+			if (existing != null && existing.isJsonObject() && entry.getValue().isJsonObject()) {
+				deepMerge(existing.getAsJsonObject(), entry.getValue().getAsJsonObject());
+			} else {
+				base.add(entry.getKey(), entry.getValue());
+			}
+		}
+	}
+
+	public void save(Path path) throws IOException {
+		Files.createDirectories(path.getParent());
+		try (Writer writer = Files.newBufferedWriter(path)) {
+			GSON.toJson(this, writer);
+		}
+	}
+
+	/** Returns the live balance defaults with any config overrides applied. */
+	public BalanceDefaults toBalanceDefaults() {
+		BalanceDefaults defaults = BalanceDefaults.defaults();
+		BalanceDefaults.Builder builder = defaults.toBuilder();
+		BalanceData data = balance == null ? BalanceData.defaults() : balance;
+
+		Map<String, Integer> words = data.wordWeights == null ? Map.of() : data.wordWeights;
+		for (Word word : WordRegistry.all()) {
+			builder.wordWeight(word.id(), intOverride(words, word.id(), defaults.wordWeight(word.id())));
+		}
+		Map<String, Integer> mutations = data.mutationWeights == null ? Map.of() : data.mutationWeights;
+		for (MutationRegistry.Definition definition : MutationRegistry.all()) {
+			builder.mutationWeight(definition.id(), intOverride(mutations, definition.id(), defaults.mutationWeight(definition.id())));
+		}
+		Map<String, Integer> cooldowns = data.formCooldownBaseTicks == null ? Map.of() : data.formCooldownBaseTicks;
+		for (Identifier formId : WordRegistry.forms().stream().map(word -> word.id()).toList()) {
+			builder.formCooldownBaseTicks(formId, intOverride(cooldowns, formId, defaults.formCooldownBaseTicks(formId)));
+		}
+		Map<String, Integer> areaFactors = data.effectAreaFactors == null ? Map.of() : data.effectAreaFactors;
+		for (Identifier effectId : WordRegistry.effects().stream().map(word -> word.id()).toList()) {
+			builder.effectAreaFactor(effectId, intOverride(areaFactors, effectId, defaults.effectAreaFactor(effectId)));
+		}
+		Map<String, WandCapsData> capsMap = data.wandCaps == null ? Map.of() : data.wandCaps;
+		for (WandTier tier : WandTier.values()) {
+			WandCapsData capsData = capsMap.get(tier.id());
+			if (capsData != null) {
+				builder.wandCaps(tier, new WandTier.Caps(capsData.weightCap, capsData.maxAether, capsData.attunedPages, capsData.rankCap));
+			}
+		}
+		Map<String, WandPowerData> powerMap = data.wandPower == null ? Map.of() : data.wandPower;
+		for (WandTier tier : WandTier.values()) {
+			WandTier.Power fallback = defaults.power(tier);
+			WandPowerData powerData = powerMap.get(tier.id());
+			if (powerData != null
+					&& isFiniteInRange(powerData.damageMultiplier, 0.1, 10.0)
+					&& isFiniteInRange(powerData.controlMultiplier, 0.1, 10.0)) {
+				builder.wandPower(tier, new WandTier.Power(powerData.damageMultiplier, powerData.controlMultiplier));
+			} else {
+				builder.wandPower(tier, fallback);
+			}
+		}
+
+		builder.focusDamageBonusPerPoint(isFiniteInRange(data.focusDamageBonusPerPoint, 0.0, 2.0)
+						? data.focusDamageBonusPerPoint
+						: defaults.focusDamageBonusPerPoint())
+				.focusControlBonusPerPoint(isFiniteInRange(data.focusControlBonusPerPoint, 0.0, 2.0)
+						? data.focusControlBonusPerPoint
+						: defaults.focusControlBonusPerPoint())
+				.rangeSurchargePerLevel(data.rangeSurchargePerLevel)
+				.sizeSurchargePerLevel(data.sizeSurchargePerLevel)
+				.aetherPerWeight(data.aetherPerWeight)
+				.channelBaseTicks(data.channelBaseTicks)
+				.channelTicksPerWeight(data.channelTicksPerWeight)
+				.cooldownTicksPerWeight(data.cooldownTicksPerWeight)
+				.cantripAetherCost(data.cantripAetherCost)
+				.rangeLevels(data.minRangeLevel, data.maxRangeLevel)
+				.sizeLevels(data.minSizeLevel, data.maxSizeLevel);
+		return builder.build();
+	}
+
+	private static boolean isFiniteInRange(double value, double min, double max) {
+		return Double.isFinite(value) && value >= min && value <= max;
+	}
+
+	private static int intOverride(Map<String, Integer> map, Identifier id, int fallback) {
+		Integer value = map.get(id.toString());
+		return value == null ? fallback : value;
+	}
+
+	private void validateAndClamp() {
+		if (schemaVersion != CURRENT_SCHEMA_VERSION) {
+			VoiceSorcery.LOGGER.warn("Server config schemaVersion {} is not {}; reading fields defensively",
+					schemaVersion, CURRENT_SCHEMA_VERSION);
+		}
+		if (pvp == null) {
+			pvp = new Pvp();
+		}
+		pvp.damageScale = clampUnit(pvp.damageScale, "pvp.damageScale");
+		pvp.controlScale = clampUnit(pvp.controlScale, "pvp.controlScale");
+		if (caps == null) {
+			caps = new Caps();
+		}
+		caps.maxProjectilesPerCaster = clamp(caps.maxProjectilesPerCaster, 1, HARD_MAX_PROJECTILES_PER_CASTER,
+				"caps.maxProjectilesPerCaster");
+		caps.maxSplitChildrenPerProjectile = clamp(caps.maxSplitChildrenPerProjectile, 0, HARD_MAX_SPLIT_CHILDREN,
+				"caps.maxSplitChildrenPerProjectile");
+		caps.maxCandidateEntitiesPerHit = clamp(caps.maxCandidateEntitiesPerHit, 1, HARD_MAX_CANDIDATE_ENTITIES,
+				"caps.maxCandidateEntitiesPerHit");
+		caps.maxBleedStacksPerTarget = clamp(caps.maxBleedStacksPerTarget, 1, HARD_MAX_BLEED_STACKS_PER_TARGET,
+				"caps.maxBleedStacksPerTarget");
+		caps.maxActiveStatuses = clamp(caps.maxActiveStatuses, 1, HARD_MAX_ACTIVE_STATUSES,
+				"caps.maxActiveStatuses");
+		if (voice == null) {
+			voice = new Voice();
+		}
+		voice.channelMultiplier = clamp(voice.channelMultiplier, 0.25, 1.0, "voice.channelMultiplier");
+		voice.cooldownMultiplier = clamp(voice.cooldownMultiplier, 0.25, 1.0, "voice.cooldownMultiplier");
+		voice.latencyCompensationRatio = clamp(voice.latencyCompensationRatio, 0.0, 2.0,
+				"voice.latencyCompensationRatio");
+		voice.minVoiceChannelTicks = clamp(voice.minVoiceChannelTicks, 1, 100, "voice.minVoiceChannelTicks");
+		if (voice.recognition == null) {
+			voice.recognition = new Recognition();
+		}
+		if (voice.recognition.endpoint == null || voice.recognition.endpoint.isBlank()) {
+			voice.recognition.endpoint = new Recognition().endpoint;
+		}
+		voice.recognition.endpoint = voice.recognition.endpoint.trim();
+		voice.recognition.requestTimeoutMs = clamp(voice.recognition.requestTimeoutMs, 250, 15000,
+				"voice.recognition.requestTimeoutMs");
+		voice.recognition.maxConcurrentRequests = clamp(voice.recognition.maxConcurrentRequests, 1, 32,
+				"voice.recognition.maxConcurrentRequests");
+		voice.recognition.maxQueuedRequests = clamp(voice.recognition.maxQueuedRequests, 0, 64,
+				"voice.recognition.maxQueuedRequests");
+		voice.recognition.maxAudioMs = clamp(voice.recognition.maxAudioMs, 500, 5000,
+				"voice.recognition.maxAudioMs");
+		voice.recognition.healthIntervalMs = clamp(voice.recognition.healthIntervalMs, 1000, 30000,
+				"voice.recognition.healthIntervalMs");
+		if (spells == null) {
+			spells = new Spells();
+		}
+		if (spells.sizeRadii == null || spells.sizeRadii.length != 3) {
+			spells.sizeRadii = new Spells().sizeRadii;
+		}
+		if (spells.blinkDistances == null || spells.blinkDistances.length != 3) {
+			spells.blinkDistances = new Spells().blinkDistances;
+		}
+		spells.flickSpeed = clamp(spells.flickSpeed, 0.05, 5.0, "spells.flickSpeed");
+		spells.flickLifetimeTicks = clamp(spells.flickLifetimeTicks, 1, 400, "spells.flickLifetimeTicks");
+		for (int i = 0; i < spells.sizeRadii.length; i++) {
+			spells.sizeRadii[i] = clamp(spells.sizeRadii[i], 0, 8, "spells.sizeRadii");
+		}
+		for (int i = 0; i < spells.blinkDistances.length; i++) {
+			spells.blinkDistances[i] = clamp(spells.blinkDistances[i], 1, 32, "spells.blinkDistances");
+		}
+		spells.wardDurationTicks = clamp(spells.wardDurationTicks, 1, 1200, "spells.wardDurationTicks");
+		spells.wardAbsorptionHp = clamp(spells.wardAbsorptionHp, 0, 100, "spells.wardAbsorptionHp");
+		spells.emberDamage = clamp(spells.emberDamage, 0.0, 100.0, "spells.emberDamage");
+		spells.emberFireTicks = clamp(spells.emberFireTicks, 0, 600, "spells.emberFireTicks");
+		spells.emberMaxFireTicks = clamp(spells.emberMaxFireTicks, 20, 600, "spells.emberMaxFireTicks");
+		spells.cinderBonusFireTicks = clamp(spells.cinderBonusFireTicks, 0, 600, "spells.cinderBonusFireTicks");
+		spells.flareBonusRadius = clamp(spells.flareBonusRadius, 0, 8, "spells.flareBonusRadius");
+		spells.galeHorizontal = clamp(spells.galeHorizontal, 0.0, 10.0, "spells.galeHorizontal");
+		spells.galeUpward = clamp(spells.galeUpward, 0.0, 10.0, "spells.galeUpward");
+		spells.gustMultiplier = clamp(spells.gustMultiplier, 0.0, 10.0, "spells.gustMultiplier");
+		spells.updraftBonusLift = clamp(spells.updraftBonusLift, 0.0, 10.0, "spells.updraftBonusLift");
+		spells.rimeDamage = clamp(spells.rimeDamage, 0.0, 100.0, "spells.rimeDamage");
+		spells.rimeSlowTicks = clamp(spells.rimeSlowTicks, 0, 1200, "spells.rimeSlowTicks");
+		spells.rimeSlowAmplifier = clamp(spells.rimeSlowAmplifier, 0, 10, "spells.rimeSlowAmplifier");
+		spells.rimeFreezeTicks = clamp(spells.rimeFreezeTicks, 0, 1200, "spells.rimeFreezeTicks");
+		spells.deepChillBonusSlowTicks = clamp(spells.deepChillBonusSlowTicks, 0, 1200,
+				"spells.deepChillBonusSlowTicks");
+		spells.deepChillBonusFreezeTicks = clamp(spells.deepChillBonusFreezeTicks, 0, 1200,
+				"spells.deepChillBonusFreezeTicks");
+		spells.frostbiteBonusDamage = clamp(spells.frostbiteBonusDamage, 0.0, 100.0, "spells.frostbiteBonusDamage");
+		spells.shockDamage = clamp(spells.shockDamage, 0.0, 100.0, "spells.shockDamage");
+		spells.overloadDamageMultiplier = clamp(spells.overloadDamageMultiplier, 0.0, 10.0,
+				"spells.overloadDamageMultiplier");
+		spells.shockChainRange = clamp(spells.shockChainRange, 0.0, 64.0, "spells.shockChainRange");
+		spells.shockChainMaxJumps = clamp(spells.shockChainMaxJumps, 0, HARD_MAX_SHOCK_CHAIN_JUMPS,
+				"spells.shockChainMaxJumps");
+		spells.shockChainFalloff = clamp(spells.shockChainFalloff, 0.1, 1.0, "spells.shockChainFalloff");
+		spells.rendDamage = clamp(spells.rendDamage, 0.0, 100.0, "spells.rendDamage");
+		spells.rendBleedDamagePerStack = clamp(spells.rendBleedDamagePerStack, 0.0, 100.0,
+				"spells.rendBleedDamagePerStack");
+		spells.rendBleedIntervalTicks = clamp(spells.rendBleedIntervalTicks, 10, 100,
+				"spells.rendBleedIntervalTicks");
+		spells.rendBleedDurationTicks = clamp(spells.rendBleedDurationTicks, 20, 600,
+				"spells.rendBleedDurationTicks");
+		spells.rendBleedMaxDurationTicks = clamp(spells.rendBleedMaxDurationTicks, 20, 1200,
+				"spells.rendBleedMaxDurationTicks");
+		if (spells.rendBleedMaxDurationTicks < spells.rendBleedDurationTicks) {
+			VoiceSorcery.LOGGER.warn("Server config spells.rendBleedMaxDurationTicks={} is below rendBleedDurationTicks={}; raising",
+					spells.rendBleedMaxDurationTicks, spells.rendBleedDurationTicks);
+			spells.rendBleedMaxDurationTicks = spells.rendBleedDurationTicks;
+		}
+		spells.deepCutBleedMultiplier = clamp(spells.deepCutBleedMultiplier, 1.0, 3.0,
+				"spells.deepCutBleedMultiplier");
+		spells.deepCutBonusDurationTicks = clamp(spells.deepCutBonusDurationTicks, 0, 600,
+				"spells.deepCutBonusDurationTicks");
+		spells.sunderArmorReduction = clamp(spells.sunderArmorReduction, 0.0, 0.8,
+				"spells.sunderArmorReduction");
+		spells.sunderDurationTicks = clamp(spells.sunderDurationTicks, 20, 1200,
+				"spells.sunderDurationTicks");
+		spells.splitChildPotency = clamp(spells.splitChildPotency, 0.0, 1.0, "spells.splitChildPotency");
+		spells.splitChildLifetimeTicks = clamp(spells.splitChildLifetimeTicks, 1, 200,
+				"spells.splitChildLifetimeTicks");
+		spells.damageDelayInternalCooldownTicks = clamp(spells.damageDelayInternalCooldownTicks, 0, 100,
+				"spells.damageDelayInternalCooldownTicks");
+		spells.damageDelayCapTicks = clamp(spells.damageDelayCapTicks, 0, 200, "spells.damageDelayCapTicks");
+		spells.damageDelayBaseTicks = clamp(spells.damageDelayBaseTicks, 0, 200, "spells.damageDelayBaseTicks");
+		spells.damageDelayPerDamage = clamp(spells.damageDelayPerDamage, 0.0, 100.0, "spells.damageDelayPerDamage");
+		spells.aetherRegenPerSecond = clamp(spells.aetherRegenPerSecond, 0.0, 1000.0, "spells.aetherRegenPerSecond");
+		spells.aetherRegenDelayTicks = clamp(spells.aetherRegenDelayTicks, 0, 1200, "spells.aetherRegenDelayTicks");
+		if (balance == null) {
+			balance = BalanceData.defaults();
+		}
+		if (balance.wandCaps == null) {
+			balance.wandCaps = new LinkedHashMap<>();
+		}
+		if (balance.wandPower == null) {
+			balance.wandPower = new LinkedHashMap<>();
+		}
+		BalanceDefaults balanceDefaults = BalanceDefaults.defaults();
+		for (WandTier tier : WandTier.values()) {
+			WandPowerData powerData = balance.wandPower.get(tier.id());
+			if (powerData == null) {
+				WandTier.Power power = balanceDefaults.power(tier);
+				powerData = new WandPowerData();
+				powerData.damageMultiplier = power.damage();
+				powerData.controlMultiplier = power.control();
+				balance.wandPower.put(tier.id(), powerData);
+			} else {
+				powerData.damageMultiplier = clamp(powerData.damageMultiplier, 0.1, 10.0,
+						"balance.wandPower." + tier.id() + ".damageMultiplier");
+				powerData.controlMultiplier = clamp(powerData.controlMultiplier, 0.1, 10.0,
+						"balance.wandPower." + tier.id() + ".controlMultiplier");
+			}
+		}
+		balance.focusDamageBonusPerPoint = clamp(balance.focusDamageBonusPerPoint, 0.0, 2.0,
+				"balance.focusDamageBonusPerPoint");
+		balance.focusControlBonusPerPoint = clamp(balance.focusControlBonusPerPoint, 0.0, 2.0,
+				"balance.focusControlBonusPerPoint");
+	}
+
+	private static double clampUnit(double value, String name) {
+		return clamp(value, 0.0, 1.0, name);
+	}
+
+	private static double clamp(double value, double min, double max, String name) {
+		if (Double.isNaN(value) || value < min || value > max) {
+			VoiceSorcery.LOGGER.warn("Server config {}={} out of range [{}, {}]; clamping", name, value, min, max);
+			return Double.isNaN(value) ? min : Math.max(min, Math.min(max, value));
+		}
+		return value;
+	}
+
+	private static int clamp(int value, int min, int max, String name) {
+		if (value < min || value > max) {
+			VoiceSorcery.LOGGER.warn("Server config {}={} out of range [{}, {}]; clamping", name, value, min, max);
+			return Math.max(min, Math.min(max, value));
+		}
+		return value;
+	}
+
+	/** Deep-enough copy for tests that need to toggle a single policy flag. */
+	public ServerConfig copy() {
+		ServerConfig copy = GSON.fromJson(GSON.toJsonTree(this), ServerConfig.class);
+		Objects.requireNonNull(copy);
+		return copy;
+	}
+}

@@ -1,0 +1,392 @@
+package dev.voicesorcery.progression;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import com.mojang.datafixers.util.Pair;
+import com.mojang.serialization.Codec;
+import com.mojang.serialization.DataResult;
+import com.mojang.serialization.DynamicOps;
+import com.mojang.serialization.codecs.RecordCodecBuilder;
+
+import dev.voicesorcery.VoiceSorcery;
+import dev.voicesorcery.blueprint.Blueprint;
+import dev.voicesorcery.blueprint.BlueprintCodec;
+
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.Tag;
+import net.minecraft.resources.Identifier;
+import org.jetbrains.annotations.Nullable;
+
+/**
+ * Versioned Minecraft Codec for {@link PlayerProgress}. Missing fields default
+ * safely for older saves; an unknown schema version fails closed by loading a
+ * blocked placeholder that preserves the raw NBT on save and refuses actions.
+ */
+public final class ProgressCodec {
+	private static final Codec<List<String>> STRING_LIST = Codec.STRING.listOf();
+	private static final Codec<Map<String, Long>> COOLDOWN_MAP = Codec.unboundedMap(Codec.STRING, Codec.LONG);
+
+	private record CodexData(
+			String signature,
+			String blueprint,
+			long firstForgedAt,
+			int inscriptionCount
+	) {
+		private static final Codec<CodexData> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+				Codec.STRING.optionalFieldOf("signature", "").forGetter(CodexData::signature),
+				Codec.STRING.optionalFieldOf("blueprint", "").forGetter(CodexData::blueprint),
+				Codec.LONG.optionalFieldOf("first_forged_at", 0L).forGetter(CodexData::firstForgedAt),
+				Codec.INT.optionalFieldOf("inscription_count", 0).forGetter(CodexData::inscriptionCount)
+		).apply(instance, CodexData::new));
+
+		private static CodexData from(CodexEntry entry) {
+			return new CodexData(
+					entry.signature(),
+					BlueprintCodec.encode(entry.blueprint()),
+					entry.firstForgedAt(),
+					entry.inscriptionCount()
+			);
+		}
+
+		private @Nullable CodexEntry toEntry() {
+			Blueprint decoded = tryDecodeBlueprint(blueprint);
+			if (decoded == null) {
+				VoiceSorcery.LOGGER.warn("Skipping invalid Codex blueprint in player progress: {}", blueprint);
+				return null;
+			}
+			Blueprint canonical = decoded.canonical();
+			String resolvedSignature = signature == null || signature.isEmpty()
+					? dev.voicesorcery.blueprint.SpellSignature.of(canonical)
+					: signature;
+			return new CodexEntry(resolvedSignature, canonical, Math.max(0L, firstForgedAt), Math.max(0, inscriptionCount));
+		}
+	}
+
+	private record PageData(
+			String id,
+			String name,
+			String blueprint,
+			String effectiveBlueprint,
+			int rank,
+			List<String> trials,
+			List<String> completedTrials,
+			String mutation,
+			String forgeBiome,
+			long createdAt
+	) {
+		private static final Codec<PageData> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+				Codec.STRING.optionalFieldOf("id", "").forGetter(PageData::id),
+				Codec.STRING.optionalFieldOf("name", "").forGetter(PageData::name),
+				Codec.STRING.optionalFieldOf("blueprint", "").forGetter(PageData::blueprint),
+				Codec.STRING.optionalFieldOf("effective_blueprint", "").forGetter(PageData::effectiveBlueprint),
+				Codec.INT.optionalFieldOf("rank", 0).forGetter(PageData::rank),
+				STRING_LIST.optionalFieldOf("trials", List.of()).forGetter(PageData::trials),
+				STRING_LIST.optionalFieldOf("completed_trials", List.of()).forGetter(PageData::completedTrials),
+				Codec.STRING.optionalFieldOf("mutation", "").forGetter(PageData::mutation),
+				Codec.STRING.optionalFieldOf("forge_biome", "").forGetter(PageData::forgeBiome),
+				Codec.LONG.optionalFieldOf("created_at", 0L).forGetter(PageData::createdAt)
+		).apply(instance, PageData::new));
+
+		private static PageData from(GrimoirePage page) {
+			List<String> completed = new ArrayList<>();
+			for (Identifier id : page.completedTrials()) {
+				completed.add(id.toString());
+			}
+			return new PageData(
+					page.id().toString(),
+					page.displayName(),
+					BlueprintCodec.encode(page.blueprint()),
+					BlueprintCodec.encode(page.effectiveBlueprint()),
+					page.rank(),
+					page.trials().stream().map(Identifier::toString).toList(),
+					completed,
+					page.mutation() == null ? "" : page.mutation().toString(),
+					page.forgeBiome() == null ? "" : page.forgeBiome().toString(),
+					page.createdAt()
+			);
+		}
+
+		private @Nullable GrimoirePage toPage() {
+			UUID uuid;
+			try {
+				uuid = UUID.fromString(id);
+			} catch (RuntimeException exception) {
+				VoiceSorcery.LOGGER.warn("Skipping invalid page UUID in player progress: {}", id);
+				return null;
+			}
+			Blueprint base = tryDecodeBlueprint(blueprint);
+			if (base == null) {
+				VoiceSorcery.LOGGER.warn("Skipping invalid page blueprint in player progress: {}", blueprint);
+				return null;
+			}
+			Blueprint canonicalBase = base.canonical();
+			Identifier mutationId = tryParseId(mutation);
+			Blueprint effective = tryDecodeBlueprint(effectiveBlueprint);
+			if (effective == null || effective.form() == null) {
+				effective = mutationId == null ? canonicalBase : canonicalBase.withMutation(mutationId);
+			}
+			effective = effective.canonical();
+			if (mutationId == null) {
+				mutationId = effective.mutation();
+			}
+			List<Identifier> assigned = new ArrayList<>();
+			for (String raw : trials) {
+				Identifier trial = tryParseId(raw);
+				if (trial != null && TrialDefinition.byId(trial) != null && !assigned.contains(trial)) {
+					assigned.add(trial);
+				}
+			}
+			if (assigned.isEmpty()) {
+				assigned = TrialService.selectTrials(uuid, canonicalBase);
+			}
+			Set<Identifier> completed = new LinkedHashSet<>();
+			for (String raw : completedTrials) {
+				Identifier trial = tryParseId(raw);
+				if (trial != null && assigned.contains(trial)) {
+					completed.add(trial);
+				}
+			}
+			return new GrimoirePage(
+					uuid,
+					canonicalBase,
+					effective,
+					name == null ? "" : name,
+					Math.max(0, rank),
+					assigned,
+					completed,
+					mutationId,
+					tryParseId(forgeBiome),
+					Math.max(0L, createdAt)
+			);
+		}
+	}
+
+	private record ProgressData(
+			int schemaVersion,
+			List<String> knownWords,
+			Map<String, CodexData> codex,
+			List<PageData> pages,
+			Map<String, String> spokenAliases,
+			List<String> attunedOrder,
+			boolean cantripEnrolled,
+			int aether,
+			Map<String, Long> cooldowns,
+			long lastCastActivityTick,
+			double regenAccumulator,
+			boolean firstAttunementComplete
+	) {
+		private static final Codec<Map<String, CodexData>> CODEX_MAP = Codec.unboundedMap(Codec.STRING, CodexData.CODEC);
+		private static final Codec<List<PageData>> PAGE_LIST = Codec.list(PageData.CODEC);
+		private static final Codec<ProgressData> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+				Codec.INT.optionalFieldOf("schema_version", 0).forGetter(ProgressData::schemaVersion),
+				STRING_LIST.optionalFieldOf("known_words", List.of()).forGetter(ProgressData::knownWords),
+				CODEX_MAP.optionalFieldOf("codex", Map.of()).forGetter(ProgressData::codex),
+				PAGE_LIST.optionalFieldOf("pages", List.of()).forGetter(ProgressData::pages),
+				Codec.unboundedMap(Codec.STRING, Codec.STRING).optionalFieldOf("spoken_aliases", Map.of())
+						.forGetter(ProgressData::spokenAliases),
+				STRING_LIST.optionalFieldOf("attuned_order", List.of()).forGetter(ProgressData::attunedOrder),
+				Codec.BOOL.optionalFieldOf("cantrip_enrolled", false).forGetter(ProgressData::cantripEnrolled),
+				Codec.INT.optionalFieldOf("aether", 0).forGetter(ProgressData::aether),
+				COOLDOWN_MAP.optionalFieldOf("cooldowns", Map.of()).forGetter(ProgressData::cooldowns),
+				Codec.LONG.optionalFieldOf("last_cast_tick", PlayerProgress.NO_CAST_TICK)
+						.forGetter(ProgressData::lastCastActivityTick),
+				Codec.DOUBLE.optionalFieldOf("regen_accumulator", 0.0).forGetter(ProgressData::regenAccumulator),
+				Codec.BOOL.optionalFieldOf("first_attunement_complete", false)
+						.forGetter(ProgressData::firstAttunementComplete)
+		).apply(instance, ProgressData::new));
+
+		private static ProgressData from(PlayerProgress progress) {
+			List<String> known = new ArrayList<>();
+			for (Identifier id : progress.knownWords()) {
+				known.add(id.toString());
+			}
+			Map<String, CodexData> codexData = new LinkedHashMap<>();
+			progress.codex().forEach((signature, entry) -> codexData.put(signature, CodexData.from(entry)));
+			List<PageData> pageData = new ArrayList<>();
+			for (GrimoirePage page : progress.pages().values()) {
+				pageData.add(PageData.from(page));
+			}
+			Map<String, String> aliases = new LinkedHashMap<>();
+			progress.spokenAliases().forEach((id, alias) -> aliases.put(id.toString(), alias));
+			List<String> attuned = new ArrayList<>();
+			for (UUID id : progress.attunedOrder()) {
+				attuned.add(id.toString());
+			}
+			Map<String, Long> cooldowns = new LinkedHashMap<>();
+			progress.cooldownEndTicks().forEach((id, endTick) -> cooldowns.put(id.toString(), endTick));
+			return new ProgressData(
+					PlayerProgress.CURRENT_SCHEMA_VERSION,
+					known,
+					codexData,
+					pageData,
+					aliases,
+					attuned,
+					progress.cantripEnrolled(),
+					progress.aether(),
+					cooldowns,
+					progress.lastCastActivityTick(),
+					progress.regenAccumulator(),
+					progress.firstAttunementComplete()
+			);
+		}
+
+		private PlayerProgress toProgress(int loadedSchema) {
+			PlayerProgress progress = new PlayerProgress();
+			Set<Identifier> known = new LinkedHashSet<>();
+			for (String raw : knownWords) {
+				Identifier id = tryParseId(raw);
+				if (id != null) {
+					known.add(id);
+				}
+			}
+			Map<String, CodexEntry> entries = new LinkedHashMap<>();
+			for (CodexData data : codex.values()) {
+				CodexEntry entry = data.toEntry();
+				if (entry != null) {
+					entries.put(entry.signature(), entry);
+				}
+			}
+			Map<UUID, GrimoirePage> pagesMap = new LinkedHashMap<>();
+			for (PageData data : pages) {
+				GrimoirePage page = data.toPage();
+				if (page != null) {
+					pagesMap.put(page.id(), page);
+				}
+			}
+			Map<UUID, String> aliasMap = new LinkedHashMap<>();
+			if (spokenAliases != null) {
+				for (Map.Entry<String, String> entry : spokenAliases.entrySet()) {
+					try {
+						if (entry.getKey() != null && entry.getValue() != null && !entry.getValue().isBlank()) {
+							aliasMap.put(UUID.fromString(entry.getKey()), entry.getValue());
+						}
+					} catch (RuntimeException ignored) {
+					}
+				}
+			}
+			List<UUID> order = new ArrayList<>();
+			for (String raw : attunedOrder) {
+				try {
+					UUID id = UUID.fromString(raw);
+					if (pagesMap.containsKey(id) && !order.contains(id)) {
+						order.add(id);
+					}
+				} catch (RuntimeException ignored) {
+				}
+			}
+			Map<UUID, Long> cooldownMap = new LinkedHashMap<>();
+			for (Map.Entry<String, Long> entry : cooldowns.entrySet()) {
+				try {
+					UUID id = UUID.fromString(entry.getKey());
+					if (entry.getValue() != null) {
+						cooldownMap.put(id, entry.getValue());
+					}
+				} catch (RuntimeException ignored) {
+				}
+			}
+			boolean migratedFirstAttunement = firstAttunementComplete;
+			if (loadedSchema < PlayerProgress.CURRENT_SCHEMA_VERSION && cantripEnrolled) {
+				migratedFirstAttunement = true;
+			}
+			progress.copyFromData(
+					known,
+					entries,
+					pagesMap,
+					aliasMap,
+					order,
+					cantripEnrolled,
+					aether,
+					cooldownMap,
+					lastCastActivityTick,
+					regenAccumulator,
+					migratedFirstAttunement
+			);
+			progress.migrateToCurrentSchema();
+			return progress;
+		}
+	}
+
+	public static final Codec<PlayerProgress> CODEC = Codec.of(ProgressCodec::encode, ProgressCodec::decode);
+
+	private ProgressCodec() {
+	}
+
+	private static <T> DataResult<T> encode(PlayerProgress input, DynamicOps<T> ops, T prefix) {
+		if (input.isBlocked()) {
+			Tag raw = input.rawSnapshot();
+			if (raw != null) {
+				try {
+					@SuppressWarnings("unchecked")
+					T converted = (T) NbtOps.INSTANCE.convertTo(ops, raw);
+					return DataResult.success(converted);
+				} catch (RuntimeException exception) {
+					VoiceSorcery.LOGGER.warn("Could not re-encode blocked VoiceSorcery progress: {}", exception.getMessage());
+				}
+			}
+			return DataResult.error(() -> "Blocked VoiceSorcery progress has no raw snapshot");
+		}
+		return ProgressData.CODEC.encode(ProgressData.from(input), ops, prefix);
+	}
+
+	private static <T> DataResult<Pair<PlayerProgress, T>> decode(DynamicOps<T> ops, T input) {
+		int schema = readSchemaVersion(ops, input);
+		if (schema < 0 || schema > PlayerProgress.CURRENT_SCHEMA_VERSION) {
+			VoiceSorcery.LOGGER.warn(
+					"Unknown VoiceSorcery progress schemaVersion {} (supported <= {}); failing closed for this player",
+					schema,
+					PlayerProgress.CURRENT_SCHEMA_VERSION
+			);
+			Tag raw = null;
+			try {
+				raw = (Tag) ops.convertTo(NbtOps.INSTANCE, input);
+			} catch (RuntimeException exception) {
+				VoiceSorcery.LOGGER.warn("Could not capture raw blocked progress: {}", exception.getMessage());
+			}
+			PlayerProgress blocked = PlayerProgress.blocked(schema, raw);
+			return DataResult.success(Pair.of(blocked, ops.empty()));
+		}
+		DataResult<Pair<ProgressData, T>> decoded = ProgressData.CODEC.decode(ops, input);
+		if (decoded.result().isEmpty()) {
+			return DataResult.error(() -> "Invalid VoiceSorcery progress data: "
+					+ decoded.error().map(error -> error.message()).orElse("unknown error"));
+		}
+		Pair<ProgressData, T> pair = decoded.result().get();
+		return DataResult.success(Pair.of(pair.getFirst().toProgress(schema), pair.getSecond()));
+	}
+
+	private static <T> int readSchemaVersion(DynamicOps<T> ops, T input) {
+		return ops.get(input, "schema_version")
+				.result()
+				.flatMap(value -> ops.getNumberValue(value).result())
+				.map(Number::intValue)
+				.orElse(0);
+	}
+
+	private static @Nullable Blueprint tryDecodeBlueprint(String json) {
+		if (json == null || json.isBlank()) {
+			return null;
+		}
+		try {
+			return BlueprintCodec.decode(json);
+		} catch (RuntimeException exception) {
+			return null;
+		}
+	}
+
+	private static @Nullable Identifier tryParseId(String raw) {
+		if (raw == null || raw.isBlank()) {
+			return null;
+		}
+		try {
+			return Identifier.parse(raw);
+		} catch (RuntimeException exception) {
+			return null;
+		}
+	}
+}

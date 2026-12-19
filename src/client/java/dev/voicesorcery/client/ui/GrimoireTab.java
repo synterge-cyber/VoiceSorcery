@@ -1,0 +1,241 @@
+package dev.voicesorcery.client.ui;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+
+import dev.voicesorcery.client.input.CastInputController;
+import dev.voicesorcery.client.input.CastMode;
+import dev.voicesorcery.client.ui.layout.TableLayout;
+import dev.voicesorcery.client.ui.layout.TableStyle;
+import dev.voicesorcery.client.ui.widgets.ConfirmationDialog;
+import dev.voicesorcery.client.ui.widgets.TableCardRow;
+import dev.voicesorcery.client.ui.widgets.TableScrollArea;
+import dev.voicesorcery.client.ui.widgets.TableTextBlock;
+import dev.voicesorcery.client.ui.widgets.UiKit;
+import dev.voicesorcery.network.PageActionC2S;
+import dev.voicesorcery.network.TableSyncS2C;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.layouts.Layout;
+import net.minecraft.client.gui.layouts.LinearLayout;
+import net.minecraft.client.gui.navigation.ScreenRectangle;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+import org.jetbrains.annotations.Nullable;
+
+/** Grimoire tab: ordered pages with attunement, trials, mutations and page actions. */
+public final class GrimoireTab extends TableTab {
+	private static final int ACTION_WIDTH = 130;
+	private @Nullable TableScrollArea scrollArea;
+	private double scrollOffset;
+	private boolean resetScrollOnBuild = true;
+
+	public GrimoireTab(ArcaneTableScreen screen) {
+		super(screen);
+	}
+
+	@Override
+	String titleKey() {
+		return "voicesorcery.table.tab.grimoire";
+	}
+
+	@Override
+	void onSync() {
+		scrollOffset = 0;
+		resetScrollOnBuild = true;
+	}
+
+	@Override
+	Layout buildContent(int contentWidth, int contentHeight) {
+		if (scrollArea != null && !resetScrollOnBuild) {
+			scrollOffset = scrollArea.scrollAmount();
+		}
+		resetScrollOnBuild = false;
+		scrollArea = null;
+
+		TableSyncS2C sync = screen.sync();
+		if (sync == null) {
+			return null;
+		}
+		Font font = screen.getFont();
+		int innerWidth = TableLayout.scrollContentWidth(contentWidth);
+		LinearLayout content = LinearLayout.vertical().spacing(TableStyle.SECTION_GAP);
+		if (sync.pages().isEmpty()) {
+			content.addChild(messageCard(font, innerWidth,
+					Component.translatable("voicesorcery.table.grimoire.empty")));
+		} else {
+			List<TableSyncS2C.PageView> sorted = new ArrayList<>(sync.pages());
+			sorted.sort(Comparator
+					.comparing((TableSyncS2C.PageView page) -> !page.attuned())
+					.thenComparingInt(page -> page.attuned() ? Math.max(0, page.attunedIndex()) : 0));
+			for (TableSyncS2C.PageView page : sorted) {
+				content.addChild(pageRow(font, innerWidth, page));
+			}
+		}
+		scrollArea = new TableScrollArea(Minecraft.getInstance(), content, contentWidth, contentHeight);
+		topLevelWidgets.add(scrollArea.container());
+		return scrollArea.scrollLayout();
+	}
+
+	private TableCardRow messageCard(Font font, int rowWidth, Component message) {
+		int bodyWidth = TableCardRow.bodyWidth(rowWidth, 0, false);
+		TableTextBlock body = new TableTextBlock(font, bodyWidth).wrapped(message, UiKit.COLOR_MUTED, 4);
+		int height = Math.max(TableStyle.LINE_HEIGHT, body.height()) + 2 * TableStyle.CARD_PAD;
+		return TableCardRow.create(0, 0, rowWidth, height, 0, Component.empty(), body::render, List.of());
+	}
+
+	private TableCardRow pageRow(Font font, int rowWidth, TableSyncS2C.PageView page) {
+		int actionWidth = Math.min(ACTION_WIDTH, Math.max(0, rowWidth - 2 * TableStyle.CARD_PAD));
+		int bodyWidth = TableCardRow.bodyWidth(rowWidth, actionWidth, true);
+		TableTextBlock body = new TableTextBlock(font, bodyWidth);
+		body.line(Component.literal(page.displayName()), UiKit.COLOR_ACCENT);
+
+		Component status = switch (statusKey(page)) {
+			case "active" -> Component.translatable("voicesorcery.table.grimoire.status.active");
+			case "inactive" -> Component.translatable("voicesorcery.table.grimoire.status.inactive");
+			default -> Component.translatable("voicesorcery.table.grimoire.status.unattuned");
+		};
+		Component rankStatus = Component.translatable("voicesorcery.table.grimoire.rank_status", page.rank(), status);
+		body.line(rankStatus, page.attuned() && page.activeAttuned() ? UiKit.COLOR_GOOD
+				: page.attuned() ? UiKit.COLOR_WARNING : UiKit.COLOR_MUTED);
+
+		CastInputController controller = CastInputController.instance();
+		CastMode activeMode = controller == null ? CastMode.KEYBOARD : controller.mode();
+		int channel = activeMode == CastMode.VOICE && page.voiceChannelTicks() > 0
+				? page.voiceChannelTicks()
+				: page.channelTicks();
+		int cooldown = activeMode == CastMode.VOICE && page.voiceCooldownTicks() > 0
+				? page.voiceCooldownTicks()
+				: page.cooldownTicks();
+		Component stats = Component.translatable(activeMode == CastMode.VOICE
+						? "voicesorcery.table.card.stats_voice"
+						: "voicesorcery.table.card.stats",
+				page.weight(), page.castAetherCost(), channel, UiKit.seconds(channel),
+				cooldown, UiKit.seconds(cooldown));
+		body.line(stats, UiKit.COLOR_MUTED);
+		body.line(Component.literal(page.effectSummary()), UiKit.COLOR_INFO);
+
+		int done = page.completedTrials().size();
+		Component trialHeader = Component.translatable("voicesorcery.table.grimoire.trials_header", done,
+				page.trials().size());
+		body.line(trialHeader, UiKit.COLOR_ACCENT);
+		for (String trialId : page.trials()) {
+			boolean completed = page.completedTrials().contains(trialId);
+			Component line = Component.translatable("voicesorcery.table.grimoire.trial_line",
+					UiKit.trialName(trialId),
+					Component.translatable(completed
+							? "voicesorcery.table.grimoire.trial_done"
+							: "voicesorcery.table.grimoire.trial_not_done"));
+			body.line(line, completed ? UiKit.COLOR_GOOD : UiKit.COLOR_MUTED);
+		}
+
+		List<AbstractWidget> actions = new ArrayList<>();
+		Button attune = Button.builder(
+				Component.translatable(page.attuned()
+						? "voicesorcery.table.grimoire.detach"
+						: "voicesorcery.table.grimoire.attune"),
+				button -> screen.sendPageAction(new PageActionC2S(
+						page.attuned() ? PageActionC2S.Action.DETACH : PageActionC2S.Action.ATTUNE,
+						page.id(), "", "", "", false)))
+				.bounds(0, 0, actionWidth, TableStyle.BUTTON_HEIGHT).build();
+		actions.add(attune);
+
+		Button rename = Button.builder(Component.translatable("voicesorcery.table.grimoire.rename"), button -> {
+			screen.showDialog(new ConfirmationDialog(
+					Component.translatable("voicesorcery.table.grimoire.rename_title"),
+					Component.translatable("voicesorcery.table.grimoire.rename_message"),
+					Component.translatable("voicesorcery.table.grimoire.rename_confirm"),
+					true,
+					page.displayName(),
+					Component.translatable("voicesorcery.table.dialog.name"),
+					name -> screen.sendPageAction(new PageActionC2S(
+							PageActionC2S.Action.RENAME, page.id(), "", name, "", false))
+			));
+		}).bounds(0, 0, actionWidth, TableStyle.BUTTON_HEIGHT).build();
+		actions.add(rename);
+
+		Button record = Button.builder(Component.translatable("voicesorcery.table.grimoire.re_record"), button ->
+				screen.openRecordPage(page.id(), page.displayName()))
+				.bounds(0, 0, actionWidth, TableStyle.BUTTON_HEIGHT).build();
+		actions.add(record);
+
+		Button delete = Button.builder(Component.translatable("voicesorcery.table.grimoire.delete"), button -> {
+			screen.showDialog(new ConfirmationDialog(
+					Component.translatable("voicesorcery.table.grimoire.delete_title"),
+					Component.translatable("voicesorcery.table.grimoire.delete_message", page.displayName()),
+					Component.translatable("voicesorcery.table.grimoire.delete_confirm"),
+					name -> screen.sendPageAction(new PageActionC2S(
+							PageActionC2S.Action.DELETE, page.id(), "", "", "", false))
+			));
+		}).bounds(0, 0, actionWidth, TableStyle.BUTTON_HEIGHT).build();
+		actions.add(delete);
+
+		boolean showOptions = page.mutation().isEmpty() && !page.mutationOptions().isEmpty() && page.rank() == 0;
+		if (!page.mutation().isEmpty()) {
+			Component mutationLine = Component.translatable("voicesorcery.table.grimoire.mutation_line",
+					UiKit.mutationName(page.mutation()), UiKit.mutationDescription(page.mutation()));
+			body.line(mutationLine, UiKit.COLOR_INFO);
+		} else if (showOptions) {
+			if (!page.trialsComplete()) {
+				body.line(Component.translatable("voicesorcery.table.grimoire.mutation_locked"), UiKit.COLOR_MUTED);
+			} else {
+				body.line(Component.translatable("voicesorcery.table.grimoire.mutation_ready"), UiKit.COLOR_ACCENT);
+				boolean bothBlocked = page.mutationOptions().stream()
+						.noneMatch(TableSyncS2C.MutationOptionView::fitsCurrentWand);
+				for (TableSyncS2C.MutationOptionView option : page.mutationOptions()) {
+					Identifier mutationId = UiKit.parseIdentifier(option.id());
+					Component text = Component.translatable("voicesorcery.table.grimoire.mutation_option",
+							UiKit.mutationName(mutationId), option.weightDelta(), option.totalWeight(),
+							UiKit.mutationDescription(mutationId));
+					if (!option.fitsCurrentWand()) {
+						text = Component.translatable("voicesorcery.table.grimoire.mutation_requires_adept", text);
+					}
+					body.line(text, option.fitsCurrentWand() ? UiKit.COLOR_TEXT : UiKit.COLOR_BAD);
+					Button choose = Button.builder(
+							Component.translatable("voicesorcery.table.grimoire.mutation_choose",
+									UiKit.mutationName(mutationId)),
+							button -> screen.sendPageAction(new PageActionC2S(
+									PageActionC2S.Action.CHOOSE_MUTATION, page.id(), "", "",
+									option.id(), false)))
+							.bounds(0, 0, actionWidth, TableStyle.BUTTON_HEIGHT).build();
+					choose.active = option.fitsCurrentWand();
+					actions.add(choose);
+				}
+				if (bothBlocked) {
+					body.line(Component.translatable("voicesorcery.table.grimoire.mutation_both_blocked"),
+							UiKit.COLOR_WARNING);
+				}
+			}
+		}
+
+		int actionHeight = TableCardRow.actionColumnHeight(actions);
+		int height = Math.max(body.height(), actionHeight) + 2 * TableStyle.CARD_PAD;
+		TableCardRow row = TableCardRow.create(0, 0, rowWidth, height, actionWidth,
+				Component.literal(page.displayName()), body::render, actions);
+		int fill = page.attuned() && page.activeAttuned() ? 0xDD24203A : UiKit.COLOR_CARD;
+		int border = page.attuned() && page.activeAttuned() ? UiKit.COLOR_ACCENT : UiKit.COLOR_BORDER_MUTED;
+		row.card().setColors(fill, border);
+		return row;
+	}
+
+	private static String statusKey(TableSyncS2C.PageView page) {
+		if (!page.attuned()) {
+			return "unattuned";
+		}
+		return page.activeAttuned() ? "active" : "inactive";
+	}
+
+	@Override
+	public void doLayout(ScreenRectangle area) {
+		if (scrollArea == null) {
+			return;
+		}
+		TableLayout.Rect content = new TableLayout.Rect(area.left(), area.top(), area.width(), area.height());
+		scrollArea.setBounds(content);
+		scrollArea.setScrollAmount(scrollOffset);
+	}
+}

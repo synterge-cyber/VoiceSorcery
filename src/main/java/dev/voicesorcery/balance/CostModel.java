@@ -1,0 +1,255 @@
+package dev.voicesorcery.balance;
+
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+
+import dev.voicesorcery.blueprint.Blueprint;
+import dev.voicesorcery.progression.MutationRegistry;
+import dev.voicesorcery.word.EffectWord;
+import dev.voicesorcery.word.FormWord;
+import dev.voicesorcery.word.ModifierWord;
+import dev.voicesorcery.word.WordRegistry;
+
+import net.minecraft.resources.Identifier;
+
+/**
+ * Pure pricing for valid blueprints using the formulas in section 6.3 of the
+ * plan. All numbers come from {@link BalanceDefaults}.
+ */
+public final class CostModel {
+	private final BalanceDefaults balance;
+
+	public CostModel() {
+		this(BalanceDefaults.defaults());
+	}
+
+	public CostModel(BalanceDefaults balance) {
+		this.balance = Objects.requireNonNull(balance, "balance");
+	}
+
+	/** Preview returned before committing a forge or cast. */
+	public record Preview(
+			int weight,
+			int aetherCost,
+			int channelTicks,
+			int cooldownTicks,
+			String effectSummary
+	) {
+	}
+
+	public Preview preview(Blueprint blueprint) {
+		Objects.requireNonNull(blueprint, "blueprint");
+		Blueprint canonical = blueprint.canonical();
+		int weight = weight(canonical);
+		boolean cantrip = canonical.isCantrip();
+		int aetherCost = cantrip
+				? balance.cantripAetherCost()
+				: weight * balance.aetherPerWeight();
+		int channelTicks = balance.channelBaseTicks() + balance.channelTicksPerWeight() * weight;
+		int cooldownTicks = balance.formCooldownBaseTicks(canonical.form())
+				+ balance.cooldownTicksPerWeight() * weight;
+		return new Preview(weight, aetherCost, channelTicks, cooldownTicks, summarize(canonical, weight, cantrip));
+	}
+
+	/**
+	 * Weight = sum(word weights) + rangeLevel * range surcharge
+	 * + sizeLevel * size surcharge * effect area factor + mutation Weight.
+	 */
+	public int weight(Blueprint blueprint) {
+		Objects.requireNonNull(blueprint, "blueprint");
+		Blueprint canonical = blueprint.canonical();
+		FormWord form = WordRegistry.form(canonical.form())
+				.orElseThrow(() -> new IllegalArgumentException("Unknown or non-Form word: " + canonical.form()));
+		int weight = balance.wordWeight(form.id());
+
+		if (canonical.effect() != null) {
+			EffectWord effect = WordRegistry.effect(canonical.effect())
+					.orElseThrow(() -> new IllegalArgumentException("Unknown or non-Effect word: " + canonical.effect()));
+			weight += balance.wordWeight(effect.id());
+		}
+
+		for (Identifier modifierId : canonical.modifiers()) {
+			ModifierWord modifier = WordRegistry.modifier(modifierId)
+					.orElseThrow(() -> new IllegalArgumentException("Unknown or non-Modifier word: " + modifierId));
+			weight += balance.wordWeight(modifier.id());
+		}
+
+		weight += canonical.rangeLevel() * balance.rangeSurchargePerLevel();
+		if (canonical.effect() != null) {
+			weight += canonical.sizeLevel() * balance.sizeSurchargePerLevel()
+					* balance.effectAreaFactor(canonical.effect());
+		}
+		if (canonical.mutation() != null) {
+			weight += balance.mutationWeight(canonical.mutation());
+		}
+		return weight;
+	}
+
+	private String summarize(Blueprint blueprint, int weight, boolean cantrip) {
+		if (cantrip) {
+			FormWord flick = WordRegistry.form(blueprint.form()).orElseThrow();
+			return capitalize(displayName(flick.id()))
+					+ " cantrip: zero-Aether seed projectile with low knockback"
+					+ " (range " + blueprint.rangeLevel() + ", size disabled).";
+		}
+
+		FormWord form = WordRegistry.form(blueprint.form()).orElseThrow();
+		StringBuilder summary = new StringBuilder();
+		if (blueprint.effect() == null) {
+			summary.append(formDescription(form.id()));
+			summary.append(" (").append(dialDescription(blueprint, form)).append("): ");
+			if (WordRegistry.BLINK.equals(form.id())) {
+				summary.append("teleports to the aimed location; no Effect on arrival");
+			} else {
+				summary.append("casts with no Effect on arrival");
+			}
+			summary.append('.');
+			appendModifiersAndMutation(summary, blueprint);
+			return summary.toString();
+		}
+
+		EffectWord effect = WordRegistry.effect(blueprint.effect()).orElseThrow();
+		summary.append(formDescription(form.id()));
+		summary.append(" + ").append(capitalize(displayName(effect.id())));
+		summary.append(" (").append(dialDescription(blueprint, form)).append("): ");
+		summary.append(effectDescription(form.id(), effect.id()));
+		summary.append('.');
+		appendModifiersAndMutation(summary, blueprint);
+		return summary.toString();
+	}
+
+	private void appendModifiersAndMutation(StringBuilder summary, Blueprint blueprint) {
+		List<Identifier> modifiers = blueprint.canonical().modifiers();
+		for (Identifier modifierId : modifiers) {
+			ModifierWord modifier = WordRegistry.modifier(modifierId).orElseThrow();
+			if (modifierId.equals(WordRegistry.SPLIT)) {
+				summary.append(" Split: spawns two child projectiles on impact at 60% effect potency.");
+			} else {
+				summary.append(' ').append(capitalize(displayName(modifier.id()))).append('.');
+			}
+		}
+		if (blueprint.mutation() != null) {
+			MutationRegistry.Definition mutation = MutationRegistry.get(blueprint.mutation())
+					.orElseThrow(() -> new IllegalArgumentException("Unknown mutation: " + blueprint.mutation()));
+			summary.append(" Mutation ").append(capitalize(displayName(mutation.id())))
+					.append(" (+").append(balance.mutationWeight(mutation.id())).append(" Weight): ")
+					.append(mutationDescription(mutation.id()))
+					.append('.');
+		}
+	}
+
+	private String dialDescription(Blueprint blueprint, FormWord form) {
+		String range = form.supportsRange()
+				? "range " + blueprint.rangeLevel()
+				: "range disabled";
+		// Size needs an Effect even on Forms that normally support the dial.
+		String size = form.supportsSize() && blueprint.effect() != null
+				? "size " + blueprint.sizeLevel()
+				: "size disabled";
+		return range + ", " + size;
+	}
+
+	private static String formDescription(Identifier formId) {
+		if (formId.equals(WordRegistry.FLICK)) {
+			return "Flick projectile";
+		}
+		if (formId.equals(WordRegistry.WARD)) {
+			return "Ward shield";
+		}
+		if (formId.equals(WordRegistry.BLINK)) {
+			return "Blink teleport";
+		}
+		return capitalize(displayName(formId));
+	}
+
+	private static String effectDescription(Identifier formId, Identifier effectId) {
+		String effect = effectDetail(effectId);
+		if (formId.equals(WordRegistry.WARD)) {
+			return "applies " + effect + " to a melee attacker when the Ward blocks a hit";
+		}
+		if (formId.equals(WordRegistry.BLINK)) {
+			return "applies " + effect + " in a burst on arrival";
+		}
+		return "applies " + effect + " on impact";
+	}
+
+	private static String effectDetail(Identifier effectId) {
+		if (effectId.equals(WordRegistry.EMBER)) {
+			return "Ember (fire damage and stacking burn)";
+		}
+		if (effectId.equals(WordRegistry.GALE)) {
+			return "Gale (knockback with no direct damage)";
+		}
+		if (effectId.equals(WordRegistry.RIME)) {
+			return "Rime (cold damage, Slow and Freeze; Deep Chill extends both,"
+					+ " Frostbite shatters already slowed or frozen targets)";
+		}
+		if (effectId.equals(WordRegistry.SHOCK)) {
+			return "instant Shock lightning damage with no lingering effect"
+					+ " (Overload boosts the primary hit, Chain jumps with falloff)";
+		}
+		if (effectId.equals(WordRegistry.REND)) {
+			return "Rend impact damage plus stacking bleed"
+					+ " (Deep Cut strengthens bleed, Sunder breaks armor)";
+		}
+		return capitalize(displayName(effectId));
+	}
+
+	private static String mutationDescription(Identifier mutationId) {
+		if (mutationId.equals(MutationRegistry.CINDER)) {
+			return "Ignite lasts 2 seconds longer";
+		}
+		if (mutationId.equals(MutationRegistry.FLARE)) {
+			return "Effect radius +1 block";
+		}
+		if (mutationId.equals(MutationRegistry.GUST)) {
+			return "Horizontal knockback +25%";
+		}
+		if (mutationId.equals(MutationRegistry.UPDRAFT)) {
+			return "Adds 0.35 upward lift";
+		}
+		if (mutationId.equals(MutationRegistry.DEEP_CHILL)) {
+			return "Slow +2 s and Freeze +1.5 s";
+		}
+		if (mutationId.equals(MutationRegistry.FROSTBITE)) {
+			return "+3 cold damage to already slowed or frozen targets";
+		}
+		if (mutationId.equals(MutationRegistry.SHOCK_CHAIN)) {
+			return "Chain jumps to nearby targets with 65% falloff per jump, up to 2 jumps";
+		}
+		if (mutationId.equals(MutationRegistry.OVERLOAD)) {
+			return "Overload multiplies the primary Shock hit by 1.6; no chain";
+		}
+		if (mutationId.equals(MutationRegistry.DEEP_CUT)) {
+			return "Deep Cut multiplies bleed damage by 1.5 and extends it by 1 second";
+		}
+		if (mutationId.equals(MutationRegistry.SUNDER)) {
+			return "Sunder breaks 25% of armor for 6 seconds";
+		}
+		return capitalize(displayName(mutationId));
+	}
+
+	static String displayName(Identifier id) {
+		String path = id.getPath();
+		String[] parts = path.split("_");
+		StringBuilder builder = new StringBuilder();
+		for (String part : parts) {
+			if (part.isEmpty()) {
+				continue;
+			}
+			if (!builder.isEmpty()) {
+				builder.append(' ');
+			}
+			builder.append(part);
+		}
+		return builder.toString();
+	}
+
+	private static String capitalize(String text) {
+		if (text.isEmpty()) {
+			return text;
+		}
+		return text.substring(0, 1).toUpperCase(Locale.ROOT) + text.substring(1).toLowerCase(Locale.ROOT);
+	}
+}

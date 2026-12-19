@@ -1,0 +1,82 @@
+package dev.voicesorcery.network;
+
+import dev.voicesorcery.VoiceSorcery;
+import dev.voicesorcery.table.TableRequestHandler;
+
+import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+
+/** Registers payload codecs on both sides and server receivers. */
+public final class ModNetworking {
+	private ModNetworking() {
+	}
+
+	public static void registerPayloadTypes() {
+		PayloadTypeRegistry.playC2S().register(CastBeginC2S.TYPE, CastBeginC2S.STREAM_CODEC);
+		PayloadTypeRegistry.playC2S().register(CastCancelC2S.TYPE, CastCancelC2S.STREAM_CODEC);
+		PayloadTypeRegistry.playC2S().register(ForgeDraftC2S.TYPE, ForgeDraftC2S.STREAM_CODEC);
+		PayloadTypeRegistry.playC2S().register(ForgeConfirmC2S.TYPE, ForgeConfirmC2S.STREAM_CODEC);
+		PayloadTypeRegistry.playC2S().register(PageActionC2S.TYPE, PageActionC2S.STREAM_CODEC);
+		PayloadTypeRegistry.playC2S().register(ResearchC2S.TYPE, ResearchC2S.STREAM_CODEC);
+		PayloadTypeRegistry.playC2S().register(TableUpgradeC2S.TYPE, TableUpgradeC2S.STREAM_CODEC);
+		PayloadTypeRegistry.playC2S().register(VoiceAudioC2S.TYPE, VoiceAudioC2S.STREAM_CODEC);
+		PayloadTypeRegistry.playC2S().register(VoiceAliasC2S.TYPE, VoiceAliasC2S.STREAM_CODEC);
+		PayloadTypeRegistry.playS2C().register(CastSyncS2C.TYPE, CastSyncS2C.STREAM_CODEC);
+		PayloadTypeRegistry.playS2C().register(ProgressSyncS2C.TYPE, ProgressSyncS2C.STREAM_CODEC);
+		PayloadTypeRegistry.playS2C().register(GrimoireSyncS2C.TYPE, GrimoireSyncS2C.STREAM_CODEC);
+		PayloadTypeRegistry.playS2C().register(TableSyncS2C.TYPE, TableSyncS2C.STREAM_CODEC);
+		PayloadTypeRegistry.playS2C().register(ForgePreviewS2C.TYPE, ForgePreviewS2C.STREAM_CODEC);
+		PayloadTypeRegistry.playS2C().register(SpellFeedbackS2C.TYPE, SpellFeedbackS2C.STREAM_CODEC);
+		PayloadTypeRegistry.playS2C().register(VoiceResultS2C.TYPE, VoiceResultS2C.STREAM_CODEC);
+		PayloadTypeRegistry.playS2C().register(VoiceStateS2C.TYPE, VoiceStateS2C.STREAM_CODEC);
+		PayloadTypeRegistry.playS2C().register(VoiceAliasResultS2C.TYPE, VoiceAliasResultS2C.STREAM_CODEC);
+	}
+
+	public static void registerServerReceivers() {
+		// Fabric invokes these handlers on the server thread.
+		ServerPlayNetworking.registerGlobalReceiver(CastBeginC2S.TYPE, (payload, context) -> {
+			if (VoiceSorcery.castService() != null) {
+				VoiceSorcery.castService().begin(context.player(), payload.pageId(), payload.source());
+			}
+		});
+		ServerPlayNetworking.registerGlobalReceiver(CastCancelC2S.TYPE, (payload, context) -> {
+			if (VoiceSorcery.castService() != null) {
+				VoiceSorcery.castService().cancel(context.player(), payload.sessionId());
+			}
+		});
+		ServerPlayNetworking.registerGlobalReceiver(ForgeDraftC2S.TYPE, (payload, context) -> {
+			guard("forge_draft", context.player(), () -> TableRequestHandler.handleForgeDraft(context.player(), payload));
+		});
+		ServerPlayNetworking.registerGlobalReceiver(ForgeConfirmC2S.TYPE, (payload, context) -> {
+			guard("forge_confirm", context.player(), () -> TableRequestHandler.handleForgeConfirm(context.player(), payload));
+		});
+		ServerPlayNetworking.registerGlobalReceiver(PageActionC2S.TYPE, (payload, context) -> {
+			guard("page_action", context.player(), () -> TableRequestHandler.handlePageAction(context.player(), payload));
+		});
+		ServerPlayNetworking.registerGlobalReceiver(ResearchC2S.TYPE, (payload, context) -> {
+			guard("research", context.player(), () -> TableRequestHandler.handleResearch(context.player(), payload));
+		});
+		ServerPlayNetworking.registerGlobalReceiver(TableUpgradeC2S.TYPE, (payload, context) -> {
+			guard("table_upgrade", context.player(), () -> TableRequestHandler.handleUpgrade(context.player()));
+		});
+		ServerPlayNetworking.registerGlobalReceiver(VoiceAudioC2S.TYPE, (payload, context) -> {
+			if (VoiceSorcery.voiceService() != null) {
+				VoiceSorcery.voiceService().handleAudio(context.player(), payload);
+			}
+		});
+		ServerPlayNetworking.registerGlobalReceiver(VoiceAliasC2S.TYPE, (payload, context) -> {
+			if (VoiceSorcery.voiceService() != null) {
+				VoiceSorcery.voiceService().handleAlias(context.player(), payload);
+			}
+		});
+	}
+
+	private static void guard(String action, net.minecraft.server.level.ServerPlayer player, Runnable handler) {
+		try {
+			handler.run();
+		} catch (RuntimeException exception) {
+			VoiceSorcery.LOGGER.warn("Rejected {} request from {}: {}",
+					action, player == null ? "unknown" : player.getUUID(), exception.getMessage());
+		}
+	}
+}

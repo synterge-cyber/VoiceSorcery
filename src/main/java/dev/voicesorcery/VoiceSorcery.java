@@ -1,8 +1,25 @@
 package dev.voicesorcery;
 
+import dev.voicesorcery.command.DebugCommands;
+import dev.voicesorcery.config.ServerConfig;
+import dev.voicesorcery.debug.CastStressTest;
+import dev.voicesorcery.debug.Phase3SelfTest;
+import dev.voicesorcery.debug.Phase6SelfTest;
+import dev.voicesorcery.debug.Phase8SelfTest;
+import dev.voicesorcery.network.ModNetworking;
+import dev.voicesorcery.progression.ProgressionService;
+import dev.voicesorcery.registry.ModBlocks;
+import dev.voicesorcery.registry.ModItems;
+import dev.voicesorcery.registry.ModRegistration;
+import dev.voicesorcery.spell.CastService;
+import dev.voicesorcery.table.TableRequestHandler;
+import dev.voicesorcery.voice.VoiceRecognitionService;
+
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.itemgroup.v1.ItemGroupEvents;
 
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.item.CreativeModeTabs;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -15,6 +32,12 @@ public class VoiceSorcery implements ModInitializer {
 	// That way, it's clear which mod wrote info, warnings, and errors.
 	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
+	// Lazily initialized: constructing ServerConfig touches WordRegistry, which
+	// resolves ids through VoiceSorcery.id and must not re-enter this class init.
+	private static volatile ServerConfig serverConfig;
+	private static volatile CastService castService;
+	private static volatile VoiceRecognitionService voiceService;
+
 	@Override
 	public void onInitialize() {
 		// This code runs as soon as Minecraft is in a mod-load-ready state.
@@ -22,9 +45,58 @@ public class VoiceSorcery implements ModInitializer {
 		// Proceed with mild caution.
 
 		LOGGER.info("VoiceSorcery common initializing");
+		ModRegistration.init();
+		ItemGroupEvents.modifyEntriesEvent(CreativeModeTabs.TOOLS_AND_UTILITIES).register(entries -> {
+			entries.accept(ModItems.APPRENTICE_WAND);
+			entries.accept(ModItems.ADEPT_WAND);
+		});
+		ItemGroupEvents.modifyEntriesEvent(CreativeModeTabs.FUNCTIONAL_BLOCKS).register(entries ->
+				entries.accept(ModBlocks.ARCANE_TABLE_ITEM));
+		reloadServerConfig();
+		castService = new CastService();
+		voiceService = new VoiceRecognitionService();
+		voiceService.register();
+		ModNetworking.registerPayloadTypes();
+		ModNetworking.registerServerReceivers();
+		CastService.registerEvents();
+		ProgressionService.registerEvents();
+		TableRequestHandler.register();
+		Phase3SelfTest.register();
+		Phase6SelfTest.register();
+		Phase8SelfTest.register();
+		CastStressTest.register();
+		DebugCommands.register();
 	}
 
 	public static Identifier id(String path) {
 		return Identifier.fromNamespaceAndPath(MOD_ID, path);
+	}
+
+	public static ServerConfig serverConfig() {
+		ServerConfig config = serverConfig;
+		if (config == null) {
+			config = new ServerConfig();
+			serverConfig = config;
+		}
+		return config;
+	}
+
+	public static void reloadServerConfig() {
+		serverConfig = ServerConfig.loadOrCreate();
+		LOGGER.info("VoiceSorcery server config loaded (pvp={}, pvpDamageScale={}, pvpControlScale={}, debugCommands={})",
+				serverConfig.pvp.enabled, serverConfig.pvp.damageScale, serverConfig.pvp.controlScale,
+				serverConfig.debugCommandsEnabled);
+		VoiceRecognitionService service = voiceService;
+		if (service != null) {
+			service.onConfigReload();
+		}
+	}
+
+	public static CastService castService() {
+		return castService;
+	}
+
+	public static VoiceRecognitionService voiceService() {
+		return voiceService;
 	}
 }

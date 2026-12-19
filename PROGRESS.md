@@ -4,8 +4,78 @@ Source of truth for scope: [`docs/plan.md`](docs/plan.md).
 
 ## Current status
 
-- **Phase 0 — Project foundation:** Complete (2026-12-18)
-- **Next phase:** Phase 1 — Voice feasibility spike (not started)
+- **v0.1.3 — Damage Diversity:** Complete (2026-12-19); release artifact `build/libs/voicesorcery-0.1.3.jar`
+- **v0.1.2 — PvE Spell Effectiveness:** Complete (2026-12-19); release artifact `build/libs/voicesorcery-0.1.2.jar`
+- **Arcane Table UI prerequisite (pre-v0.1.3):** Phase 3 complete; Phase 4 automated gates pass (2026-12-19). Codex, Grimoire, Research, Upgrade, and Guide now use clipped `TableScrollArea` viewports with measured card rows/cards; all six tabs build eagerly and switch through `TabNavigationBar`/`TabManager` with in-place footer updates. **Manual interactive client matrix remains pending** (requires a human/automated client session; see the verification notes below).
+- **Phases 1–4:** Pure `SpellPower` model + additive config surface, cast-lifecycle propagation (`SpellContext`, projectiles, Split, Blink, Ward), scaled Ember/Gale/Rime/Ward effects with capped Ember burn stacking, and deterministic 30-second PvE benchmark tests with tuned defaults (`Apprentice 0.875/1.00`, `Adept 2.00/1.50`, focus `+0.35/+0.10`, `emberMaxFireTicks 240`).
+- **Phase 5 — Forge preview and protocol:** `ForgePreviewS2C` carries appended `powerTier`, `damageMultiplier`, `controlMultiplier`, and `focusPoints` fields with safe defaults; `TableRequestHandler.buildPreview` computes `SpellPower.of(canonical, capsTier, balance)` for every available preview; `PreviewPanel` renders a localized scaling line (`voicesorcery.table.preview.scaling`, using existing `voicesorcery.wand.<tier>` names); codec round-trip and unavailable-preview safety covered in `CastPayloadCodecTest`, and Phase 5 table preview checks cover Apprentice and focused Adept values.
+- **Phase 6 — World self-tests, docs, and release:**
+  - `Phase3SelfTest` updated for power-scaled mob/PvP Ember damage and burn control (including `pvp.damageScale`/`pvp.controlScale`), control-power-aware Ward/Gale/Rime expectations, split burn stacking, armorless self-test targets, and new same-page Apprentice-vs-Adept Ember plus focused mutation checks.
+  - `Phase6SelfTest` updated for tier/focus-aware matrix damage/duration/Gale bounds, added explicit focused-Ember/damage, bounded stronger Adept/focus Gale displacement, longer Adept/focus Rime slowness, and scaled Ward absorption checks; dynamic paid-cast cost used in the damage-delay step; expanded arena for higher-tier Gale displacement.
+  - Fixed `WardManager` Absorption amplifier selection so scaled Ward absorption above 4 HP is not clamped by vanilla's 4-per-amplifier capacity, while keeping the effect flags unchanged.
+  - Version bumped to `0.1.2`; `README.md` and `docs/server-setup.md` document the new power/config fields, matching client/server version requirement, and the config-regeneration caveat/warning for old low Ember/Gale playtest overrides.
+  - Verification: `./gradlew build test` passed 122 unit tests; `git diff --check` clean; static `potency`/randomness gates clean; world self-tests passed sequentially on generated default config: Phase 3 `23` checks, Phase 4 `74`, Phase 5 `42`, Phase 6 `44`, default Phase 7 stress `9` checks; `build/libs/voicesorcery-0.1.2.jar` present. Existing ignored playtest `run/config/voicesorcery/server.json` was backed up before verification and restored afterward (operators should regenerate old configs to receive release defaults).
+
+## Arcane Table UI prerequisite (pre-v0.1.3) — Phases 3–4
+
+### Phase 3 — Scrollable shared layouts
+
+- **Codex:** Removed `scrollOffset`/`maxScroll`/fixed row height/manual rendering loop. Rows are measured `TableCardRow`s inside `TableScrollArea`, with Re-inscribe/Forget buttons in the trailing action column; re-inscribe name dialog, forget confirmation, disabled states, texts, and payloads unchanged.
+- **Grimoire:** Migrated to `TableScrollArea` and measured card rows. Preserved attuned-first sorting, active card colors, voice/keyboard stats selection, trial lines, mutation locked/ready/chosen lines, mutation-option buttons/enablement, rename/delete/record/attune payloads, and dialogs.
+- **Research:** Known-Words summary and recipe cards are measured widgets inside `TableScrollArea`; summary height derives from the same wrapped lines rendered, material lines are measured, and Research buttons sit in the card action column. Parent/status/Aether/materials text and `ResearchC2S` payload unchanged.
+- **Upgrade:** Intro/requirements/rank/material/status lines and the Upgrade button are inside a measured card layout in `TableScrollArea`, removing the old `contentBottom() - 24` anchoring so text cannot collide at short heights. `TableUpgradeC2S.INSTANCE` and `canUpgrade()` state preserved.
+- **Guide:** All four step cards are in a measured `TableScrollArea`; removed early returns so step 4 is reachable by scrolling at minimum height. Status logic, local profile check, voice/keyboard hint, and card styling preserved.
+- **Shared/cleanup:** Added `TableTextBlock` (measure-once wrapped/fitted lines used by both height and paint), `TableCards` (padded card panel + custom-renderer panel), and made `TableCardRow` a `Layout` that stacks directly under `LinearLayout`. Removed legacy per-tab `buildWidgets`/`render`/`mouseScrolled` hooks, wheel-triggered rebuilds, and unused `ArcaneTableScreen` content geometry getters. All tabs build eagerly on shell rebuilds; Forge preview requests now run only when Forge activates; footer Inscribe visibility/state updates in place.
+
+### Phase 4 — Verification, docs, and checkpoint
+
+- **Automated gates (Pass):**
+  - `JAVA_HOME=~/.local/jdk25 ./gradlew build test` → `BUILD SUCCESSFUL`.
+  - `./gradlew test` → 129/129 JUnit tests passed, including `TableLayoutTest`, `CastPayloadCodecTest`, and all balance/domain tests. `TableLayoutTest` covers `320×240`, `427×240`, `640×360`, `854×480`, `1280×720`, and `1920×1080` pure shell/Forge-region bounds, clamping, grid wrapping, and scroll reserve.
+  - `git diff --check` → clean.
+  - `python3 scripts/phase5-selftest.py` → dedicated-server Phase 5 table selftest passed **42 checks**; script restored ignored `run/server.properties` and `run/config/voicesorcery/server.json` afterward.
+  - Client startup smoke with `JAVA_TOOL_OPTIONS=-Dvoicesorcery.tableDebugFixture=true ./gradlew runClient` reached `VoiceSorcery client initializing` with no VoiceSorcery exception (window closed after smoke timeout).
+- **Scope/version:** No version bump; `gradle.properties` remains `0.1.2` and `build/libs/voicesorcery-0.1.2.jar` remains the release artifact. No server, network, gameplay, config, registry, save, or mixin files were modified; changes are under `src/client/java/dev/voicesorcery/client/ui/` plus `src/test/java/dev/voicesorcery/client/ui/TableLayoutTest.java` and docs.
+- **Manual client verification matrix (Pending — not executed in this non-interactive environment):** Requires `./gradlew runClient` with a world containing multiple Codex/Grimoire pages, Research recipes, and Forge fixture Words (`JAVA_TOOL_OPTIONS=-Dvoicesorcery.tableDebugFixture=true ./gradlew runClient`; property off in normal launches). To complete: verify logical sizes/scales covering `320×240`, `427×240`, `640×360`, `854×480`, `1280×720`/`1920×1080` at at least two GUI scales, resizing across the Forge 560 px breakpoint; wheel/scrollbar dragging and partial-row clicks on all tabs; fixture wrapping/scroll with 12+ entries per Forge category; dialogs, Escape/Close, numeric keys 1–6, tab focus/narration, loading/blocked/first-attunement states, and preview/Inscribe behavior. Do not mark the prerequisite fully complete until this matrix passes.
+
+### Files changed for Phases 3–4
+
+- `src/client/java/dev/voicesorcery/client/ui/CodexTab.java`
+- `src/client/java/dev/voicesorcery/client/ui/GrimoireTab.java`
+- `src/client/java/dev/voicesorcery/client/ui/ResearchTab.java`
+- `src/client/java/dev/voicesorcery/client/ui/UpgradeTab.java`
+- `src/client/java/dev/voicesorcery/client/ui/GuideTab.java`
+- `src/client/java/dev/voicesorcery/client/ui/ForgeTab.java`
+- `src/client/java/dev/voicesorcery/client/ui/TableTab.java`
+- `src/client/java/dev/voicesorcery/client/ui/ArcaneTableScreen.java`
+- `src/client/java/dev/voicesorcery/client/ui/widgets/TableCardRow.java`
+- `src/client/java/dev/voicesorcery/client/ui/widgets/TableTextBlock.java`
+- `src/client/java/dev/voicesorcery/client/ui/widgets/TableCards.java`
+- `src/test/java/dev/voicesorcery/client/ui/TableLayoutTest.java`
+- `PROGRESS.md`, `docs/test-report.md`
+
+## v0.1.3 — Damage Diversity
+
+- Scope delivered from [`plan.md`](plan.md) Phases 4–6 (Phases 1–3 were already in the working tree: damage types/tags, `DamageService`, Rime rework, Shock with Chain/Overload, config/research/mutation/trial/voice catalogue entries).
+- **Rend + bounded status service (Phase 4):** new `spell/effects/RendEffect.java`, `spell/status/StatusMath.java` (pure stack/expiry/pulse/sunder rules), and `spell/status/CombatStatusService.java`. Direct impact uses `voicesorcery:impact` through `DamageService`; live-target bleed stacks/pulses use `voicesorcery:rend` (armor bypassing) with capped stacks/durations/cadence; Deep Cut scales per-stack damage and adds duration; Sunder applies a fixed-id transient `Attributes.ARMOR` modifier (`voicesorcery:sunder_armor`, `ADD_MULTIPLIED_TOTAL`, `-sunderArmorReduction`; the 1.21.11 API uses an `Identifier` modifier id rather than a UUID) and restores armor on expiry/cleanup. Statuses resolve loaded `ServerLevel.getEntity` only, cap active entries/stacks, and clean up on target/caster death, logout, entity unload, entity load guard, server stop, and `CastService.reset`; `CastService.tick` drives status ticks.
+- **Progression/preview/self-tests (Phase 5):** `SpellEffects` registers Rend; Forge/Grimoire/Research automatically expose 9 Words, 5 research recipes, both mutation options per new Effect, and existing responsive scroll layouts. Phase 4 selftest updated for five research recipes/final 9 Words/updated Aether expectations; Phase 5 selftest updated for five recipes and adds Shock/Rend forging, both mutation offers, mutation selection, and Shock Weight-cap behavior; Phase 3/6 matrices include Shock and Rend across Flick/Ward/Blink (with Adept wand where weight 7 requires it); `CastStressTest` rotation includes Shock/Rend Overload/Chain/Deep Cut/Sunder pages, tracks max active statuses, drains past bleed expiry, and asserts no leaked statuses; new `debug/Phase8SelfTest.java` + `scripts/phase8-selftest.py` + `debugCommands` `phase8selftest` cover fire-immune Ember/Shock/Rime/Rend behavior, armored/boss profiles, Deep Chill vs conditional Frostbite, Overload/Chain bounds, Rend stacks/expiry/Deep Cut/Sunder restore, status caps and lifecycle cleanup, no orphan chunk loading, and immunity/resistance feedback keys.
+- **Unit coverage added/updated:** `RendEffectTest`, `StatusMathTest`, `StatusPolicyTest` (deterministic/no-random, no chunk-load/block-scan, no hard-coded mob ids in production spell/balance code), extended `BalanceBudgetTest` (normal/fire-immune/armored/boss profiles; fire-immune zero Ember damage with positive competitive Shock/Rend/Rime kills; distinct mutation roles; existing Ember benchmarks unchanged), and new-v0.1.3 blueprint round-trip coverage in `BlueprintCodecTest`. No blueprint/progress schema bump and no network protocol field growth.
+- **Docs/release (Phase 6):** `gradle.properties` bumped to `0.1.3`; README, `docs/server-setup.md` (new defaults/clamps/caps/status lifecycle, `frostbiteBonusDamage` conditional semantics and old-config caveat), `docs/playtest-notes.md` (manual damage-diversity checklist), `roadmap.md` status, and PROGRESS updated; release jar `build/libs/voicesorcery-0.1.3.jar`.
+- **Verification evidence (2026-12-19):** `./gradlew build test` passed **158** JUnit tests; `git diff --check` clean; dedicated-server selftests passed sequentially: Phase 3 `32` checks, Phase 4 `76`, Phase 5 `46`, Phase 6 `56`, Phase 8 `33`; default 30 s / 8-caster Phase 7 stress passed `11` checks (`castsCompleted=182`, `maxActiveStatuses=3`, `avgTickMs=1.96`, zero leaked sessions/projectiles/statuses). All scripts verified no client entrypoint loaded on the dedicated server and restored ignored run config/properties afterward. `build/libs/voicesorcery-0.1.3.jar` present. Old custom `run/config/voicesorcery/server.json` values (Ember 4.0, Rime 1.0, Gale 0.8) were preserved during selftests and restored; regenerate config for release defaults. Existing Ember/Gale/Rime page weights/signatures remain schema-1 compatible; only Rime behavior was intentionally reworked.
+
+### Cross-release Word checklist — Shock / Rend / Rime (v0.1.3)
+
+| Word | Role | Weakness | Cross-Word interactions (3+) | Damage/tag | Mutations / trials / research / voice |
+|---|---|---|---|---|---|
+| Rime (reworked) | Cold control: Slow/Freeze; Deep Chill extends both | Low direct damage; Frostbite needs prior control; armor reduces cold hit | Flick slows at range; Ward retaliation slows/freezes melee attackers; Blink arrival bursts/controls; Split spreads Slow; combo after another caster's control | `voicesorcery:rime`, `minecraft:is_freezing`; armor applies; Frostbite conditional shatter bonus | Deep Chill +40 slow / +30 freeze ticks; Frostbite +3 cold only on pre-controlled targets; existing Slow trial/research/voice unchanged; 5-recipe research list |
+| Shock | Instant non-fire burst; Overload bursts one target; Chain spreads with falloff | Higher Weight/Aether/cooldown; no lingering damage; Chain capped/falls off and cannot recurse from area/jumped targets | Flick direct hit; Ward retaliation; Blink arrival area; Split child bursts; Chain from Flick/Ward primary hit only | `voicesorcery:shock`, `minecraft:is_lightning` + `minecraft:bypasses_armor`; Resistance still applies | Chain / Overload Weight deltas 1/2; `shock_hostile` trial + `kill_hostile`; Gale-parent research (lightning rod + 2 amethyst shards, 25 Aether); spoken names include shock/chain/overload |
+| Rend | Physical impact + stacking bleed; Deep Cut ramps bleed; Sunder breaks armor | Delayed damage; needs repeated hits; bleed expires/cleans up; impact respects armor | Flick repeated hits stack bleed; Ward melee retaliation starts bleed; Blink arrival bleed/armor break; Split stacks bleed; Sunder helps physical follow-up and allies | `voicesorcery:impact` direct (armor applies) + `voicesorcery:rend` bleed (`bypasses_armor`) | Deep Cut ×1.5 bleed +20 ticks; Sunder 25% transient armor break 120 ticks; `bleed_hostile` trial + `kill_hostile`; Flick-parent research (iron ingot + 2 flint, 25 Aether); spoken names include rend/deep/cut/sunder |
+
+## v0.1.2 — PvE Spell Effectiveness
+
+- Scope delivered from [`plan.md`](plan.md) Phases 1–6 (Phases 1–4 were already checked in the working tree, Phases 5–6 completed here).
+- No blueprint schema/signature, player-save, config-schema, cost/Aether/channel/cooldown/weight, PvP default, or randomness behavior changed; config additions are additive and old values survive deep merge.
+- Release jar: `build/libs/voicesorcery-0.1.2.jar`.
 
 ## Phase 0 — Project foundation
 
@@ -60,4 +130,6 @@ Source of truth for scope: [`docs/plan.md`](docs/plan.md).
 | Date | Phase | Status | Summary |
 |---|---|---|---|
 | 2026-12-18 | 0 — Project foundation | Complete | Fabric 1.21.11 workspace builds, client and dedicated server load VoiceSorcery, JUnit test passes, Spark available on dev server only. |
-| — | 1 — Voice feasibility spike | Not started | — |
+| 2026-12-19 | v0.1.2 Phases 5–6 (PvE Spell Effectiveness) | Complete | Forge preview power protocol/UI, 122 unit tests, Phase 3–7 world selftests (23/74/42/44/9 checks) pass on generated defaults, docs/version bumped to 0.1.2, release jar built. |
+| 2026-12-19 | Arcane Table UI prerequisite Phases 3–4 | Phase 3 complete; Phase 4 automated gates pass, manual UI matrix pending | Five non-Forge tabs migrated to measured `TableScrollArea` cards; shared text/card helpers; 129 unit tests + 42-check Phase 5 selftest pass; no version/network/gameplay changes; manual client matrix not executed in this non-interactive environment. |
+| 2026-12-19 | v0.1.3 Phases 4–6 (Damage Diversity) | Complete | Rend effect + bounded bleed/Sunder status service with full lifecycle cleanup; Phase 3–8 world selftests (32/76/46/56/33 checks) and 11-check stress pass; 158 JUnit tests; docs/version bumped to 0.1.3; release jar built. |

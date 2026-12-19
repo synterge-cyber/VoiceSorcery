@@ -1,0 +1,104 @@
+# VoiceSorcery — v0.1.0 Test Report
+
+> **Historical record (v0.1.0).** This report predates the host-side voice
+> rewrite. Any rows about local voice profiles, sample enrollment, whisper-jni,
+> or the bundled `ggml-base.en` model are superseded by
+> [`docs/voice-engine.md`](voice-engine.md). Current host recognition, spoken
+> names, and voice latency compensation are not covered by the v0.1.0 numbers
+> below.
+
+Date: 2026-12-19
+Scope: Phase 7 integration, polish, playtest, and v0.1 freeze.
+
+## Environment and limits
+
+- Build/test host: headless Linux, no display/audio hardware or human testers available.
+- Gradle build JVM: JDK 25 (Fabric Loom 1.19 requirement); mod compiles with `options.release = 21` and Minecraft 1.21.11 / Fabric Loader 0.20.1 / Fabric API 0.141.7+1.21.11.
+- Automated server tests run on the headless dedicated dev server via RCON; the dev server also loads Spark for profiling (Spark is not in the mod jar and not loaded by clients).
+- Human-voice, physical microphone, two-real-client UI, friend playtest, and manual server-restart checks cannot be executed in this environment. They are marked **Manual pending** below and described in `docs/server-setup.md` / `docs/playtest-notes.md`.
+
+## Automated results
+
+| Check | Result | Evidence |
+|---|---|---|
+| `./gradlew build test` | **Pass** | `BUILD SUCCESSFUL`; 86/86 JUnit tests pass (including 3 new `ServerConfigDefaultsTest` release-default checks). Release jar `build/libs/voicesorcery-0.1.0.jar` produced. |
+| Phase 3 cast-engine selftest | **Pass** | `python3 scripts/phase3-selftest.py` → 18/18 checks; all seven Words, lifecycle, PvP scaling/friendly fire, Blink safety, no block changes, no client entrypoint loaded. |
+| Phase 4 progression/persistence selftest | **Pass** | `python3 scripts/phase4-selftest.py` → 74/74 checks; First Attunement, research, forge/re-inscribe/delete/forget, attunement caps, trial selection/hooks, mutations, Adept upgrade, second-player isolation, NBT round-trip and cooldown rejection after relog simulation, unknown-schema fail-closed. |
+| Phase 5 Arcane Table selftest | **Pass** | `python3 scripts/phase5-selftest.py` → 41/41 checks; full table flow through real request handlers plus unbound/out-of-range/foreign/modified-client rejections. |
+| Phase 6 casting input/server matrix selftest | **Pass** | `python3 scripts/phase6-selftest.py` → 41/41 checks; voice and keyboard server paths for all 10 starter combos, damage delay single charge, release/slot/tier/death/logout/delete cancellations, protocol rejections, HUD/radial sync stats. |
+| Phase 7 8-caster stress gate | **Pass** | `python3 scripts/phase7-stress.py 10 8 --spark` → 9/9 checks; 8 concurrent casters with no leaked sessions/projectiles, bounded projectile entities, tick-time stability, positive casts/projectiles; Spark capture `https://spark.lucko.me/40mEJ8p6cq`. |
+| Phase 7 15-minute 8-caster soak with Spark | **Pass** | `python3 scripts/phase7-stress.py 900 8 --spark` → 9/9 checks; metrics: casters=8 seconds=900 castsCompleted=5345 castsCancelled=0 castsRejected=0 projectilesSpawned=5377 splitChildren=1386 maxSessions=8 maxTrackedProjectiles=8 maxActualProjectiles=7 maxMobs=4 mobRespawns=0 avgTickMs=0.50 earlyAvgMs=0.58 lateAvgMs=0.42 maxTickMs=31.34; Spark capture: https://spark.lucko.me/QQaFCCY1oL. |
+| Release artifact | **Pass** | `build/libs/voicesorcery-0.1.0.jar` (jar-in-jar fabric.mod.json version `0.1.0`, 663,257 bytes), SHA-256 `d0105f8747608d9c3b1d2a2c52ac989e8d6f3f194fef2e3bf6e3e8823902c716`. |
+| Dedicated server loads without client classes | **Pass** | Each selftest/stress script asserts the dedicated server log contains no `VoiceSorcery client initializing`; all client UI/voice/render classes stay in `src/client`. |
+| Client startup/resource smoke | **Pass** — `./gradlew runClient` timeout smoke reached `VoiceSorcery client initializing`, resource reload with `voicesorcery`, `Sound engine started`, and block/item/gui/particle atlas creation with no VoiceSorcery exceptions (only the pre-existing `libflite` narrator and unauthenticated Realms warnings). |
+
+## Phase 7 deliverables verified
+
+- **Final assets:** custom textures added for Apprentice's Wand, Adept's Wand, Flick projectile, Arcane Table (top/side/bottom), and the HUD wand sigil; item/block models now reference the mod's own textures. Custom `sounds.json` + eight OGG cue files (`flick_cast`, `flick_impact`, `ember_impact`, `gale_burst`, `rime_frost`, `ward_shimmer`, `ward_block`, `blink_arrival`) are registered in `ModSounds`.
+- **Telegraph and feedback:** `SpellFeedbackS2C` broadcasts bounded cosmetic cues within 64 blocks: Flick launch/impact (effect-specific Ember/Gale/Rime/cantrip particle burst + sound), Ward shimmer on activation and block retaliation, Blink arrival flash + sound. `ParticleTrails` keeps the projectile trail bounded and handles the feedback cues; `CastHudRenderer` draws the custom sigil texture and authoritative channel/delay bar.
+- **Onboarding:** Arcane Table **Guide** tab (tab 6, key `6`) shows a four-step checklist with textual Done / Next step / Not yet / Ready statuses for First Attunement, first forge, recording a spoken name (local profile check only; never uploaded), and voice vs keyboard casting controls, plus current mode. Footer/key nav updated for six tabs.
+- **Release config defaults:** `debugCommandsEnabled` defaults to `false`; the `/voicesorcery debug` subtree requires both gamemaster permission and the config flag. `/voicesorcery reload` remains operator-available. PvP defaults remain enabled with 0.5 damage/control scaling and friendly fire off; hard caps unchanged. `ServerConfigDefaultsTest` pins these defaults.
+- **Stress tooling:** `debug/CastStressTest` adds `/voicesorcery debug stress [seconds] [casters]` and `stress status`; `scripts/phase7-stress.py` launches the dev server over RCON with optional `--spark` capture. Eight casters cycle four attuned pages each around a walled selftest arena while targets are kept alive; the test checks session/projectile caps, no leaks after a 160-tick drain, non-negative Aether, entity bounds, positive cast/projectile activity, and that late-run average tick time is not more than 2× early-run + 3 ms.
+- **Docs:** `README.md` rewritten for v0.1.0; `docs/server-setup.md` covers requirements, server/client install, recipes/config defaults, PvP/friendly fire, permissions, debug flag, selftests, and troubleshooting; `docs/playtest-notes.md` holds the friend-playtest checklist/questions and explicit manual status.
+
+## Appendix D manual test checklist status
+
+Automated server/unit coverage is listed for each row; items requiring a human client, real microphone, or friends remain manual follow-up as noted (this headless environment had none).
+
+| Checklist item | Status | Automated coverage / notes |
+|---|---|---|
+| Fresh singleplayer world: craft wand/table, attune, forge, record, cast by voice, cast by keyboard | **Partial — server/UI code automated, manual client run pending** | Phase 4/5 selftests cover craft-independent table flow (First Attunement → forge/rename/attune/record hook) and Phase 6 server paths cover both input modes for all combos; real client + microphone click-through pending. |
+| Fresh dedicated server with second client: same flow, independent data, PvP scaling | **Partial — server matrix automated, two real clients pending** | Phase 3 PvP scaling/friendly-fire selftest and Phase 4 second-player isolation pass; Phase 5/6 server selftests pass; two real clients pending. |
+| Research Rime, Split, Blink; missing-parent and missing-material failures leave inventory untouched | **Pass (automated)** | Phase 4 selftest (atomic research) and Phase 5 selftest (research missing materials/known/parent checks, no inventory/Aether mutation on rejection). |
+| Codex: re-inscribe cheaper; delete page keeps Codex; forget blocked while a page exists | **Pass (automated)** | Phase 4 selftest + Phase 5 table handler selftest. |
+| Trials: all three applicable; complete any two; mutation costs Weight; over-cap option blocked until Adept | **Pass (automated)** | `TrialSelectionTest` enumerates every valid v0.1 page; Phase 4/5 selftests cover completion, mutation Weight cap/Adept block and upgrade. |
+| Adept upgrade: materials + deed; attuned 4th page becomes active; progress survives wand loss/recraft | **Pass (automated)** | Phase 4 selftest (atomic upgrade, downgrade inactive 4th page, progress retained); Phase 5 table handler selftest. |
+| Failed voice match and canceled cast: no Aether, no cooldown, no server session | **Pass (automated server/unit; real voice manual)** | Phase 6 selftest checks idle/no-request/no-cast/no-cost + rejections + release cancellation free; unit tests cover no-match/ambiguous/unattuned exclusion; real microphone phrase check pending. |
+| Damage delay in both modes; lethal damage; logout/disconnect; hotbar switch; wand drop | **Pass (automated)** | Phase 6 selftest both-mode damage delay single charge and lifecycle cancellations (`slot_changed`, `wand_removed`, death, leave); Phase 3 lethal/death damage path. |
+| Blink cannot pass through walls or land in an unsafe spot; no block changes anywhere | **Pass (automated)** | Phase 3 selftest wall/landing checks and before/after block-state comparison; Phase 5/6 selftests retain no-block-change assertions. |
+| Voice profile re-record, delete, engine hash change, mic unplug, no-mic keyboard path | **Partial — unit/controller paths automated, physical unplug pending** | Phase 6 unit tests cover re-record replace, deletion cleanup, incompatible engine/hash flagging, corrupt store fallback, and controller mic-failure fallback code; physical microphone unplug/replug remains manual. |
+| Restart server and client; cooldown and Aether are not exploitable by relogging | **Partial — NBT persistence automated, live restart pending** | Phase 4 selftest verifies full codec/NBT save-load round-trip, fresh player load from saved NBT, second-player isolation, and cooldown rejection after relog simulation; live two-process server restart + real client relog pending. |
+| Stress capture and 15-minute soak with Spark; entities and tick time plateau | **Pass (automated)** | Phase 7 stress gate + full 900-second soak results above; no session/projectile leaks, bounded entities, tick-time stability; Spark capture URLs recorded. |
+| Read friend playtest notes and update Decision Log | **Manual pending** | No human testers available in the build environment; checklist/questions and observation table in `docs/playtest-notes.md`; automated v0.1 acceptance coverage recorded in `PROGRESS.md`. |
+
+## Notes
+
+- No LLM, Simple Voice Chat, Cloth Config, Mod Menu, or extra runtime dependency was added; the mod jar still depends only on Fabric API at runtime.
+- Spark is dev-server only; its background-profiler cancellation warning at server shutdown is Spark noise and does not affect test results.
+
+## Addendum — Arcane Table UI prerequisite (pre-v0.1.3, 2026-12-19)
+
+Scope: Phase 3 scrollable shared tab layouts and Phase 4 verification/docs for the
+Arcane Table responsive shell. No version bump (`0.1.2`), no network/server/gameplay
+changes.
+
+| Check | Result | Evidence |
+|---|---|---|
+| `./gradlew build test` | **Pass (automated)** | `BUILD SUCCESSFUL`; 129/129 JUnit tests pass, including `TableLayoutTest`, `CastPayloadCodecTest`, and all balance/domain tests. `TableLayoutTest` covers logical sizes `320×240`, `427×240`, `640×360`, `854×480`, `1280×720`, `1920×1080` for shell bounds, clamping, Forge breakpoint/regions, grid wrapping, and scroll reserve. |
+| `git diff --check` | **Pass** | Clean. |
+| Phase 5 table server selftest | **Pass** | `python3 scripts/phase5-selftest.py` → 42/42 checks; restored `run/server.properties` and ignored `run/config/voicesorcery/server.json` afterward. |
+| Client startup smoke | **Partial** | `JAVA_TOOL_OPTIONS=-Dvoicesorcery.tableDebugFixture=true ./gradlew runClient` reached `VoiceSorcery client initializing` with no VoiceSorcery exception; interactive session not driven. |
+| Manual client verification matrix | **Pending** | Not executed in this non-interactive environment. Required matrix: all six tabs with scrolling data (fixture Words enabled via `JAVA_TOOL_OPTIONS=-Dvoicesorcery.tableDebugFixture=true`, property off normally); logical sizes/scales covering `320×240`, `427×240`, `640×360`, `854×480`, `1280×720`/`1920×1080` at multiple GUI scales; resize across Forge 560 px breakpoint; wheel/scrollbar/partial-row clicks; dialogs, Escape/Close, numeric keys 1–6, tab focus/narration, loading/blocked/first-attunement states, and Forge preview/Inscribe behavior. |
+
+Manual UI evidence must be added here (or in `PROGRESS.md`) once a human/automated
+client session completes the matrix; until then the prerequisite is code-complete
+with automated gates passing, not fully verified manually.
+
+## Addendum — v0.1.3 Damage Diversity (2026-12-19)
+
+Scope: plan Phases 4–6 — Rend + bounded combat status service, progression/preview/self-tests, docs/release. Version bumped to `0.1.3`; no blueprint/progress schema bump, no network protocol field growth.
+
+| Check | Result | Evidence |
+|---|---|---|
+| `./gradlew build test` | **Pass (automated)** | `BUILD SUCCESSFUL`; **158/158 JUnit tests** pass, including `RendEffectTest`, `StatusMathTest`, `StatusPolicyTest`, extended `BalanceBudgetTest` target profiles/mutations, and v0.1.3 blueprint round-trip. Release jar `build/libs/voicesorcery-0.1.3.jar` produced. |
+| `git diff --check` | **Pass** | Clean. |
+| Phase 3 cast-engine selftest | **Pass** | `python3 scripts/phase3-selftest.py` → 32/32 checks; Flick/Ward/Blink matrices extended to Shock and Rend, instant Shock no-lingering and Rend bleed checks, Rime behavior, immunity/resistance. No client entrypoint loaded. |
+| Phase 4 progression selftest | **Pass** | `python3 scripts/phase4-selftest.py` → 76/76 checks; five research recipes consume materials/Aether atomically (9 known Words), progression/trials/persistence unchanged. |
+| Phase 5 table server selftest | **Pass** | `python3 scripts/phase5-selftest.py` → 46/46 checks; five-recipe sync and shock/rend forge, mutation offers, selection, Weight-cap block, upgrade and header/pages intact. |
+| Phase 6 casting matrix selftest | **Pass** | `python3 scripts/phase6-selftest.py` → 56/56 checks; voice/keyboard matrices extended to Shock/Rend across Flick/Ward/Blink, cooldown/cost/lifecycle checks intact. |
+| Phase 8 damage-diversity selftest | **Pass** | `python3 scripts/phase8-selftest.py` → 33/33 checks; fire-immune Ember zero damage vs Shock/Rend/Rime kills, armored/boss profiles, Deep Chill/Frostbite conditional, Overload/Chain bounds, Rend stacks/expiry/Deep Cut/Sunder restore, status caps/cleanup on death/logout/unload/load guard/caster death/reset, orphan status tick without chunk load, feedback keys. |
+| Phase 7 stress gate (30 s, 8 casters) | **Pass** | `python3 scripts/phase7-stress.py 30 8` → 11/11 checks; metrics: castsCompleted=182 castsCancelled=0 castsRejected=0 projectilesSpawned=182 splitChildren=36 maxSessions=8 maxTrackedProjectiles=8 maxActualProjectiles=7 maxMobs=4 maxActiveStatuses=3 mobRespawns=11 avgTickMs=1.96 earlyAvgMs=2.60 lateAvgMs=1.31 maxTickMs=39.20; no leaked sessions/projectiles/statuses, bounded tick time. |
+| Dedicated server loads without client classes | **Pass** | All selftest/stress scripts asserted no `VoiceSorcery client initializing` in dedicated server logs. |
+| Manual client UI/voice/playtest matrix (9 Words, 5 recipes, multiple GUI scales) | **Pending** | Not executed in this headless environment; automated `TableLayoutTest`, server sync/handler checks, and the v0.1.3 manual checklist in `docs/playtest-notes.md` cover the server/layout side. |
+
+Note: local selftests preserved the ignored pre-existing playtest `run/config/voicesorcery/server.json` overrides and restored it; old configs merge new v0.1.3 defaults additively while keeping old Ember/Rime/Gale overrides, and `frostbiteBonusDamage` keeps its numeric override under the new conditional (already-controlled target) semantics.

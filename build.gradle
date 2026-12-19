@@ -4,6 +4,7 @@ plugins {
 }
 
 repositories {
+	mavenCentral()
 	// Modrinth Maven is only used for the optional dev-server profiler (Spark).
 	exclusiveContent {
 		forRepository {
@@ -45,6 +46,15 @@ loom {
 	}
 }
 
+// Pure-Java client voice/config tests live in the split client source set.
+afterEvaluate {
+	def clientSourceSet = sourceSets.findByName('client')
+	if (clientSourceSet != null) {
+		sourceSets.test.compileClasspath += clientSourceSet.output
+		sourceSets.test.runtimeClasspath += clientSourceSet.output
+	}
+}
+
 dependencies {
 	// To change the versions see the gradle.properties file
 	minecraft "com.mojang:minecraft:${project.minecraft_version}"
@@ -58,6 +68,9 @@ dependencies {
 	modSparkDevRuntimeOnly "maven.modrinth:spark:${project.spark_version}"
 	// Spark's bundled jar-in-jar dependency is dropped when Loom remaps mod dependencies.
 	modSparkDevRuntimeOnly "maven.modrinth:fabric-permissions-api:${project.fabric_permissions_api_version}"
+
+	// Speech recognition is host-side (server calls a local whisper.cpp-compatible
+	// HTTP service); clients need no model or native speech library.
 
 	// Pure-Java domain tests.
 	testImplementation "org.junit.jupiter:junit-jupiter:${project.junit_version}"

@@ -1,0 +1,62 @@
+{
+  "flick_cast": {
+    "subtitle": "subtitles.voicesorcery.flick_cast",
+    "sounds": [
+      { "name": "voicesorcery:flick_cast", "stream": false }
+    ]
+  },
+  "flick_impact": {
+    "subtitle": "subtitles.voicesorcery.flick_impact",
+    "sounds": [
+      { "name": "voicesorcery:flick_impact", "stream": false }
+    ]
+  },
+  "ember_impact": {
+    "subtitle": "subtitles.voicesorcery.ember_impact",
+    "sounds": [
+      { "name": "voicesorcery:ember_impact", "stream": false }
+    ]
+  },
+  "gale_burst": {
+    "subtitle": "subtitles.voicesorcery.gale_burst",
+    "sounds": [
+      { "name": "voicesorcery:gale_burst", "stream": false }
+    ]
+  },
+  "rime_frost": {
+    "subtitle": "subtitles.voicesorcery.rime_frost",
+    "sounds": [
+      { "name": "voicesorcery:rime_frost", "stream": false }
+    ]
+  },
+  "shock_impact": {
+    "subtitle": "subtitles.voicesorcery.shock_impact",
+    "sounds": [
+      { "name": "voicesorcery:shock_impact", "stream": false }
+    ]
+  },
+  "rend_impact": {
+    "subtitle": "subtitles.voicesorcery.rend_impact",
+    "sounds": [
+      { "name": "voicesorcery:rend_impact", "stream": false }
+    ]
+  },
+  "ward_shimmer": {
+    "subtitle": "subtitles.voicesorcery.ward_shimmer",
+    "sounds": [
+      { "name": "voicesorcery:ward_shimmer", "stream": false }
+    ]
+  },
+  "ward_block": {
+    "subtitle": "subtitles.voicesorcery.ward_block",
+    "sounds": [
+      { "name": "voicesorcery:ward_block", "stream": false }
+    ]
+  },
+  "blink_arrival": {
+    "subtitle": "subtitles.voicesorcery.blink_arrival",
+    "sounds": [
+      { "name": "voicesorcery:blink_arrival", "stream": false }
+    ]
+  }
+}
