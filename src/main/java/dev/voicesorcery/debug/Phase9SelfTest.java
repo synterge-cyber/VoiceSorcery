@@ -197,6 +197,8 @@ public final class Phase9SelfTest {
 				resetScenario();
 				flickPierceProjectile();
 				resetScenario();
+				flickDetonateBlockImpact();
+				resetScenario();
 				quakeOutcomesKnockbackAndStagger();
 				resetScenario();
 				quakePulseOnAllForms();
@@ -625,6 +627,55 @@ public final class Phase9SelfTest {
 							+ " live=" + service.liveProjectileCount(caster.getUUID()));
 			clearWall();
 			clearMobs();
+		}
+
+		// ---------- Flick Detonate block-adjacent burst ----------
+
+		void flickDetonateBlockImpact() {
+			Blueprint detonate = Blueprint.forged(WordRegistry.FLICK, WordRegistry.EMBER,
+					List.of(WordRegistry.DETONATE), 0, 0);
+			placeWall(96);
+			Zombie adjacent = hundred(zombieAt(new Vec3(101.4, 150.0, 96.5)));
+			fireFlick(detonate);
+			check("flick-detonate-impact-on-block-bursts-adjacent-target",
+					approxDamage(adjacent, ember()),
+					"health=" + adjacent.getHealth() + " pos=" + adjacent.position());
+			clearMobs();
+
+			Blueprint wideDetonate = Blueprint.forged(WordRegistry.FLICK, WordRegistry.EMBER,
+					List.of(WordRegistry.DETONATE), 0, 1);
+			Zombie behindWall = hundred(zombieAt(new Vec3(100.5, 150.0, 97.4)));
+			fireFlick(wideDetonate);
+			check("flick-detonate-struck-wall-still-blocks-target-behind-it",
+					behindWall.getHealth() == 100.0f,
+					"health=" + behindWall.getHealth());
+			clearWall();
+			clearMobs();
+		}
+
+		void fireFlick(Blueprint blueprint) {
+			BalanceDefaults balance = VoiceSorcery.serverConfig().toBalanceDefaults();
+			SpellPower power = SpellPower.of(blueprint.canonical(), WandTier.APPRENTICE, balance);
+			Vec3 look = caster.getLookAngle().lengthSqr() > 1.0E-8
+					? caster.getLookAngle().normalize() : new Vec3(0.0, 0.0, 1.0);
+			FlickProjectile projectile = FlickProjectile.spawn(
+					level,
+					caster,
+					blueprint.canonical(),
+					power,
+					true,
+					VoiceSorcery.serverConfig().spells.flickLifetimeTicks,
+					caster.getEyePosition().add(look.scale(0.6)),
+					look.scale(VoiceSorcery.serverConfig().spells.flickSpeed));
+			if (projectile == null) {
+				return;
+			}
+			for (int tick = 0; tick < 25 && !projectile.isRemoved(); tick++) {
+				projectile.tick();
+			}
+			if (!projectile.isRemoved()) {
+				projectile.discard();
+			}
 		}
 
 		// ---------- Quake single-target outcomes / stagger / knockback ----------

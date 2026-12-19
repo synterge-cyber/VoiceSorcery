@@ -15,6 +15,7 @@ import dev.voicesorcery.spell.effects.SpellEffects;
 import dev.voicesorcery.spell.geometry.QuakePulse;
 import dev.voicesorcery.word.WordRegistry;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -23,6 +24,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.VoxelShape;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -154,6 +156,7 @@ public final class EffectApplier {
 		}
 		ServerLevel level = context.level();
 		AABB box = new AABB(center, center).inflate(radius);
+		Vec3 sightOrigin = requireLineOfSight ? burstSightOrigin(context, center) : center;
 		int cap = context.config().caps.maxCandidateEntitiesPerHit;
 		int[] evaluated = { 0 };
 		List<Entity> found = level.getEntities(context.caster(), box, entity -> {
@@ -162,7 +165,7 @@ public final class EffectApplier {
 			}
 			evaluated[0]++;
 			return entity instanceof LivingEntity living
-					&& evaluateCandidate(context, living, directHit, center, radius, requireLineOfSight);
+					&& evaluateCandidate(context, living, directHit, center, radius, requireLineOfSight, sightOrigin);
 		});
 		List<LivingEntity> candidates = new ArrayList<>();
 		for (Entity entity : found) {
@@ -195,7 +198,8 @@ public final class EffectApplier {
 			LivingEntity directHit,
 			Vec3 center,
 			double radius,
-			boolean requireLineOfSight
+			boolean requireLineOfSight,
+			Vec3 sightOrigin
 	) {
 		if (target == directHit) {
 			return false;
@@ -215,10 +219,53 @@ public final class EffectApplier {
 		if (targetCenter.distanceToSqr(center) > reach * reach) {
 			return false;
 		}
-		if (requireLineOfSight && !hasLineOfSight(context, center, target)) {
+		if (requireLineOfSight && !hasLineOfSight(context, sightOrigin, target)) {
 			return false;
 		}
 		return true;
+	}
+
+	/**
+	 * Line-of-sight origin for an area burst. When the burst is centered on a
+	 * struck block surface (Flick/Beam hitting a block), the exact impact
+	 * point sits inside that block's collision shape, so a ray to an adjacent
+	 * target starts inside the struck block and self-occludes around its
+	 * corners. Backing off along the incoming cast direction into the open
+	 * path the projectile/ray already traveled lets the burst reach targets
+	 * beside the struck block while intervening walls still block sight.
+	 */
+	public static Vec3 burstSightOrigin(SpellContext context, Vec3 center) {
+		if (context == null || center == null || !(context.level() instanceof ServerLevel level)) {
+			return center;
+		}
+		if (!pointInSolidCollision(level, center)) {
+			return center;
+		}
+		Vec3 direction = context.direction();
+		if (direction == null || direction.lengthSqr() < 1.0E-8) {
+			return center;
+		}
+		Vec3 back = direction.normalize().scale(-1.0);
+		for (double distance : new double[] { 0.75, 0.5, 0.25 }) {
+			Vec3 candidate = center.add(back.scale(distance));
+			BlockPos pos = BlockPos.containing(candidate);
+			if (level.hasChunkAt(pos) && !pointInSolidCollision(level, candidate)) {
+				return candidate;
+			}
+		}
+		return center;
+	}
+
+	private static boolean pointInSolidCollision(ServerLevel level, Vec3 point) {
+		BlockPos pos = BlockPos.containing(point);
+		if (!level.hasChunkAt(pos)) {
+			return false;
+		}
+		VoxelShape shape = level.getBlockState(pos).getCollisionShape(level, pos);
+		if (shape.isEmpty()) {
+			return false;
+		}
+		return shape.bounds().move(pos).inflate(1.0E-4).contains(point);
 	}
 
 	/** Result of a Blink arrival burst: applied count and nearest target origin. */
@@ -354,6 +401,7 @@ public final class EffectApplier {
 			return 0;
 		}
 		AABB query = new AABB(center, center).inflate(pullRadius + 2.0);
+		Vec3 sightOrigin = burstSightOrigin(context, center);
 		int candidateCap = Math.max(1, context.config().caps.maxCandidateEntitiesPerHit);
 		int[] evaluated = { 0 };
 		List<Entity> found = level.getEntities(context.caster(), query, entity -> {
@@ -375,7 +423,7 @@ public final class EffectApplier {
 			if (body.distanceToSqr(center) > reach * reach + 1.0E-9) {
 				return false;
 			}
-			return hasLineOfSight(context, center, living);
+			return hasLineOfSight(context, sightOrigin, living);
 		});
 		List<LivingEntity> candidates = new ArrayList<>();
 		for (Entity entity : found) {
@@ -436,6 +484,7 @@ public final class EffectApplier {
 		}
 		ServerLevel level = context.level();
 		AABB query = pulse.queryBox();
+		Vec3 sightOrigin = burstSightOrigin(context, pulse.center());
 		int candidateCap = Math.max(1, context.config().caps.maxCandidateEntitiesPerHit);
 		int[] evaluated = { 0 };
 		List<Entity> found = level.getEntities(context.caster(), query, entity -> {
@@ -458,7 +507,7 @@ public final class EffectApplier {
 			if (!pulse.contains(bodyCenter(living), living.getBbWidth(), living.getBoundingBox())) {
 				return false;
 			}
-			return hasLineOfSight(context, pulse.center(), living);
+			return hasLineOfSight(context, sightOrigin, living);
 		});
 		List<LivingEntity> candidates = new ArrayList<>();
 		for (Entity entity : found) {

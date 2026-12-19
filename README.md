@@ -97,7 +97,7 @@ python3 scripts/phase4-selftest.py         # 88-check progression/persistence se
 python3 scripts/phase5-selftest.py         # 51-check Arcane Table request-handler selftest
 python3 scripts/phase6-selftest.py         # 62-check casting input/server matrix selftest (includes Shock/Rend)
 python3 scripts/phase8-selftest.py         # 35-check damage-diversity / status lifecycle selftest
-python3 scripts/phase9-selftest.py         # 54-check v0.1.4 Beam/Cone/Quake/modifier/preview selftest
+python3 scripts/phase9-selftest.py         # 56-check v0.1.4 Beam/Cone/Quake/modifier/preview selftest
 python3 scripts/phase7-stress.py           # 13-check 30s/8-caster stress test with Quake/pulses/status checks
 python3 scripts/phase7-stress.py 900 8 --spark   # full 15-minute 8-caster soak with Spark capture
 ```
