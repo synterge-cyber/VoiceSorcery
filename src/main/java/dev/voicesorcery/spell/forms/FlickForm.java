@@ -16,7 +16,7 @@ public final class FlickForm {
 		look = look.normalize();
 		Vec3 spawnPosition = context.caster().getEyePosition().add(look.scale(0.6));
 		Vec3 velocity = look.scale(context.config().spells.flickSpeed);
-		FlickProjectile projectile = FlickProjectile.spawn(
+		FlickProjectile projectile = FlickProjectile.spawnWithHook(
 				context.level(),
 				context.caster(),
 				context.blueprint().canonical(),
@@ -26,7 +26,10 @@ public final class FlickForm {
 				spawnPosition,
 				velocity,
 				context.pageId(),
-				context.castId()
+				context.castId(),
+				null,
+				context.shoutRadiusMultiplier(),
+				context.shoutKnockbackMultiplier()
 		);
 		if (projectile != null) {
 			SpellFeedback.send(context.level(), spawnPosition, "flick_cast", context.effectId());

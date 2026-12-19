@@ -66,6 +66,8 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 	private @Nullable LivingEntity piercingOrigin;
 	private int piercedHits;
 	private @Nullable ImpactHook impactHook;
+	private double shoutRadiusMultiplier = 1.0;
+	private double shoutKnockbackMultiplier = 1.0;
 
 	/** Runtime hook invoked after projectile delivery resolves at an impact/hit. */
 	@FunctionalInterface
@@ -154,6 +156,26 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 			@Nullable UUID castId,
 			@Nullable ImpactHook impactHook
 	) {
+		return spawnWithHook(level, caster, blueprint, power, canSplit, lifetimeTicks, position, velocity,
+				pageId, castId, impactHook, 1.0, 1.0);
+	}
+
+	@Nullable
+	public static FlickProjectile spawnWithHook(
+			ServerLevel level,
+			ServerPlayer caster,
+			Blueprint blueprint,
+			SpellPower power,
+			boolean canSplit,
+			int lifetimeTicks,
+			Vec3 position,
+			Vec3 velocity,
+			@Nullable UUID pageId,
+			@Nullable UUID castId,
+			@Nullable ImpactHook impactHook,
+			double shoutRadiusMultiplier,
+			double shoutKnockbackMultiplier
+	) {
 		CastService service = VoiceSorcery.castService();
 		if (service == null || !service.tryRegisterProjectile(caster.getUUID())) {
 			VoiceSorcery.LOGGER.debug("Projectile cap reached for {}; spawn skipped", caster.getUUID());
@@ -171,6 +193,10 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 				castId,
 				impactHook
 		);
+		projectile.shoutRadiusMultiplier = Double.isFinite(shoutRadiusMultiplier) && shoutRadiusMultiplier > 0.0
+				? shoutRadiusMultiplier : 1.0;
+		projectile.shoutKnockbackMultiplier = Double.isFinite(shoutKnockbackMultiplier)
+				&& shoutKnockbackMultiplier > 0.0 ? shoutKnockbackMultiplier : 1.0;
 		projectile.setPos(position.x, position.y, position.z);
 		projectile.setDeltaMovement(velocity);
 		projectile.setYRot(caster.getYRot());
@@ -331,7 +357,9 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 				power,
 				pageId,
 				castId,
-				hitGuard
+				hitGuard,
+				shoutRadiusMultiplier,
+				shoutKnockbackMultiplier
 		);
 	}
 
@@ -444,7 +472,9 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 				storedPower,
 				storedPageId,
 				storedCastId,
-				hitGuard
+				hitGuard,
+				shoutRadiusMultiplier,
+				shoutKnockbackMultiplier
 		);
 		if (storedBlueprint.isCantrip()) {
 			if (directHit instanceof LivingEntity living) {

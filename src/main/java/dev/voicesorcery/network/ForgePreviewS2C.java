@@ -36,7 +36,21 @@ public record ForgePreviewS2C(
 		int focusPoints,
 		int maxTargets,
 		double areaBlocks,
-		double expectedTotalDamage
+		double expectedTotalDamage,
+		int chargeTicks,
+		int durationTicks,
+		int complexityUsed,
+		int complexityLimit,
+		int powerUsed,
+		int powerLimit,
+		boolean budgetWithin,
+		boolean shoutAvailable,
+		String shoutReason,
+		int shoutAetherCost,
+		int shoutCooldownTicks,
+		int shoutChannelTicks,
+		double shoutAreaBlocks,
+		double shoutExpectedDamage
 ) implements CustomPacketPayload {
 	public record PreviewError(String code, String detail) {
 		public PreviewError {
@@ -67,6 +81,35 @@ public record ForgePreviewS2C(
 		expectedTotalDamage = Double.isFinite(expectedTotalDamage) && expectedTotalDamage >= 0.0
 				? expectedTotalDamage
 				: 0.0;
+		chargeTicks = Math.max(0, chargeTicks);
+		durationTicks = Math.max(0, durationTicks);
+		complexityUsed = Math.max(0, complexityUsed);
+		complexityLimit = Math.max(0, complexityLimit);
+		powerUsed = Math.max(0, powerUsed);
+		powerLimit = Math.max(0, powerLimit);
+		shoutReason = shoutReason == null ? "" : shoutReason;
+		shoutAetherCost = Math.max(0, shoutAetherCost);
+		shoutCooldownTicks = Math.max(0, shoutCooldownTicks);
+		shoutChannelTicks = Math.max(0, shoutChannelTicks);
+		shoutAreaBlocks = Double.isFinite(shoutAreaBlocks) && shoutAreaBlocks >= 0.0 ? shoutAreaBlocks : 0.0;
+		shoutExpectedDamage = Double.isFinite(shoutExpectedDamage) && shoutExpectedDamage >= 0.0
+				? shoutExpectedDamage : 0.0;
+	}
+
+	public ForgePreviewS2C(
+			int requestId, boolean previewAvailable, List<PreviewError> errors, String nameError,
+			String signature, boolean knownSignature, int weight, int castAetherCost, int channelTicks,
+			int cooldownTicks, String effectSummary, int paperCost, int inscriptionAetherCost,
+			int paperHave, int aetherHave, boolean affordable, boolean canInscribe, int voiceChannelTicks,
+			int voiceCooldownTicks, String powerTier, double damageMultiplier, double controlMultiplier,
+			int focusPoints, int maxTargets, double areaBlocks, double expectedTotalDamage
+	) {
+		this(requestId, previewAvailable, errors, nameError, signature, knownSignature, weight,
+				castAetherCost, channelTicks, cooldownTicks, effectSummary, paperCost,
+				inscriptionAetherCost, paperHave, aetherHave, affordable, canInscribe,
+				voiceChannelTicks, voiceCooldownTicks, powerTier, damageMultiplier, controlMultiplier,
+				focusPoints, maxTargets, areaBlocks, expectedTotalDamage,
+				0, 0, 0, 0, 0, 0, false, false, "", 0, 0, 0, 0.0, 0.0);
 	}
 
 	private void write(RegistryFriendlyByteBuf buffer) {
@@ -100,6 +143,20 @@ public record ForgePreviewS2C(
 		buffer.writeVarInt(maxTargets);
 		buffer.writeDouble(areaBlocks);
 		buffer.writeDouble(expectedTotalDamage);
+		buffer.writeVarInt(chargeTicks);
+		buffer.writeVarInt(durationTicks);
+		buffer.writeVarInt(complexityUsed);
+		buffer.writeVarInt(complexityLimit);
+		buffer.writeVarInt(powerUsed);
+		buffer.writeVarInt(powerLimit);
+		buffer.writeBoolean(budgetWithin);
+		buffer.writeBoolean(shoutAvailable);
+		buffer.writeUtf(shoutReason, 64);
+		buffer.writeVarInt(shoutAetherCost);
+		buffer.writeVarInt(shoutCooldownTicks);
+		buffer.writeVarInt(shoutChannelTicks);
+		buffer.writeDouble(shoutAreaBlocks);
+		buffer.writeDouble(shoutExpectedDamage);
 	}
 
 	private static ForgePreviewS2C read(RegistryFriendlyByteBuf buffer) {
@@ -133,6 +190,20 @@ public record ForgePreviewS2C(
 		int maxTargets = buffer.readVarInt();
 		double areaBlocks = buffer.readDouble();
 		double expectedTotalDamage = buffer.readDouble();
+		int chargeTicks = buffer.readVarInt();
+		int durationTicks = buffer.readVarInt();
+		int complexityUsed = buffer.readVarInt();
+		int complexityLimit = buffer.readVarInt();
+		int powerUsed = buffer.readVarInt();
+		int powerLimit = buffer.readVarInt();
+		boolean budgetWithin = buffer.readBoolean();
+		boolean shoutAvailable = buffer.readBoolean();
+		String shoutReason = buffer.readUtf(64);
+		int shoutAetherCost = buffer.readVarInt();
+		int shoutCooldownTicks = buffer.readVarInt();
+		int shoutChannelTicks = buffer.readVarInt();
+		double shoutAreaBlocks = buffer.readDouble();
+		double shoutExpectedDamage = buffer.readDouble();
 		return new ForgePreviewS2C(
 				requestId,
 				previewAvailable,
@@ -159,7 +230,21 @@ public record ForgePreviewS2C(
 				focusPoints,
 				maxTargets,
 				areaBlocks,
-				expectedTotalDamage
+				expectedTotalDamage,
+				chargeTicks,
+				durationTicks,
+				complexityUsed,
+				complexityLimit,
+				powerUsed,
+				powerLimit,
+				budgetWithin,
+				shoutAvailable,
+				shoutReason,
+				shoutAetherCost,
+				shoutCooldownTicks,
+				shoutChannelTicks,
+				shoutAreaBlocks,
+				shoutExpectedDamage
 		);
 	}
 

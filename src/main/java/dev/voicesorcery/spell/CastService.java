@@ -17,6 +17,12 @@ import dev.voicesorcery.blueprint.BlueprintError;
 import dev.voicesorcery.blueprint.BlueprintValidator;
 import dev.voicesorcery.config.ServerConfig;
 import dev.voicesorcery.network.CastSyncS2C;
+import dev.voicesorcery.program.compile.CompileContext;
+import dev.voicesorcery.program.compile.CompileResult;
+import dev.voicesorcery.program.compile.CompiledSpell;
+import dev.voicesorcery.program.compile.ShoutProfile;
+import dev.voicesorcery.program.compile.ShoutRules;
+import dev.voicesorcery.program.compile.SpellCompiler;
 import dev.voicesorcery.progression.GrimoirePage;
 import dev.voicesorcery.progression.PlayerProgress;
 import dev.voicesorcery.progression.ProgressionService;
@@ -221,7 +227,12 @@ public final class CastService {
 	}
 
 	public BeginResult begin(ServerPlayer player, UUID pageId, CastSource source) {
+		return begin(player, pageId, source, CastMode.NORMAL);
+	}
+
+	public BeginResult begin(ServerPlayer player, UUID pageId, CastSource source, CastMode requestedMode) {
 		CastSource castSource = CastSource.fromNullable(source);
+		CastMode castMode = CastMode.fromNullable(requestedMode);
 		ServerConfig config = VoiceSorcery.serverConfig();
 		BalanceDefaults balance = config.toBalanceDefaults();
 		PlayerProgress progress = ProgressionService.progress(player);
@@ -254,6 +265,8 @@ public final class CastService {
 		}
 		Blueprint blueprint = null;
 		CostModel.Preview preview = null;
+		CompiledSpell compiled = null;
+		ShoutProfile shoutProfile = null;
 		if (rejectReason == null) {
 			BlueprintValidator validator = new BlueprintValidator(balance, config.caps.maxModifiersPerBlueprint);
 			BlueprintValidator.Result result = cantrip
@@ -267,23 +280,43 @@ public final class CastService {
 				}
 			} else {
 				blueprint = result.canonical();
-				CostModel.Preview basePreview = new CostModel(balance).preview(blueprint);
-				int recognitionLatencyMs = castSource == CastSource.VOICE && VoiceSorcery.voiceService() != null
-						? VoiceSorcery.voiceService().consumeRecognitionLatencyMs(player.getUUID())
-						: 0;
-				preview = CastTuning.effective(
-						basePreview,
-						castSource,
-						config.voice.bonusEnabled,
-						config.voice.channelMultiplier,
-						config.voice.cooldownMultiplier,
-						recognitionLatencyMs,
-						config.voice.latencyCompensationEnabled,
-						config.voice.latencyCompensationRatio,
-						config.voice.minVoiceChannelTicks
-				);
-				if (preview.weight() > balance.caps(tier).weightCap()) {
-					rejectReason = "weight_cap";
+				CompileResult compiledResult = SpellCompiler.compile(blueprint,
+						new CompileContext(balance, config, null));
+				if (!compiledResult.success()) {
+					rejectReason = "invalid_blueprint";
+				} else {
+					compiled = compiledResult.orThrow();
+					if (castMode == CastMode.SHOUT) {
+						shoutProfile = ShoutRules.profile(compiled, config, tier);
+						if (!shoutProfile.supported()) {
+							rejectReason = "shout_unsupported";
+						}
+					}
+				}
+				if (rejectReason == null) {
+					CostModel.Preview basePreview = new CostModel(balance).preview(blueprint);
+					if (castMode == CastMode.SHOUT && shoutProfile != null) {
+						basePreview = new CostModel.Preview(basePreview.weight(), shoutProfile.shoutAetherCost(),
+								shoutProfile.shoutChannelTicks(), shoutProfile.shoutCooldownTicks(),
+								basePreview.effectSummary());
+					}
+					int recognitionLatencyMs = castSource == CastSource.VOICE && VoiceSorcery.voiceService() != null
+							? VoiceSorcery.voiceService().consumeRecognitionLatencyMs(player.getUUID())
+							: 0;
+					preview = CastTuning.effective(
+							basePreview,
+							castSource,
+							config.voice.bonusEnabled,
+							config.voice.channelMultiplier,
+							config.voice.cooldownMultiplier,
+							recognitionLatencyMs,
+							config.voice.latencyCompensationEnabled,
+							config.voice.latencyCompensationRatio,
+							config.voice.minVoiceChannelTicks
+					);
+					if (preview.weight() > balance.caps(tier).weightCap()) {
+						rejectReason = "weight_cap";
+					}
 				}
 			}
 		}
@@ -297,7 +330,7 @@ public final class CastService {
 			rejectReason = "cooldown";
 		}
 		if (rejectReason == null && progress.aether() < preview.aetherCost()) {
-			rejectReason = "insufficient_aether";
+			rejectReason = castMode == CastMode.SHOUT ? "shout_cost_unavailable" : "insufficient_aether";
 		}
 		if (rejectReason != null) {
 			castsRejected++;
@@ -317,8 +350,11 @@ public final class CastService {
 				player,
 				pageId,
 				blueprint,
+				compiled,
 				preview,
 				castSource,
+				castMode,
+				shoutProfile,
 				now,
 				player.getInventory().getSelectedSlot(),
 				tier
@@ -386,7 +422,7 @@ public final class CastService {
 				? progress.cantripEnrolled()
 				: page != null && tier != null
 						&& progress.isAttunedActive(session.pageId(), balance.caps(tier).attunedPages());
-		boolean valid = !player.isRemoved()
+		boolean structuralValid = !player.isRemoved()
 				&& player.isAlive()
 				&& !player.isSpectator()
 				&& !progress.isBlocked()
@@ -395,8 +431,19 @@ public final class CastService {
 				&& page != null
 				&& page.isLegacyBlueprint()
 				&& attuned
-				&& page.effectiveBlueprint().canonical().equals(session.blueprint())
-				&& progress.aether() >= session.preview().aetherCost();
+				&& page.effectiveBlueprint().canonical().equals(session.blueprint());
+		if (structuralValid && progress.aether() < session.preview().aetherCost()) {
+			String aetherReason = session.mode() == CastMode.SHOUT
+					? "shout_cost_unavailable" : "insufficient_aether";
+			castsCancelled++;
+			lastOutcomes.put(session.playerId(), new Outcome(
+					session.pageId(), CastState.CANCELLED, aetherReason, now, session.endGameTick(),
+					session.delayAddedTicks(), session.preview().channelTicks(),
+					session.preview().aetherCost(), session.preview().cooldownTicks()));
+			sendSync(player, session, CastState.CANCELLED, aetherReason);
+			return;
+		}
+		boolean valid = structuralValid;
 		if (!valid) {
 			castsCancelled++;
 			lastOutcomes.put(session.playerId(), new Outcome(
@@ -412,6 +459,22 @@ public final class CastService {
 			));
 			sendSync(player, session, CastState.CANCELLED, "revalidation_failed");
 			return;
+		}
+
+		CompiledSpell toExecute = session.compiledSpell();
+		ShoutProfile executionShout = session.shoutProfile();
+		if (session.mode() == CastMode.SHOUT) {
+			if (toExecute == null) {
+				cancelWithRevalidationFailure(session, player, now);
+				return;
+			}
+			var resolution = ShoutRules.resolve(toExecute, config, session.startWandTier());
+			if (!resolution.profile().supported() || resolution.resolved() == null) {
+				cancelWithRevalidationFailure(session, player, now);
+				return;
+			}
+			executionShout = resolution.profile();
+			toExecute = resolution.resolved();
 		}
 
 		// Charge exactly once, at completion. The session was already removed
@@ -435,10 +498,75 @@ public final class CastService {
 		ProgressionService.sync(player);
 		TrialService.recordCastCompleted(player, session.pageId(), now);
 		try {
-			executor.execute(player, session.blueprint(), session.startWandTier(), session.pageId(), session.sessionId());
+			if (toExecute != null) {
+				executor.executeCompiled(player, toExecute, session.startWandTier(), session.pageId(),
+						session.sessionId(), session.mode(), executionShout);
+			} else {
+				executor.execute(player, session.blueprint(), session.startWandTier(), session.pageId(),
+						session.sessionId());
+			}
 		} catch (RuntimeException exception) {
 			VoiceSorcery.LOGGER.warn("Spell execution failed for {}: {}", session.blueprint().form(), exception.toString());
 		}
+	}
+
+	private void cancelWithRevalidationFailure(CastSession session, ServerPlayer player, long now) {
+		castsCancelled++;
+		lastOutcomes.put(session.playerId(), new Outcome(
+				session.pageId(), CastState.CANCELLED, "revalidation_failed", now, session.endGameTick(),
+				session.delayAddedTicks(), session.preview().channelTicks(),
+				session.preview().aetherCost(), session.preview().cooldownTicks()));
+		sendSync(player, session, CastState.CANCELLED, "revalidation_failed");
+	}
+
+	/** Server-authoritative mid-channel mode change; returns false and leaves state unchanged on rejection. */
+	public boolean changeMode(ServerPlayer player, UUID sessionId, CastMode requested) {
+		if (player == null || sessionId == null) {
+			return false;
+		}
+		CastSession session = activeSessions.get(player.getUUID());
+		if (session == null || !session.sessionId().equals(sessionId)
+				|| session.state() == CastState.CANCELLED || session.state() == CastState.COMPLETED) {
+			return false;
+		}
+		CastMode target = CastMode.fromNullable(requested);
+		if (target == session.mode()) {
+			return true;
+		}
+		if (session.compiledSpell() == null) {
+			return false;
+		}
+		ServerConfig config = VoiceSorcery.serverConfig();
+		BalanceDefaults balance = config.toBalanceDefaults();
+		PlayerProgress progress = ProgressionService.progress(player);
+		ShoutProfile profile = null;
+		CostModel.Preview base = new CostModel(balance).preview(session.blueprint());
+		if (target == CastMode.SHOUT) {
+			profile = ShoutRules.profile(session.compiledSpell(), config, session.startWandTier());
+			if (!profile.supported()) {
+				return false;
+			}
+			base = new CostModel.Preview(base.weight(), profile.shoutAetherCost(),
+					profile.shoutChannelTicks(), profile.shoutCooldownTicks(), base.effectSummary());
+		}
+		CostModel.Preview effective = CastTuning.effective(base, session.source(),
+				config.voice.bonusEnabled, config.voice.channelMultiplier, config.voice.cooldownMultiplier);
+		if (progress.aether() < effective.aetherCost()) {
+			return false;
+		}
+		int previousChannel = session.preview().channelTicks();
+		session.setMode(target);
+		session.setShoutProfile(profile);
+		session.setPreview(effective);
+		int delta = effective.channelTicks() - previousChannel;
+		if (delta != 0) {
+			session.extendEndTick(delta);
+			if (session.endGameTick() < session.startGameTick()) {
+				session.extendEndTick((int) (session.startGameTick() - session.endGameTick()));
+			}
+		}
+		sendSync(player, session, session.state(), null);
+		return true;
 	}
 
 	private void onPlayerDamaged(ServerPlayer player, float baseDamageTaken, float damageTaken, boolean blocked) {
@@ -572,6 +700,22 @@ public final class CastService {
 			int delayTicks,
 			String reason
 	) {
+		CastSession active = activeSessions.get(player.getUUID());
+		CastMode mode = active == null ? CastMode.NORMAL : active.mode();
+		int aetherCost = 0;
+		int cooldownTicks = 0;
+		boolean shoutAvailable = false;
+		String shoutReason = "";
+		if (active != null) {
+			aetherCost = active.preview().aetherCost();
+			cooldownTicks = active.preview().cooldownTicks();
+			if (active.compiledSpell() != null) {
+				ShoutProfile profile = ShoutRules.profile(active.compiledSpell(),
+						VoiceSorcery.serverConfig(), active.startWandTier());
+				shoutAvailable = profile.supported();
+				shoutReason = profile.reason();
+			}
+		}
 		try {
 			ServerPlayNetworking.send(player, new CastSyncS2C(
 					sessionId == null ? new UUID(0L, 0L) : sessionId,
@@ -581,7 +725,12 @@ public final class CastService {
 					endGameTick,
 					channelTicks,
 					delayTicks,
-					reason == null ? "" : reason
+					reason == null ? "" : reason,
+					mode,
+					aetherCost,
+					cooldownTicks,
+					shoutAvailable,
+					shoutReason
 			));
 		} catch (RuntimeException exception) {
 			VoiceSorcery.LOGGER.debug("Could not send cast sync to {}: {}", player.getUUID(), exception.getMessage());

@@ -71,7 +71,7 @@ public final class VoiceSettingsScreen extends Screen {
 		addRenderableWidget(Button.builder(Component.literal(">"), button -> cycleMicrophoneDevice(1))
 				.bounds(contentLeft + contentWidth - arrowWidth, arrowY, arrowWidth, 16).build());
 
-		Button toggle = Button.builder(Component.translatable(controller.mode() == dev.voicesorcery.client.input.CastMode.VOICE
+		Button toggle = Button.builder(Component.translatable(controller.mode() == dev.voicesorcery.client.input.CastInputMode.VOICE
 				? "voicesorcery.settings.switch_to_keyboard"
 				: "voicesorcery.settings.switch_to_voice"), button -> {
 			controller.toggleMode();
@@ -96,6 +96,17 @@ public final class VoiceSettingsScreen extends Screen {
 				.bounds(contentLeft, panelTop + 140, contentWidth, 20).build();
 		cantrip.active = canEditCantrip();
 		addRenderableWidget(cantrip);
+
+		addRenderableWidget(Button.builder(Component.translatable(controller.config().shoutToggle()
+				? "voicesorcery.settings.shout_toggle_on"
+				: "voicesorcery.settings.shout_toggle_off"), button -> {
+			controller.config().setShoutToggle(!controller.config().shoutToggle());
+			if (!controller.config().shoutToggle()) {
+				controller.setShoutToggled(false);
+			}
+			statusMessage = null;
+			init();
+		}).bounds(contentLeft + (contentWidth - 200) / 2, panelTop + 198, 200, 20).build());
 
 		addRenderableWidget(Button.builder(Component.translatable("voicesorcery.table.close"), button -> onClose())
 				.bounds(contentLeft + (contentWidth - 160) / 2, panelTop + 168, 160, 20).build());

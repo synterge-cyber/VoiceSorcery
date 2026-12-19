@@ -30,12 +30,14 @@ public final class ClientConfig {
 		Boolean voiceCastingEnabled;
 		String selectedPageId;
 		String microphoneDevice;
+		Boolean shoutToggle;
 	}
 
 	private final Path file;
 	private Boolean voiceCastingEnabled;
 	private @Nullable String selectedPageId;
 	private @Nullable String microphoneDevice;
+	private Boolean shoutToggle;
 
 	public ClientConfig(Path file) {
 		this.file = file;
@@ -54,6 +56,7 @@ public final class ClientConfig {
 		voiceCastingEnabled = null;
 		selectedPageId = null;
 		microphoneDevice = null;
+		shoutToggle = null;
 		if (!Files.exists(file)) {
 			return;
 		}
@@ -65,6 +68,7 @@ public final class ClientConfig {
 			voiceCastingEnabled = data.voiceCastingEnabled;
 			selectedPageId = normalizeUuidString(data.selectedPageId);
 			microphoneDevice = normalizeDeviceName(data.microphoneDevice);
+			shoutToggle = data.shoutToggle;
 		} catch (IOException | RuntimeException exception) {
 			LOGGER.warn("Could not read client config from {}: {}", file, exception.getMessage());
 		}
@@ -80,6 +84,7 @@ public final class ClientConfig {
 			data.voiceCastingEnabled = voiceCastingEnabled;
 			data.selectedPageId = selectedPageId;
 			data.microphoneDevice = microphoneDevice;
+			data.shoutToggle = shoutToggle;
 			Path temp = file.resolveSibling(file.getFileName() + ".tmp");
 			try (Writer writer = Files.newBufferedWriter(temp, StandardCharsets.UTF_8)) {
 				GSON.toJson(data, writer);
@@ -135,6 +140,16 @@ public final class ClientConfig {
 
 	public synchronized void setMicrophoneDevice(@Nullable String microphoneDevice) {
 		this.microphoneDevice = normalizeDeviceName(microphoneDevice);
+		save();
+	}
+
+	/** False (default): hold the Shout key. True: explicit toggle key/settings state. */
+	public synchronized boolean shoutToggle() {
+		return shoutToggle != null && shoutToggle;
+	}
+
+	public synchronized void setShoutToggle(boolean enabled) {
+		this.shoutToggle = enabled;
 		save();
 	}
 

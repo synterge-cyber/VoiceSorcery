@@ -6,6 +6,8 @@ import java.util.UUID;
 import dev.voicesorcery.balance.SpellPower;
 import dev.voicesorcery.program.compile.CompiledSpell;
 import dev.voicesorcery.program.compile.CostPlan;
+import dev.voicesorcery.program.compile.ShoutProfile;
+import dev.voicesorcery.spell.CastMode;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
@@ -38,6 +40,9 @@ public final class CastInstance {
 	private int scheduleSequence;
 	private int activeTriggers;
 	private double tollPaid;
+	private CastMode castMode = CastMode.NORMAL;
+	private double shoutRadiusMultiplier = 1.0;
+	private double shoutKnockbackMultiplier = 1.0;
 	private @Nullable ServerPlayer casterRef;
 
 	CastInstance(
@@ -153,6 +158,29 @@ public final class CastInstance {
 
 	public void setTollPaid(double tollPaid) {
 		this.tollPaid = tollPaid;
+	}
+
+	public CastMode castMode() {
+		return castMode;
+	}
+
+	public void applyShoutProfile(@Nullable ShoutProfile profile, CastMode mode) {
+		this.castMode = CastMode.fromNullable(mode);
+		if (profile != null && profile.supported()) {
+			this.shoutRadiusMultiplier = profile.radiusMultiplier();
+			this.shoutKnockbackMultiplier = profile.knockbackMultiplier();
+		} else {
+			this.shoutRadiusMultiplier = 1.0;
+			this.shoutKnockbackMultiplier = 1.0;
+		}
+	}
+
+	public double shoutRadiusMultiplier() {
+		return shoutRadiusMultiplier;
+	}
+
+	public double shoutKnockbackMultiplier() {
+		return shoutKnockbackMultiplier;
 	}
 
 	public @Nullable ServerPlayer casterRef() {

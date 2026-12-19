@@ -4,7 +4,7 @@ import java.util.List;
 
 import dev.voicesorcery.client.VoiceClientState;
 import dev.voicesorcery.client.input.CastInputController;
-import dev.voicesorcery.client.input.CastMode;
+import dev.voicesorcery.client.input.CastInputMode;
 import dev.voicesorcery.client.ui.layout.TableLayout;
 import dev.voicesorcery.client.ui.layout.TableStyle;
 import dev.voicesorcery.client.ui.widgets.TableCardRow;
@@ -102,7 +102,7 @@ public final class GuideTab extends TableTab {
 						: step3 == Status.NEXT
 								? "voicesorcery.table.guide.step3.next"
 								: "voicesorcery.table.guide.step3.pending")));
-		boolean keyboard = currentMode() == CastMode.KEYBOARD;
+		boolean keyboard = currentMode() == CastInputMode.KEYBOARD;
 		content.addChild(stepCard(font, innerWidth, 4, step4,
 				Component.translatable("voicesorcery.table.guide.step4.title"),
 				Component.translatable(step4 == Status.READY
@@ -170,12 +170,12 @@ public final class GuideTab extends TableTab {
 		return false;
 	}
 
-	private static CastMode currentMode() {
+	private static CastInputMode currentMode() {
 		CastInputController controller = CastInputController.instance();
 		if (controller != null && controller.mode() != null) {
 			return controller.mode();
 		}
-		return CastMode.KEYBOARD;
+		return CastInputMode.KEYBOARD;
 	}
 
 	@Override

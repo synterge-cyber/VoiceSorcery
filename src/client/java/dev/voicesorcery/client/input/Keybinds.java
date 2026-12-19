@@ -17,6 +17,7 @@ public final class Keybinds {
 	public static KeyMapping CYCLE;
 	public static KeyMapping TOGGLE_MODE;
 	public static KeyMapping SETTINGS;
+	public static KeyMapping SHOUT;
 
 	private Keybinds() {
 	}
@@ -34,6 +35,8 @@ public final class Keybinds {
 				"key.voicesorcery.toggle_mode", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_V, category));
 		SETTINGS = KeyBindingHelper.registerKeyBinding(new KeyMapping(
 				"key.voicesorcery.settings", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_K, category));
+		SHOUT = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+				"key.voicesorcery.shout", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_LEFT_SHIFT, category));
 	}
 
 	/**

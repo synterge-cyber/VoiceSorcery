@@ -42,6 +42,14 @@ public final class SpellExecutor {
 		execute(caster, blueprint, WandTier.APPRENTICE, null, null);
 	}
 
+	public void executeCompiled(ServerPlayer caster, dev.voicesorcery.program.compile.CompiledSpell compiled,
+			WandTier tier, @Nullable UUID pageId, @Nullable UUID castId, CastMode mode,
+			@Nullable dev.voicesorcery.program.compile.ShoutProfile shoutProfile) {
+		if (service != null && service.instances() != null) {
+			service.instances().start(caster, compiled, tier, pageId, castId, mode, shoutProfile);
+		}
+	}
+
 	public void execute(ServerPlayer caster, Blueprint blueprint, WandTier tier,
 			@Nullable UUID pageId, @Nullable UUID castId) {
 		ServerConfig config = VoiceSorcery.serverConfig();

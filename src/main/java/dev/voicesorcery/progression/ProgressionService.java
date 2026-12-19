@@ -17,6 +17,10 @@ import dev.voicesorcery.blueprint.SpellSignature;
 import dev.voicesorcery.config.ServerConfig;
 import dev.voicesorcery.network.GrimoireSyncS2C;
 import dev.voicesorcery.network.ProgressSyncS2C;
+import dev.voicesorcery.program.compile.CompileContext;
+import dev.voicesorcery.program.compile.ShoutProfile;
+import dev.voicesorcery.program.compile.ShoutRules;
+import dev.voicesorcery.program.compile.SpellCompiler;
 import dev.voicesorcery.registry.ModAttachments;
 import dev.voicesorcery.registry.ModItems;
 import dev.voicesorcery.research.ItemCost;
@@ -132,6 +136,7 @@ public final class ProgressionService {
 				config.voice.channelMultiplier,
 				config.voice.cooldownMultiplier
 		);
+		ShoutProfile cantripShout = shoutProfileFor(Blueprint.cantrip(), config, tier);
 		return new ProgressSyncS2C(
 				progress.aether(),
 				maxAether,
@@ -147,8 +152,25 @@ public final class ProgressionService {
 				cantripPreview.channelTicks(),
 				cantripPreview.cooldownTicks(),
 				cantripVoice.channelTicks(),
-				cantripVoice.cooldownTicks()
+				cantripVoice.cooldownTicks(),
+				cantripShout.supported(),
+				cantripShout.shoutAetherCost(),
+				cantripShout.shoutCooldownTicks(),
+				cantripShout.shoutChannelTicks()
 		);
+	}
+
+	private static ShoutProfile shoutProfileFor(Blueprint blueprint, ServerConfig config, WandTier tier) {
+		try {
+			var compiled = SpellCompiler.compile(blueprint,
+					new CompileContext(config.toBalanceDefaults(), config, null)).orThrow();
+			return ShoutRules.profile(compiled, config, tier);
+		} catch (RuntimeException exception) {
+			return new ShoutProfile(false, "shout_unsupported", 0, 0, 0, 0, 0, 0,
+					config.spells.shoutRadiusMultiplier, config.spells.shoutRangeMultiplier,
+					config.spells.shoutConeAngleMultiplier, config.spells.shoutKnockbackMultiplier,
+					0, 0.0, 0.0, 0, 0.0, 0.0);
+		}
 	}
 
 	private static CostModel.Preview safePreview(CostModel model) {
@@ -191,6 +213,7 @@ public final class ProgressionService {
 			List<String> completed = page.completedTrials().stream().map(Identifier::toString).toList();
 			CostModel.Preview stats = safePreview(model, page.effectiveBlueprint());
 			CostModel.Preview voiceStats = safeVoicePreview(stats, config.voice);
+			ShoutProfile shout = shoutProfileFor(page.effectiveBlueprint(), config, tier);
 			pages.add(new GrimoireSyncS2C.PageView(
 					page.id(),
 					page.displayName(),
@@ -209,7 +232,14 @@ public final class ProgressionService {
 					stats.channelTicks(),
 					stats.cooldownTicks(),
 					voiceStats.channelTicks(),
-					voiceStats.cooldownTicks()
+					voiceStats.cooldownTicks(),
+					shout.supported(),
+					shout.reason(),
+					shout.shoutAetherCost(),
+					shout.shoutCooldownTicks(),
+					shout.shoutChannelTicks(),
+					shout.shoutAreaBlocks(),
+					shout.shoutExpectedDamage()
 			));
 		}
 		List<GrimoireSyncS2C.CodexView> codex = new ArrayList<>();

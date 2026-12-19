@@ -8,7 +8,7 @@ import dev.voicesorcery.VoiceSorcery;
 import dev.voicesorcery.client.CastClientState;
 import dev.voicesorcery.client.ProgressClientState;
 import dev.voicesorcery.client.input.CastInputController;
-import dev.voicesorcery.client.input.CastMode;
+import dev.voicesorcery.client.input.CastInputMode;
 import dev.voicesorcery.client.ui.widgets.UiKit;
 import dev.voicesorcery.network.CastSyncS2C;
 import dev.voicesorcery.network.ProgressSyncS2C;
@@ -81,14 +81,19 @@ public final class CastHudRenderer {
 
 		// Mode and selected keyboard page are always visible.
 		int sigilColor = listening ? UiKit.COLOR_ACCENT
-				: controller.mode() == CastMode.VOICE ? UiKit.COLOR_INFO : UiKit.COLOR_MUTED;
+				: controller.mode() == CastInputMode.VOICE ? UiKit.COLOR_INFO : UiKit.COLOR_MUTED;
 		drawWandSigil(graphics, textX, lineY - 1, sigilColor);
 		int lineX = textX + 15;
 		int lineWidth = textWidth - 15;
 		CastInputController.PageEntry selected = controller.selectedPage();
-		Component modeComponent = Component.translatable("voicesorcery.hud.mode", controller.mode().label());
+		boolean shoutMode = controller.castMode() == dev.voicesorcery.spell.CastMode.SHOUT
+				|| (snapshot != null && snapshot.mode() == dev.voicesorcery.spell.CastMode.SHOUT);
+		Component modeComponent = shoutMode
+				? Component.translatable("voicesorcery.hud.shout_mode", controller.mode().label())
+				: Component.translatable("voicesorcery.hud.mode", controller.mode().label());
 		graphics.drawString(client.font, UiKit.fit(client.font, modeComponent, lineWidth), lineX, lineY,
-				controller.mode() == CastMode.VOICE ? UiKit.COLOR_INFO : UiKit.COLOR_ACCENT, false);
+				shoutMode ? UiKit.COLOR_WARNING
+						: controller.mode() == CastInputMode.VOICE ? UiKit.COLOR_INFO : UiKit.COLOR_ACCENT, false);
 		lineY += 11;
 		Component selectedLine = selected == null
 				? Component.translatable("voicesorcery.hud.selected_none")
@@ -108,6 +113,12 @@ public final class CastHudRenderer {
 						? Component.translatable("voicesorcery.hud.cooldown",
 								String.format(Locale.ROOT, "%.1f", cooldown / 20.0))
 						: Component.translatable("voicesorcery.hud.ready");
+		if (shoutMode && snapshot != null && snapshot.aetherCost() > 0) {
+			Component shoutCost = Component.translatable("voicesorcery.hud.shout_cost", snapshot.aetherCost());
+			graphics.drawString(client.font, UiKit.fit(client.font, shoutCost, textWidth), textX, lineY,
+					UiKit.COLOR_WARNING, false);
+			lineY += 11;
+		}
 		Component resourceLine = selected == null
 				? Component.translatable("voicesorcery.hud.aether_only", aetherText)
 				: Component.translatable("voicesorcery.hud.resources", aetherText, cooldownText);
@@ -164,7 +175,7 @@ public final class CastHudRenderer {
 			graphics.drawString(client.font, UiKit.fit(client.font, feedback, textWidth), textX, lineY, color, false);
 		} else if (listening || channeling) {
 			// Prompt/bar have focus; no extra line.
-		} else if (controller.mode() == CastMode.VOICE && feedback == null) {
+		} else if (controller.mode() == CastInputMode.VOICE && feedback == null) {
 			Component hint = Component.translatable("voicesorcery.hud.voice_hint");
 			graphics.drawString(client.font, UiKit.fit(client.font, hint, textWidth), textX, lineY, UiKit.COLOR_MUTED,
 					false);

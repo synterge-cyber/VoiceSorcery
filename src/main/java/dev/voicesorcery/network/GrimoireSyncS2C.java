@@ -36,7 +36,14 @@ public record GrimoireSyncS2C(
 			int channelTicks,
 			int cooldownTicks,
 			int voiceChannelTicks,
-			int voiceCooldownTicks
+			int voiceCooldownTicks,
+			boolean shoutAvailable,
+			String shoutReason,
+			int shoutAetherCost,
+			int shoutCooldownTicks,
+			int shoutChannelTicks,
+			double shoutAreaBlocks,
+			double shoutExpectedDamage
 	) {
 		public PageView {
 			displayName = displayName == null ? "" : displayName;
@@ -46,6 +53,24 @@ public record GrimoireSyncS2C(
 			forgeBiome = forgeBiome == null ? "" : forgeBiome;
 			voiceChannelTicks = Math.max(0, voiceChannelTicks);
 			voiceCooldownTicks = Math.max(0, voiceCooldownTicks);
+			shoutReason = shoutReason == null ? "" : shoutReason;
+			shoutAetherCost = Math.max(0, shoutAetherCost);
+			shoutCooldownTicks = Math.max(0, shoutCooldownTicks);
+			shoutChannelTicks = Math.max(0, shoutChannelTicks);
+			shoutAreaBlocks = Double.isFinite(shoutAreaBlocks) && shoutAreaBlocks >= 0.0 ? shoutAreaBlocks : 0.0;
+			shoutExpectedDamage = Double.isFinite(shoutExpectedDamage) && shoutExpectedDamage >= 0.0
+					? shoutExpectedDamage : 0.0;
+		}
+
+		public PageView(UUID id, String displayName, Blueprint blueprint, Blueprint effectiveBlueprint,
+				int rank, List<String> trials, List<String> completedTrials, String mutation,
+				String forgeBiome, long createdAt, boolean attuned, boolean activeAttuned, int weight,
+				int castAetherCost, int channelTicks, int cooldownTicks, int voiceChannelTicks,
+				int voiceCooldownTicks) {
+			this(id, displayName, blueprint, effectiveBlueprint, rank, trials, completedTrials, mutation,
+					forgeBiome, createdAt, attuned, activeAttuned, weight, castAetherCost, channelTicks,
+					cooldownTicks, voiceChannelTicks, voiceCooldownTicks,
+					false, "", 0, 0, 0, 0.0, 0.0);
 		}
 	}
 
@@ -89,6 +114,13 @@ public record GrimoireSyncS2C(
 			buffer.writeVarInt(page.cooldownTicks());
 			buffer.writeVarInt(page.voiceChannelTicks());
 			buffer.writeVarInt(page.voiceCooldownTicks());
+			buffer.writeBoolean(page.shoutAvailable());
+			buffer.writeUtf(page.shoutReason(), 64);
+			buffer.writeVarInt(page.shoutAetherCost());
+			buffer.writeVarInt(page.shoutCooldownTicks());
+			buffer.writeVarInt(page.shoutChannelTicks());
+			buffer.writeDouble(page.shoutAreaBlocks());
+			buffer.writeDouble(page.shoutExpectedDamage());
 		}
 		buffer.writeVarInt(codex.size());
 		for (CodexView entry : codex) {
@@ -122,7 +154,14 @@ public record GrimoireSyncS2C(
 					buffer.readVarInt(),
 					buffer.readVarInt(),
 					buffer.readVarInt(),
-					buffer.readVarInt()
+					buffer.readVarInt(),
+					buffer.readBoolean(),
+					buffer.readUtf(64),
+					buffer.readVarInt(),
+					buffer.readVarInt(),
+					buffer.readVarInt(),
+					buffer.readDouble(),
+					buffer.readDouble()
 			));
 		}
 		int codexCount = buffer.readVarInt();

@@ -110,8 +110,26 @@ public final class CastInstanceService {
 
 	public @Nullable CastInstance start(ServerPlayer caster, CompiledSpell compiled, WandTier tier,
 			@Nullable UUID pageId, @Nullable UUID castId) {
+		return start(caster, compiled, tier, pageId, castId, dev.voicesorcery.spell.CastMode.NORMAL, null);
+	}
+
+	public @Nullable CastInstance start(ServerPlayer caster, CompiledSpell compiled, WandTier tier,
+			@Nullable UUID pageId, @Nullable UUID castId, dev.voicesorcery.spell.CastMode mode,
+			@Nullable dev.voicesorcery.program.compile.ShoutProfile shoutProfile) {
 		if (caster == null || compiled == null) {
 			return null;
+		}
+		CompiledSpell executionSpell = compiled;
+		if (dev.voicesorcery.spell.CastMode.fromNullable(mode) == dev.voicesorcery.spell.CastMode.SHOUT
+				&& shoutProfile == null) {
+			ServerConfig activeConfig = VoiceSorcery.serverConfig();
+			var resolution = dev.voicesorcery.program.compile.ShoutRules.resolve(compiled,
+					activeConfig == null ? new ServerConfig() : activeConfig, tier);
+			if (!resolution.profile().supported() || resolution.resolved() == null) {
+				return null;
+			}
+			shoutProfile = resolution.profile();
+			executionSpell = resolution.resolved();
 		}
 		ServerConfig config = VoiceSorcery.serverConfig();
 		if (config == null) {
@@ -131,7 +149,7 @@ public final class CastInstanceService {
 			VoiceSorcery.LOGGER.debug("Cast instance cap reached for {}; rejecting start", ownerId);
 			return null;
 		}
-		double toll = compiled.costPlan().healthToll();
+		double toll = executionSpell.costPlan().healthToll();
 		if (toll > 0.0) {
 			double floor = config.spells.programMinHealthAfterToll;
 			double current = caster.getHealth();
@@ -145,7 +163,7 @@ public final class CastInstanceService {
 		BalanceDefaults balance = config.toBalanceDefaults();
 		SpellPower power;
 		try {
-			power = SpellPower.of(compiled, tier == null ? WandTier.APPRENTICE : tier, balance);
+			power = SpellPower.of(executionSpell, tier == null ? WandTier.APPRENTICE : tier, balance);
 		} catch (RuntimeException exception) {
 			return null;
 		}
@@ -162,7 +180,7 @@ public final class CastInstanceService {
 				actualCastId,
 				ownerId,
 				level.dimension(),
-				compiled,
+				executionSpell,
 				power,
 				caster.getEyePosition(),
 				direction,
@@ -170,6 +188,8 @@ public final class CastInstanceService {
 				level.getGameTime());
 		instance.setCasterRef(caster);
 		instance.setTollPaid(toll);
+		instance.applyShoutProfile(shoutProfile,
+				dev.voicesorcery.spell.CastMode.fromNullable(mode));
 		instances.put(actualCastId, instance);
 		instancesStarted++;
 		updateMaxima();
@@ -177,14 +197,14 @@ public final class CastInstanceService {
 				level, caster, instance, config, balance,
 				instance.origin(), instance.direction(), power, new CastHits(), 0, null, null);
 		try {
-			if (compiled.isLegacyBlueprint()) {
+			if (executionSpell.isLegacyBlueprint()) {
 				executeLegacy(instance, context);
 				if (instance.active()) {
 					instance.setState(CastInstance.State.COMPLETED);
 					removeInstance(instance);
 				}
 			} else {
-				CompiledOpExecutor.execute(this, context, compiled.entryOp());
+				CompiledOpExecutor.execute(this, context, executionSpell.entryOp());
 				completeIfIdle(instance);
 			}
 		} catch (RuntimeException exception) {
@@ -231,7 +251,7 @@ public final class CastInstanceService {
 		SpellContext spellContext = new SpellContext(
 				context.level(), context.caster(), canonical, context.balance(), context.config(),
 				context.origin(), context.direction(), context.power(), instance.pageId(), instance.castId(),
-				new CastHits());
+				new CastHits(), instance.shoutRadiusMultiplier(), instance.shoutKnockbackMultiplier());
 		CompiledOp root = compiled.entryOp();
 		if (root instanceof CompiledOp.TimingOp timingRoot
 				&& containsTrigger(timingRoot, TriggerKind.ON_DAMAGE_TAKEN)) {
@@ -745,7 +765,8 @@ public final class CastInstanceService {
 		};
 		FlickProjectile projectile = FlickProjectile.spawnWithHook(
 				ctx.level(), ctx.caster(), blueprint, scaledPower, canSplit, lifetime,
-				spawn, velocity, ctx.instance().pageId(), ctx.instance().castId(), hook);
+				spawn, velocity, ctx.instance().pageId(), ctx.instance().castId(), hook,
+				ctx.instance().shoutRadiusMultiplier(), ctx.instance().shoutKnockbackMultiplier());
 		if (projectile != null) {
 			SpellFeedback.send(ctx.level(), spawn, "flick_cast",
 					primaryEffect == null ? null : primaryEffect.effect());
@@ -854,7 +875,7 @@ public final class CastInstanceService {
 					&& SpellTargeting.isEligible(caster, target, config)) {
 				SpellContext spellContext = new SpellContext(ctx.level(), caster, blueprint, balance, config,
 						ctx.origin(), ctx.direction(), scaledPower, ctx.instance().pageId(),
-						ctx.instance().castId(), ctx.hits());
+						ctx.instance().castId(), ctx.hits(), 1.0, ctx.instance().shoutKnockbackMultiplier());
 				if (EffectApplier.applyTo(spellContext, target, effect.primary())) {
 					TrialService.recordFormAffected(caster, ctx.instance().pageId(),
 							ctx.instance().compiledSpell().canonicalProgram(), target);
@@ -876,7 +897,8 @@ public final class CastInstanceService {
 		Vec3 direction = ctx.direction();
 		List<LivingEntity> targets = selectShapeTargets(ctx, shape, center, direction, targetCap);
 		SpellContext spellContext = new SpellContext(ctx.level(), caster, blueprint, balance, config,
-				center, direction, scaledPower, ctx.instance().pageId(), ctx.instance().castId(), ctx.hits());
+				center, direction, scaledPower, ctx.instance().pageId(), ctx.instance().castId(), ctx.hits(),
+				1.0, ctx.instance().shoutKnockbackMultiplier());
 		boolean primary = effect.primary();
 		for (int i = 0; i < targets.size(); i++) {
 			LivingEntity target = targets.get(i);

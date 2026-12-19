@@ -3,6 +3,7 @@ package dev.voicesorcery.network;
 import java.util.UUID;
 
 import dev.voicesorcery.VoiceSorcery;
+import dev.voicesorcery.spell.CastMode;
 import dev.voicesorcery.spell.CastState;
 
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -21,7 +22,12 @@ public record CastSyncS2C(
 		long endGameTick,
 		int channelTicks,
 		int delayTicks,
-		String reason
+		String reason,
+		CastMode mode,
+		int aetherCost,
+		int cooldownTicks,
+		boolean shoutAvailable,
+		String shoutReason
 ) implements CustomPacketPayload {
 	public static final Type<CastSyncS2C> TYPE = new Type<>(VoiceSorcery.id("cast_sync"));
 	public static final StreamCodec<RegistryFriendlyByteBuf, CastSyncS2C> STREAM_CODEC = CustomPacketPayload.codec(
@@ -42,6 +48,16 @@ public record CastSyncS2C(
 		if (reason == null) {
 			reason = "";
 		}
+		mode = CastMode.fromNullable(mode);
+		aetherCost = Math.max(0, aetherCost);
+		cooldownTicks = Math.max(0, cooldownTicks);
+		shoutReason = shoutReason == null ? "" : shoutReason;
+	}
+
+	public CastSyncS2C(UUID sessionId, UUID pageId, CastState state, long startGameTick, long endGameTick,
+			int channelTicks, int delayTicks, String reason) {
+		this(sessionId, pageId, state, startGameTick, endGameTick, channelTicks, delayTicks, reason,
+				CastMode.NORMAL, 0, 0, false, "");
 	}
 
 	private void write(RegistryFriendlyByteBuf buffer) {
@@ -53,19 +69,29 @@ public record CastSyncS2C(
 		buffer.writeVarInt(channelTicks);
 		buffer.writeVarInt(delayTicks);
 		buffer.writeUtf(reason, 64);
+		buffer.writeVarInt(mode.ordinal());
+		buffer.writeVarInt(aetherCost);
+		buffer.writeVarInt(cooldownTicks);
+		buffer.writeBoolean(shoutAvailable);
+		buffer.writeUtf(shoutReason, 64);
 	}
 
 	private static CastSyncS2C read(RegistryFriendlyByteBuf buffer) {
-		return new CastSyncS2C(
-				buffer.readUUID(),
-				buffer.readUUID(),
-				CastState.fromOrdinal(buffer.readVarInt()),
-				buffer.readLong(),
-				buffer.readLong(),
-				buffer.readVarInt(),
-				buffer.readVarInt(),
-				buffer.readUtf(64)
-		);
+		UUID sessionId = buffer.readUUID();
+		UUID pageId = buffer.readUUID();
+		CastState state = CastState.fromOrdinal(buffer.readVarInt());
+		long start = buffer.readLong();
+		long end = buffer.readLong();
+		int channel = buffer.readVarInt();
+		int delay = buffer.readVarInt();
+		String reason = buffer.readUtf(64);
+		CastMode mode = CastMode.fromOrdinal(buffer.readVarInt());
+		int aether = buffer.readVarInt();
+		int cooldown = buffer.readVarInt();
+		boolean shoutAvailable = buffer.readBoolean();
+		String shoutReason = buffer.readUtf(64);
+		return new CastSyncS2C(sessionId, pageId, state, start, end, channel, delay, reason,
+				mode, aether, cooldown, shoutAvailable, shoutReason);
 	}
 
 	@Override

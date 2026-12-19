@@ -47,8 +47,8 @@ public final class GaleEffect implements SpellEffect {
 				scaling,
 				MutationRegistry.GUST.equals(context.blueprint().mutation()),
 				MutationRegistry.UPDRAFT.equals(context.blueprint().mutation()));
-		double horizontal = impulse.horizontal();
-		double upward = impulse.upward();
+		double horizontal = impulse.horizontal() * context.shoutKnockbackMultiplier();
+		double upward = impulse.upward() * context.shoutKnockbackMultiplier();
 
 		Vec3 away = target.position().subtract(context.origin());
 		Vec3 flat = new Vec3(away.x, 0.0, away.z);

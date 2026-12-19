@@ -95,7 +95,14 @@ public record TableSyncS2C(
 			boolean trialsComplete,
 			List<MutationOptionView> mutationOptions,
 			int voiceChannelTicks,
-			int voiceCooldownTicks
+			int voiceCooldownTicks,
+			boolean shoutAvailable,
+			String shoutReason,
+			int shoutAetherCost,
+			int shoutCooldownTicks,
+			int shoutChannelTicks,
+			double shoutAreaBlocks,
+			double shoutExpectedDamage
 	) {
 		public PageView {
 			displayName = displayName == null ? "" : displayName;
@@ -107,6 +114,25 @@ public record TableSyncS2C(
 			mutationOptions = mutationOptions == null ? List.of() : List.copyOf(mutationOptions);
 			voiceChannelTicks = Math.max(0, voiceChannelTicks);
 			voiceCooldownTicks = Math.max(0, voiceCooldownTicks);
+			shoutReason = shoutReason == null ? "" : shoutReason;
+			shoutAetherCost = Math.max(0, shoutAetherCost);
+			shoutCooldownTicks = Math.max(0, shoutCooldownTicks);
+			shoutChannelTicks = Math.max(0, shoutChannelTicks);
+			shoutAreaBlocks = Double.isFinite(shoutAreaBlocks) && shoutAreaBlocks >= 0.0 ? shoutAreaBlocks : 0.0;
+			shoutExpectedDamage = Double.isFinite(shoutExpectedDamage) && shoutExpectedDamage >= 0.0
+					? shoutExpectedDamage : 0.0;
+		}
+
+		public PageView(UUID id, String displayName, Blueprint blueprint, Blueprint effectiveBlueprint,
+				int rank, List<String> trials, List<String> completedTrials, String mutation,
+				String forgeBiome, long createdAt, boolean attuned, boolean activeAttuned,
+				int attunedIndex, int weight, int castAetherCost, int channelTicks, int cooldownTicks,
+				String effectSummary, boolean trialsComplete, List<MutationOptionView> mutationOptions,
+				int voiceChannelTicks, int voiceCooldownTicks) {
+			this(id, displayName, blueprint, effectiveBlueprint, rank, trials, completedTrials, mutation,
+					forgeBiome, createdAt, attuned, activeAttuned, attunedIndex, weight, castAetherCost,
+					channelTicks, cooldownTicks, effectSummary, trialsComplete, mutationOptions,
+					voiceChannelTicks, voiceCooldownTicks, false, "", 0, 0, 0, 0.0, 0.0);
 		}
 	}
 
@@ -388,6 +414,13 @@ public record TableSyncS2C(
 		}
 		buffer.writeVarInt(page.voiceChannelTicks());
 		buffer.writeVarInt(page.voiceCooldownTicks());
+		buffer.writeBoolean(page.shoutAvailable());
+		buffer.writeUtf(page.shoutReason(), 64);
+		buffer.writeVarInt(page.shoutAetherCost());
+		buffer.writeVarInt(page.shoutCooldownTicks());
+		buffer.writeVarInt(page.shoutChannelTicks());
+		buffer.writeDouble(page.shoutAreaBlocks());
+		buffer.writeDouble(page.shoutExpectedDamage());
 	}
 
 	private static PageView readPage(RegistryFriendlyByteBuf buffer) {
@@ -423,9 +456,17 @@ public record TableSyncS2C(
 		}
 		int voiceChannel = buffer.readVarInt();
 		int voiceCooldown = buffer.readVarInt();
+		boolean shoutAvailable = buffer.readBoolean();
+		String shoutReason = buffer.readUtf(64);
+		int shoutAether = buffer.readVarInt();
+		int shoutCooldown = buffer.readVarInt();
+		int shoutChannel = buffer.readVarInt();
+		double shoutArea = buffer.readDouble();
+		double shoutDamage = buffer.readDouble();
 		return new PageView(id, displayName, blueprint, effective, rank, trials, completed, mutation, biome,
 				createdAt, attuned, active, attunedIndex, weight, aetherCost, channel, cooldown, summary,
-				trialsComplete, options, voiceChannel, voiceCooldown);
+				trialsComplete, options, voiceChannel, voiceCooldown,
+				shoutAvailable, shoutReason, shoutAether, shoutCooldown, shoutChannel, shoutArea, shoutDamage);
 	}
 
 	private static void writeMaterials(RegistryFriendlyByteBuf buffer, List<MaterialView> materials) {

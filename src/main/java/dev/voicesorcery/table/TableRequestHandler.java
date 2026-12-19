@@ -14,8 +14,14 @@ import dev.voicesorcery.blueprint.BlueprintValidator;
 import dev.voicesorcery.blueprint.SpellSignature;
 import dev.voicesorcery.config.ServerConfig;
 import dev.voicesorcery.program.compile.CompileContext;
+import dev.voicesorcery.program.compile.BudgetUsage;
 import dev.voicesorcery.program.compile.CompiledSpell;
+import dev.voicesorcery.program.compile.ProgramPreview;
+import dev.voicesorcery.program.compile.ShoutProfile;
+import dev.voicesorcery.program.compile.ShoutRules;
 import dev.voicesorcery.program.compile.SpellCompiler;
+import dev.voicesorcery.progression.ProficiencyProfile;
+import dev.voicesorcery.progression.ProficiencyService;
 import dev.voicesorcery.network.ForgeConfirmC2S;
 import dev.voicesorcery.network.ForgeDraftC2S;
 import dev.voicesorcery.network.ForgePreviewS2C;
@@ -215,7 +221,12 @@ public final class TableRequestHandler {
 				&& !progress.isBlocked()
 				&& progress.firstAttunementComplete();
 		SpellPower power = SpellPower.of(compiled, config.capsTier(), config.balance());
-		PreviewMetrics metrics = PreviewMetrics.compute(compiled, VoiceSorcery.serverConfig(), config.capsTier());
+		ServerConfig serverConfig = VoiceSorcery.serverConfig();
+		PreviewMetrics metrics = PreviewMetrics.compute(compiled, serverConfig, config.capsTier());
+		ProficiencyProfile profile = ProficiencyService.profile(player, config.capsTier(), progress, serverConfig);
+		ProgramPreview programPreview = ProgramPreview.compute(compiled, serverConfig, config.capsTier(), profile);
+		BudgetUsage budget = programPreview.proficiencyBudget();
+		ShoutProfile shout = ShoutRules.profile(compiled, serverConfig, config.capsTier());
 		return new ForgePreviewS2C(
 				requestId,
 				previewAvailable,
@@ -242,7 +253,21 @@ public final class TableRequestHandler {
 				power.focusPoints(),
 				metrics.maxTargets(),
 				metrics.areaBlocks(),
-				metrics.expectedTotalDamage()
+				metrics.expectedTotalDamage(),
+				programPreview.chargeTicks(),
+				programPreview.totalDurationTicks(),
+				budget == null ? 0 : budget.complexityUsed(),
+				budget == null ? 0 : budget.complexityLimit(),
+				budget == null ? 0 : budget.powerUsed(),
+				budget == null ? 0 : budget.powerLimit(),
+				budget == null || budget.withinBudget(),
+				shout.supported(),
+				shout.reason(),
+				shout.shoutAetherCost(),
+				shout.shoutCooldownTicks(),
+				shout.shoutChannelTicks(),
+				shout.shoutAreaBlocks(),
+				shout.shoutExpectedDamage()
 		);
 	}
 
@@ -405,6 +430,7 @@ public final class TableRequestHandler {
 			}
 			List<String> trials = page.trials().stream().map(Identifier::toString).toList();
 			List<String> completed = page.completedTrials().stream().map(Identifier::toString).toList();
+			ShoutProfile pageShout = shoutProfileFor(page.effectiveBlueprint(), serverConfig, capsTier);
 			pages.add(new TableSyncS2C.PageView(
 					page.id(),
 					page.displayName(),
@@ -427,7 +453,14 @@ public final class TableRequestHandler {
 					page.hasCompletedTrialRequirement(),
 					options,
 					voiceStats.channelTicks(),
-					voiceStats.cooldownTicks()
+					voiceStats.cooldownTicks(),
+					pageShout.supported(),
+					pageShout.reason(),
+					pageShout.shoutAetherCost(),
+					pageShout.shoutCooldownTicks(),
+					pageShout.shoutChannelTicks(),
+					pageShout.shoutAreaBlocks(),
+					pageShout.shoutExpectedDamage()
 			));
 		}
 
@@ -583,6 +616,19 @@ public final class TableRequestHandler {
 	}
 
 	private record ServerConfigView(BalanceDefaults balance, WandTier capsTier, ServerConfig.Voice voice, int maxModifiers) {
+	}
+
+	private static ShoutProfile shoutProfileFor(Blueprint blueprint, ServerConfig serverConfig, WandTier tier) {
+		try {
+			var compiled = SpellCompiler.compile(blueprint,
+					new CompileContext(serverConfig.toBalanceDefaults(), serverConfig, null)).orThrow();
+			return ShoutRules.profile(compiled, serverConfig, tier);
+		} catch (RuntimeException exception) {
+			return new ShoutProfile(false, "shout_unsupported", 0, 0, 0, 0, 0, 0,
+					serverConfig.spells.shoutRadiusMultiplier, serverConfig.spells.shoutRangeMultiplier,
+					serverConfig.spells.shoutConeAngleMultiplier, serverConfig.spells.shoutKnockbackMultiplier,
+					0, 0.0, 0.0, 0, 0.0, 0.0);
+		}
 	}
 
 	private static ServerConfigView configFor(ServerPlayer player, PlayerProgress progress) {

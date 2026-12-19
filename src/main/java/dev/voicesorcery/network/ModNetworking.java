@@ -14,6 +14,7 @@ public final class ModNetworking {
 	public static void registerPayloadTypes() {
 		PayloadTypeRegistry.playC2S().register(CastBeginC2S.TYPE, CastBeginC2S.STREAM_CODEC);
 		PayloadTypeRegistry.playC2S().register(CastCancelC2S.TYPE, CastCancelC2S.STREAM_CODEC);
+		PayloadTypeRegistry.playC2S().register(CastModeChangeC2S.TYPE, CastModeChangeC2S.STREAM_CODEC);
 		PayloadTypeRegistry.playC2S().register(ForgeDraftC2S.TYPE, ForgeDraftC2S.STREAM_CODEC);
 		PayloadTypeRegistry.playC2S().register(ForgeConfirmC2S.TYPE, ForgeConfirmC2S.STREAM_CODEC);
 		PayloadTypeRegistry.playC2S().register(PageActionC2S.TYPE, PageActionC2S.STREAM_CODEC);
@@ -37,12 +38,17 @@ public final class ModNetworking {
 		// Fabric invokes these handlers on the server thread.
 		ServerPlayNetworking.registerGlobalReceiver(CastBeginC2S.TYPE, (payload, context) -> {
 			if (VoiceSorcery.castService() != null) {
-				VoiceSorcery.castService().begin(context.player(), payload.pageId(), payload.source());
+				VoiceSorcery.castService().begin(context.player(), payload.pageId(), payload.source(), payload.mode());
 			}
 		});
 		ServerPlayNetworking.registerGlobalReceiver(CastCancelC2S.TYPE, (payload, context) -> {
 			if (VoiceSorcery.castService() != null) {
 				VoiceSorcery.castService().cancel(context.player(), payload.sessionId());
+			}
+		});
+		ServerPlayNetworking.registerGlobalReceiver(CastModeChangeC2S.TYPE, (payload, context) -> {
+			if (VoiceSorcery.castService() != null) {
+				VoiceSorcery.castService().changeMode(context.player(), payload.sessionId(), payload.mode());
 			}
 		});
 		ServerPlayNetworking.registerGlobalReceiver(ForgeDraftC2S.TYPE, (payload, context) -> {

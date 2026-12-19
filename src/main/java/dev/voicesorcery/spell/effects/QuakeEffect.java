@@ -141,7 +141,7 @@ public final class QuakeEffect implements SpellEffect {
 		if (!target.isAlive() || target.isRemoved() || target.isSpectator()) {
 			return;
 		}
-		applyKnockback(context, target, output);
+		applyKnockback(context, target, output, context.shoutKnockbackMultiplier());
 		boolean concussion = MutationRegistry.CONCUSSION.equals(context.blueprint().mutation());
 		int staggerTicks = output.staggerTicks();
 		int weaknessTicks = 0;
@@ -165,7 +165,8 @@ public final class QuakeEffect implements SpellEffect {
 		return (int) Math.max(0L, Math.round(configuredTicks * control));
 	}
 
-	private static void applyKnockback(SpellContext context, LivingEntity target, Scaled output) {
+	private static void applyKnockback(SpellContext context, LivingEntity target, Scaled output,
+			double shoutMultiplier) {
 		Vec3 away = target.position().subtract(context.origin());
 		Vec3 flat = new Vec3(away.x, 0.0, away.z);
 		if (flat.lengthSqr() < 1.0E-6) {
@@ -176,11 +177,12 @@ public final class QuakeEffect implements SpellEffect {
 			flat = new Vec3(1.0, 0.0, 0.0);
 		}
 		flat = flat.normalize();
+		double multiplier = Double.isFinite(shoutMultiplier) && shoutMultiplier > 0.0 ? shoutMultiplier : 1.0;
 		Vec3 current = target.getDeltaMovement();
 		target.setDeltaMovement(
-				current.x + flat.x * output.horizontalKnockback(),
-				current.y + output.upwardKnockback(),
-				current.z + flat.z * output.horizontalKnockback());
+				current.x + flat.x * output.horizontalKnockback() * multiplier,
+				current.y + output.upwardKnockback() * multiplier,
+				current.z + flat.z * output.horizontalKnockback() * multiplier);
 		target.hurtMarked = true;
 	}
 

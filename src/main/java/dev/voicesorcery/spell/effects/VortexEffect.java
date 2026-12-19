@@ -43,7 +43,8 @@ public final class VortexEffect implements SpellEffect {
 		ServerConfig.Spells spells = context.config().spells;
 		boolean collapse = MutationRegistry.COLLAPSE.equals(context.blueprint().mutation());
 		boolean crush = MutationRegistry.CRUSH.equals(context.blueprint().mutation());
-		double strength = spells.vortexPullStrength + (collapse ? spells.vortexCollapseStrengthBonus : 0.0);
+		double strength = (spells.vortexPullStrength + (collapse ? spells.vortexCollapseStrengthBonus : 0.0))
+				* context.shoutKnockbackMultiplier();
 		double resistance = knockbackResistance(target);
 		Vec3 targetCenter = EffectApplier.bodyCenter(target);
 		Vec3 center = context.origin();

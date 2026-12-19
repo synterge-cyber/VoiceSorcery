@@ -5,7 +5,7 @@ import java.util.Comparator;
 import java.util.List;
 
 import dev.voicesorcery.client.input.CastInputController;
-import dev.voicesorcery.client.input.CastMode;
+import dev.voicesorcery.client.input.CastInputMode;
 import dev.voicesorcery.client.ui.layout.TableLayout;
 import dev.voicesorcery.client.ui.layout.TableStyle;
 import dev.voicesorcery.client.ui.widgets.ConfirmationDialog;
@@ -104,14 +104,14 @@ public final class GrimoireTab extends TableTab {
 				: page.attuned() ? UiKit.COLOR_WARNING : UiKit.COLOR_MUTED);
 
 		CastInputController controller = CastInputController.instance();
-		CastMode activeMode = controller == null ? CastMode.KEYBOARD : controller.mode();
-		int channel = activeMode == CastMode.VOICE && page.voiceChannelTicks() > 0
+		CastInputMode activeMode = controller == null ? CastInputMode.KEYBOARD : controller.mode();
+		int channel = activeMode == CastInputMode.VOICE && page.voiceChannelTicks() > 0
 				? page.voiceChannelTicks()
 				: page.channelTicks();
-		int cooldown = activeMode == CastMode.VOICE && page.voiceCooldownTicks() > 0
+		int cooldown = activeMode == CastInputMode.VOICE && page.voiceCooldownTicks() > 0
 				? page.voiceCooldownTicks()
 				: page.cooldownTicks();
-		Component stats = Component.translatable(activeMode == CastMode.VOICE
+		Component stats = Component.translatable(activeMode == CastInputMode.VOICE
 						? "voicesorcery.table.card.stats_voice"
 						: "voicesorcery.table.card.stats",
 				page.weight(), page.castAetherCost(), channel, UiKit.seconds(channel),

@@ -215,6 +215,12 @@ public record PreviewMetrics(int maxTargets, double areaBlocks, double expectedT
 				focus);
 	}
 
+	/** Graph-walker metrics for an already-resolved compiled spell (used by Shout preview). */
+	public static PreviewMetrics computeResolvedGraph(CompiledSpell compiled, ServerConfig config, WandTier tier) {
+		return computeGraph(compiled, config == null ? new ServerConfig() : config,
+				tier == null ? WandTier.APPRENTICE : tier);
+	}
+
 	/** Generic schema-2 walker: sums per-action/target capped applications and nominal direct damage. */
 	private static PreviewMetrics computeGraph(CompiledSpell compiled, ServerConfig config, WandTier tier) {
 		BalanceDefaults balance = config.toBalanceDefaults();

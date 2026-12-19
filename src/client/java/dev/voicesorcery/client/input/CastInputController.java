@@ -17,6 +17,7 @@ import dev.voicesorcery.client.voice.VoiceCalibration;
 import dev.voicesorcery.client.voice.VoiceInputService;
 import dev.voicesorcery.network.CastBeginC2S;
 import dev.voicesorcery.network.CastCancelC2S;
+import dev.voicesorcery.network.CastModeChangeC2S;
 import dev.voicesorcery.network.CastSyncS2C;
 import dev.voicesorcery.network.GrimoireSyncS2C;
 import dev.voicesorcery.network.ProgressSyncS2C;
@@ -26,6 +27,7 @@ import dev.voicesorcery.voice.VoiceAudio;
 import dev.voicesorcery.progression.PlayerProgress;
 import dev.voicesorcery.registry.ModBlocks;
 import dev.voicesorcery.registry.ModItems;
+import dev.voicesorcery.spell.CastMode;
 import dev.voicesorcery.spell.CastSource;
 import dev.voicesorcery.spell.CastState;
 
@@ -76,12 +78,12 @@ public final class CastInputController implements VoiceInputService.Events {
 			int voiceCooldownTicks,
 			boolean cantrip
 	) {
-		public int effectiveChannelTicks(CastMode activeMode) {
-			return activeMode == CastMode.VOICE && voiceChannelTicks > 0 ? voiceChannelTicks : channelTicks;
+		public int effectiveChannelTicks(CastInputMode activeMode) {
+			return activeMode == CastInputMode.VOICE && voiceChannelTicks > 0 ? voiceChannelTicks : channelTicks;
 		}
 
-		public int effectiveCooldownTicks(CastMode activeMode) {
-			return activeMode == CastMode.VOICE && voiceCooldownTicks > 0 ? voiceCooldownTicks : cooldownTicks;
+		public int effectiveCooldownTicks(CastInputMode activeMode) {
+			return activeMode == CastInputMode.VOICE && voiceCooldownTicks > 0 ? voiceCooldownTicks : cooldownTicks;
 		}
 	}
 
@@ -89,7 +91,7 @@ public final class CastInputController implements VoiceInputService.Events {
 	private final ClientConfig config;
 	private final VoiceInputService voice;
 	private final RadialMenuController radial;
-	private CastMode mode = CastMode.KEYBOARD;
+	private CastInputMode mode = CastInputMode.KEYBOARD;
 	private UUID selectedPageId;
 	private boolean sessionReady;
 	private boolean gestureHeld;
@@ -103,6 +105,8 @@ public final class CastInputController implements VoiceInputService.Events {
 	private long voiceResponseDeadlineNanos;
 	private boolean beginSent;
 	private boolean releasePendingCancel;
+	private boolean shoutToggled;
+	private CastMode sentCastMode = CastMode.NORMAL;
 	private @Nullable UUID activePageId;
 	private @Nullable UUID activeSessionId;
 	private long localTick;
@@ -142,8 +146,28 @@ public final class CastInputController implements VoiceInputService.Events {
 		return voice;
 	}
 
-	public CastMode mode() {
+	public CastInputMode mode() {
 		return mode;
+	}
+
+	public boolean shoutToggled() {
+		return shoutToggled;
+	}
+
+	public void setShoutToggled(boolean toggled) {
+		this.shoutToggled = toggled;
+	}
+
+	/** Explicit Shout intent: held key by default, or explicit toggle when configured. */
+	public boolean shoutActive() {
+		if (config.shoutToggle()) {
+			return shoutToggled;
+		}
+		return Keybinds.SHOUT != null && Keybinds.isPhysicallyDown(Keybinds.SHOUT);
+	}
+
+	public CastMode castMode() {
+		return shoutActive() ? CastMode.SHOUT : CastMode.NORMAL;
 	}
 
 	public long localTick() {
@@ -307,7 +331,7 @@ public final class CastInputController implements VoiceInputService.Events {
 			return true;
 		}
 		voice.stop();
-		boolean voiceMode = mode == CastMode.VOICE;
+		boolean voiceMode = mode == CastInputMode.VOICE;
 		if (!voiceMode && !temporaryMicForTest) {
 			return true;
 		}
@@ -316,7 +340,7 @@ public final class CastInputController implements VoiceInputService.Events {
 			microphoneAvailableCache = Boolean.FALSE;
 			temporaryMicForTest = false;
 			if (voiceMode) {
-				mode = CastMode.KEYBOARD;
+				mode = CastInputMode.KEYBOARD;
 				config.setVoiceCastingEnabled(false);
 				notifyFallback(result.errorCode(), true);
 			}
@@ -353,6 +377,12 @@ public final class CastInputController implements VoiceInputService.Events {
 			return;
 		}
 		handleKeyClicks();
+		if (activeSessionId != null && sentCastMode != castMode()) {
+			CastMode nextMode = castMode();
+			if (sendModeChange(activeSessionId, nextMode)) {
+				sentCastMode = nextMode;
+			}
+		}
 		boolean keyUseDown = client.options.keyUse.isDown();
 		boolean canCast = keyUseDown
 				&& client.player.isAlive()
@@ -369,7 +399,7 @@ public final class CastInputController implements VoiceInputService.Events {
 			cancelActiveIfNeeded();
 		} else if (!gestureHeld) {
 			gestureHeld = true;
-			if (mode == CastMode.VOICE) {
+			if (mode == CastInputMode.VOICE) {
 				startVoiceListening();
 			} else {
 				startKeyboardCast();
@@ -392,12 +422,12 @@ public final class CastInputController implements VoiceInputService.Events {
 		Boolean explicit = config.explicitVoiceMode();
 		boolean requested = explicit == null || explicit;
 		if (!requested) {
-			mode = CastMode.KEYBOARD;
+			mode = CastInputMode.KEYBOARD;
 			if (voice.isRunning()) {
 				voice.stop();
 			}
 		} else if (VoiceClientState.known() && !VoiceClientState.available()) {
-			mode = CastMode.KEYBOARD;
+			mode = CastInputMode.KEYBOARD;
 			if (voice.isRunning()) {
 				voice.stop();
 			}
@@ -409,9 +439,9 @@ public final class CastInputController implements VoiceInputService.Events {
 			// optimistically; onVoiceState(false) falls back cleanly if needed.
 			VoiceInputService.StartResult result = startVoice();
 			if (result.success()) {
-				mode = CastMode.VOICE;
+				mode = CastInputMode.VOICE;
 			} else {
-				mode = CastMode.KEYBOARD;
+				mode = CastInputMode.KEYBOARD;
 				config.setVoiceCastingEnabled(false);
 				notifyFallback(result.errorCode(), true);
 			}
@@ -424,19 +454,19 @@ public final class CastInputController implements VoiceInputService.Events {
 			return;
 		}
 		if (!available) {
-			if (mode == CastMode.VOICE) {
+			if (mode == CastInputMode.VOICE) {
 				cancelListening();
 				voice.stop();
 				temporaryMicForTest = false;
-				mode = CastMode.KEYBOARD;
+				mode = CastInputMode.KEYBOARD;
 				notifyFallback("voice_unavailable", true);
 			}
 			return;
 		}
-		if (mode == CastMode.KEYBOARD && config.voiceModeRequested()) {
+		if (mode == CastInputMode.KEYBOARD && config.voiceModeRequested()) {
 			VoiceInputService.StartResult result = startVoice();
 			if (result.success()) {
-				mode = CastMode.VOICE;
+				mode = CastInputMode.VOICE;
 			}
 		}
 	}
@@ -496,6 +526,9 @@ public final class CastInputController implements VoiceInputService.Events {
 		while (Keybinds.SETTINGS.consumeClick()) {
 			// discard
 		}
+		while (Keybinds.SHOUT != null && Keybinds.SHOUT.consumeClick()) {
+			// discard
+		}
 	}
 
 	private void handleKeyClicks() {
@@ -511,12 +544,18 @@ public final class CastInputController implements VoiceInputService.Events {
 			refreshMicrophoneDevices();
 			client.setScreen(new VoiceSettingsScreen(this, null));
 		}
+		if (Keybinds.SHOUT != null && Keybinds.SHOUT.consumeClick() && config.shoutToggle()) {
+			shoutToggled = !shoutToggled;
+			showFeedback(Component.translatable(shoutToggled
+					? "voicesorcery.cast.mode.shout" : "voicesorcery.cast.mode.normal"),
+					shoutToggled ? FeedbackTone.WARNING : FeedbackTone.INFO, 1400L);
+		}
 	}
 
 	public void toggleMode() {
-		if (mode == CastMode.VOICE) {
+		if (mode == CastInputMode.VOICE) {
 			cancelListening();
-			mode = CastMode.KEYBOARD;
+			mode = CastInputMode.KEYBOARD;
 			config.setVoiceCastingEnabled(false);
 			voice.stop();
 			temporaryMicForTest = false;
@@ -524,19 +563,19 @@ public final class CastInputController implements VoiceInputService.Events {
 			return;
 		}
 		if (VoiceClientState.known() && !VoiceClientState.available()) {
-			mode = CastMode.KEYBOARD;
+			mode = CastInputMode.KEYBOARD;
 			showFeedback(Component.translatable("voicesorcery.cast.feedback.voice_unavailable"),
 					FeedbackTone.WARNING, 2600L);
 			return;
 		}
 		VoiceInputService.StartResult result = startVoice();
 		if (!result.success()) {
-			mode = CastMode.KEYBOARD;
+			mode = CastInputMode.KEYBOARD;
 			config.setVoiceCastingEnabled(false);
 			notifyFallback(result.errorCode(), true);
 			return;
 		}
-		mode = CastMode.VOICE;
+		mode = CastInputMode.VOICE;
 		config.setVoiceCastingEnabled(true);
 		showFeedback(Component.translatable("voicesorcery.voice.mode.voice_on"), FeedbackTone.INFO, 2200L);
 	}
@@ -621,8 +660,10 @@ public final class CastInputController implements VoiceInputService.Events {
 		activePageId = pageId;
 		releasePendingCancel = false;
 		activeSessionId = null;
+		sentCastMode = castMode();
 		try {
-			net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(new CastBeginC2S(pageId, source));
+			net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(
+					new CastBeginC2S(pageId, source, sentCastMode));
 		} catch (RuntimeException exception) {
 			LOGGER.debug("Could not send CastBegin: {}", exception.toString());
 			beginSent = false;
@@ -639,6 +680,20 @@ public final class CastInputController implements VoiceInputService.Events {
 			net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(new CastCancelC2S(sessionId));
 		} catch (RuntimeException exception) {
 			LOGGER.debug("Could not send CastCancel: {}", exception.toString());
+		}
+	}
+
+	private boolean sendModeChange(UUID sessionId, CastMode mode) {
+		if (sessionId == null || mode == null) {
+			return false;
+		}
+		try {
+			net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(
+					new CastModeChangeC2S(sessionId, mode));
+			return true;
+		} catch (RuntimeException exception) {
+			LOGGER.debug("Could not send CastModeChange: {}", exception.toString());
+			return false;
 		}
 	}
 
@@ -684,6 +739,7 @@ public final class CastInputController implements VoiceInputService.Events {
 			if (beginSent && (activePageId == null || activePageId.equals(payload.pageId()))) {
 				activeSessionId = payload.sessionId();
 				activePageId = payload.pageId();
+				sentCastMode = payload.mode();
 				boolean keyUseDown = client.options != null && client.options.keyUse.isDown();
 				if (releasePendingCancel || !keyUseDown) {
 					UUID session = activeSessionId;
@@ -724,6 +780,7 @@ public final class CastInputController implements VoiceInputService.Events {
 			activePageId = null;
 			beginSent = false;
 			releasePendingCancel = false;
+			sentCastMode = CastMode.NORMAL;
 		}
 	}
 
@@ -739,7 +796,7 @@ public final class CastInputController implements VoiceInputService.Events {
 		if (voice.isRunning()) {
 			voice.stop();
 		}
-		mode = CastMode.KEYBOARD;
+		mode = CastInputMode.KEYBOARD;
 		config.setVoiceCastingEnabled(false);
 		temporaryMicForTest = false;
 		notifyFallback(errorCode, true);
@@ -873,7 +930,7 @@ public final class CastInputController implements VoiceInputService.Events {
 				return false;
 			}
 			microphoneAvailableCache = Boolean.TRUE;
-			if (mode == CastMode.KEYBOARD) {
+			if (mode == CastInputMode.KEYBOARD) {
 				temporaryMicForTest = true;
 			}
 		}
@@ -887,7 +944,7 @@ public final class CastInputController implements VoiceInputService.Events {
 	}
 
 	public void onSettingsClosed() {
-		if (temporaryMicForTest && mode == CastMode.KEYBOARD) {
+		if (temporaryMicForTest && mode == CastInputMode.KEYBOARD) {
 			voice.stop();
 			temporaryMicForTest = false;
 		}
@@ -903,6 +960,8 @@ public final class CastInputController implements VoiceInputService.Events {
 		activeSessionId = null;
 		activePageId = null;
 		releasePendingCancel = false;
+		sentCastMode = CastMode.NORMAL;
+		shoutToggled = false;
 		sessionReady = false;
 		gestureHeld = false;
 		temporaryMicForTest = false;

@@ -3,11 +3,11 @@ package dev.voicesorcery.client.input;
 import net.minecraft.network.chat.Component;
 
 /** Local casting input mode. Both modes use the same costs, timing and server rules. */
-public enum CastMode {
+public enum CastInputMode {
 	VOICE,
 	KEYBOARD;
 
-	public CastMode toggled() {
+	public CastInputMode toggled() {
 		return this == VOICE ? KEYBOARD : VOICE;
 	}
 

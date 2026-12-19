@@ -41,6 +41,8 @@ public final class PreviewPanel {
 			cursorY += 2;
 			cursorY += TableStyle.LINE_HEIGHT;
 			cursorY += UiKit.wrappedHeight(font, costComponent(preview), width, 2);
+			cursorY += UiKit.wrappedHeight(font, budgetComponent(preview), width, 2);
+			cursorY += UiKit.wrappedHeight(font, shoutComponent(preview), width, 2);
 			cursorY += TableStyle.LINE_HEIGHT;
 			cursorY += 2;
 		} else {
@@ -188,6 +190,22 @@ public final class PreviewPanel {
 						UiKit.COLOR_TEXT);
 			}
 			cursorY += costLines * TableStyle.LINE_HEIGHT;
+			Component budget = budgetComponent(preview);
+			int budgetLines = Math.min(2, UiKit.wrappedLineCount(font, budget, maxWidth));
+			if (fits(cursorY, bottom) && budgetLines > 0) {
+				int available = Math.min(bottom - cursorY, 2 * TableStyle.LINE_HEIGHT);
+				UiKit.drawWrappedBounded(graphics, font, budget, cursorX, cursorY, maxWidth, available,
+						preview.budgetWithin() ? UiKit.COLOR_MUTED : UiKit.COLOR_WARNING);
+			}
+			cursorY += budgetLines * TableStyle.LINE_HEIGHT;
+			Component shout = shoutComponent(preview);
+			int shoutLines = Math.min(2, UiKit.wrappedLineCount(font, shout, maxWidth));
+			if (fits(cursorY, bottom) && shoutLines > 0) {
+				int available = Math.min(bottom - cursorY, 2 * TableStyle.LINE_HEIGHT);
+				UiKit.drawWrappedBounded(graphics, font, shout, cursorX, cursorY, maxWidth, available,
+						preview.shoutAvailable() ? UiKit.COLOR_INFO : UiKit.COLOR_MUTED);
+			}
+			cursorY += shoutLines * TableStyle.LINE_HEIGHT;
 			Component affordability = preview.affordable()
 					? Component.translatable("voicesorcery.table.preview.affordable")
 					: Component.translatable("voicesorcery.table.preview.not_affordable");
@@ -266,6 +284,22 @@ public final class PreviewPanel {
 	private static Component costComponent(ForgePreviewS2C preview) {
 		return Component.translatable("voicesorcery.table.preview.inscription_cost",
 				preview.paperCost(), preview.inscriptionAetherCost(), preview.paperHave(), preview.aetherHave());
+	}
+
+	private static Component budgetComponent(ForgePreviewS2C preview) {
+		return Component.translatable("voicesorcery.table.preview.budget",
+				preview.complexityUsed(), preview.complexityLimit(),
+				preview.powerUsed(), preview.powerLimit());
+	}
+
+	private static Component shoutComponent(ForgePreviewS2C preview) {
+		if (!preview.shoutAvailable()) {
+			return Component.translatable("voicesorcery.table.preview.shout_unavailable");
+		}
+		return Component.translatable("voicesorcery.table.preview.shout",
+				preview.shoutAetherCost(), preview.shoutCooldownTicks(),
+				String.format(Locale.ROOT, "%.1f", preview.shoutAreaBlocks()),
+				String.format(Locale.ROOT, "%.1f", preview.shoutExpectedDamage()));
 	}
 
 	private static Component metricsComponent(ForgePreviewS2C preview) {

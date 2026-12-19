@@ -32,7 +32,9 @@ public record SpellContext(
 		SpellPower power,
 		@Nullable UUID pageId,
 		@Nullable UUID castId,
-		CastHits hits
+		CastHits hits,
+		double shoutRadiusMultiplier,
+		double shoutKnockbackMultiplier
 ) {
 	public SpellContext {
 		Objects.requireNonNull(level, "level");
@@ -46,6 +48,27 @@ public record SpellContext(
 		if (hits == null) {
 			hits = new CastHits();
 		}
+		shoutRadiusMultiplier = Double.isFinite(shoutRadiusMultiplier) && shoutRadiusMultiplier > 0.0
+				? shoutRadiusMultiplier : 1.0;
+		shoutKnockbackMultiplier = Double.isFinite(shoutKnockbackMultiplier) && shoutKnockbackMultiplier > 0.0
+				? shoutKnockbackMultiplier : 1.0;
+	}
+
+	/** Compatibility constructor without Shout multipliers. */
+	public SpellContext(
+			ServerLevel level,
+			ServerPlayer caster,
+			Blueprint blueprint,
+			BalanceDefaults balance,
+			ServerConfig config,
+			Vec3 origin,
+			Vec3 direction,
+			SpellPower power,
+			@Nullable UUID pageId,
+			@Nullable UUID castId,
+			CastHits hits
+	) {
+		this(level, caster, blueprint, balance, config, origin, direction, power, pageId, castId, hits, 1.0, 1.0);
 	}
 
 	/** Compatibility constructor for callers without cast/trial attribution. */
@@ -96,11 +119,16 @@ public record SpellContext(
 
 	public SpellContext withOriginAndDirection(Vec3 newOrigin, Vec3 newDirection) {
 		return new SpellContext(level, caster, blueprint, balance, config, newOrigin, newDirection, power,
-				pageId, castId, hits);
+				pageId, castId, hits, shoutRadiusMultiplier, shoutKnockbackMultiplier);
 	}
 
 	public SpellContext withPower(SpellPower newPower) {
 		return new SpellContext(level, caster, blueprint, balance, config, origin, direction, newPower,
-				pageId, castId, hits);
+				pageId, castId, hits, shoutRadiusMultiplier, shoutKnockbackMultiplier);
+	}
+
+	public SpellContext withShoutMultipliers(double radiusMultiplier, double knockbackMultiplier) {
+		return new SpellContext(level, caster, blueprint, balance, config, origin, direction, power,
+				pageId, castId, hits, radiusMultiplier, knockbackMultiplier);
 	}
 }

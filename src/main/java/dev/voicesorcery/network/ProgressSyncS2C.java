@@ -26,7 +26,11 @@ public record ProgressSyncS2C(
 		int cantripChannelTicks,
 		int cantripCooldownTicks,
 		int cantripVoiceChannelTicks,
-		int cantripVoiceCooldownTicks
+		int cantripVoiceCooldownTicks,
+		boolean cantripShoutAvailable,
+		int cantripShoutAetherCost,
+		int cantripShoutCooldownTicks,
+		int cantripShoutChannelTicks
 ) implements CustomPacketPayload {
 	public record CooldownEntry(UUID pageId, long endGameTick) {
 	}
@@ -43,6 +47,20 @@ public record ProgressSyncS2C(
 		cooldowns = cooldowns == null ? List.of() : List.copyOf(cooldowns);
 		cantripVoiceChannelTicks = Math.max(0, cantripVoiceChannelTicks);
 		cantripVoiceCooldownTicks = Math.max(0, cantripVoiceCooldownTicks);
+		cantripShoutAetherCost = Math.max(0, cantripShoutAetherCost);
+		cantripShoutCooldownTicks = Math.max(0, cantripShoutCooldownTicks);
+		cantripShoutChannelTicks = Math.max(0, cantripShoutChannelTicks);
+	}
+
+	public ProgressSyncS2C(int aether, int maxAether, boolean firstAttunementComplete, boolean cantripEnrolled,
+			List<String> knownWords, List<UUID> attunedOrder, List<CooldownEntry> cooldowns,
+			long lastCastGameTick, long syncGameTick, int cantripWeight, int cantripAetherCost,
+			int cantripChannelTicks, int cantripCooldownTicks, int cantripVoiceChannelTicks,
+			int cantripVoiceCooldownTicks) {
+		this(aether, maxAether, firstAttunementComplete, cantripEnrolled, knownWords, attunedOrder,
+				cooldowns, lastCastGameTick, syncGameTick, cantripWeight, cantripAetherCost,
+				cantripChannelTicks, cantripCooldownTicks, cantripVoiceChannelTicks,
+				cantripVoiceCooldownTicks, false, 0, 0, 0);
 	}
 
 	private void write(RegistryFriendlyByteBuf buffer) {
@@ -71,6 +89,10 @@ public record ProgressSyncS2C(
 		buffer.writeVarInt(cantripCooldownTicks);
 		buffer.writeVarInt(cantripVoiceChannelTicks);
 		buffer.writeVarInt(cantripVoiceCooldownTicks);
+		buffer.writeBoolean(cantripShoutAvailable);
+		buffer.writeVarInt(cantripShoutAetherCost);
+		buffer.writeVarInt(cantripShoutCooldownTicks);
+		buffer.writeVarInt(cantripShoutChannelTicks);
 	}
 
 	private static ProgressSyncS2C read(RegistryFriendlyByteBuf buffer) {
@@ -106,6 +128,10 @@ public record ProgressSyncS2C(
 				buffer.readVarInt(),
 				buffer.readVarInt(),
 				buffer.readVarInt(),
+				buffer.readVarInt(),
+				buffer.readVarInt(),
+				buffer.readVarInt(),
+				buffer.readBoolean(),
 				buffer.readVarInt(),
 				buffer.readVarInt(),
 				buffer.readVarInt()

@@ -7,7 +7,7 @@ import java.util.UUID;
 import dev.voicesorcery.client.ProgressClientState;
 import dev.voicesorcery.client.VoiceClientState;
 import dev.voicesorcery.client.input.CastInputController;
-import dev.voicesorcery.client.input.CastMode;
+import dev.voicesorcery.client.input.CastInputMode;
 import dev.voicesorcery.client.input.Keybinds;
 import dev.voicesorcery.client.ui.widgets.UiKit;
 
@@ -160,9 +160,9 @@ public final class RadialMenuScreen extends Screen {
 			String name = UiKit.fit(this.font, entry.name(), nameWidth);
 			graphics.drawString(this.font, prefix + name, card.x() + 5, card.y() + 4,
 					highlighted ? UiKit.COLOR_ACCENT : UiKit.COLOR_TEXT, false);
-			CastMode activeMode = controller.mode();
+			CastInputMode activeMode = controller.mode();
 			int channelTicks = entry.effectiveChannelTicks(activeMode);
-			Component entryStats = Component.translatable(activeMode == CastMode.VOICE
+			Component entryStats = Component.translatable(activeMode == CastInputMode.VOICE
 							? "voicesorcery.radial.stats_voice"
 							: "voicesorcery.radial.stats",
 					entry.weight(), entry.aetherCost(),

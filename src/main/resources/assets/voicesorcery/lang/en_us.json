@@ -582,10 +582,16 @@
   "voicesorcery.cast.reject.shout_cost_unavailable": "Not enough Aether for Shout",
   "voicesorcery.cast.reject.rules_unavailable": "That legacy graph page must be re-inscribed",
   "voicesorcery.table.preview.budget": "Complexity %s / %s, Power %s / %s",
-  "voicesorcery.table.preview.shout": "Shout: %s Aether, %s cooldown",
+  "voicesorcery.table.preview.shout": "Shout: %s Aether, %s cooldown, area %s, damage %s",
   "voicesorcery.table.preview.shout_unavailable": "Shout unavailable for this spell",
   "voicesorcery.table.preview.charge_ticks": "Charge: %s ticks",
   "voicesorcery.table.preview.duration_ticks": "Duration: %s ticks",
   "voicesorcery.table.preview.toll": "Health toll: %s (floor %s)",
-  "voicesorcery.cast.hud.shout": "SHOUT"
+  "voicesorcery.cast.hud.shout": "SHOUT",
+  "key.voicesorcery.shout": "Shout (hold / toggle)",
+  "voicesorcery.hud.shout_mode": "Mode: %s - SHOUT",
+  "voicesorcery.hud.shout_cost": "Shout Aether: %s",
+  "voicesorcery.settings.shout_toggle_on": "Shout mode: explicit toggle (click: use hold key)",
+  "voicesorcery.settings.shout_toggle_off": "Shout mode: hold key (click: use explicit toggle)",
+  "voicesorcery.table.preview.charge_duration": "Charge %s / Duration %s ticks"
 }

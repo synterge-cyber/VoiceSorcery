@@ -5,6 +5,8 @@ import java.util.UUID;
 import dev.voicesorcery.balance.CostModel;
 import dev.voicesorcery.balance.WandTier;
 import dev.voicesorcery.blueprint.Blueprint;
+import dev.voicesorcery.program.compile.CompiledSpell;
+import dev.voicesorcery.program.compile.ShoutProfile;
 
 import net.minecraft.server.level.ServerPlayer;
 
@@ -19,8 +21,11 @@ public final class CastSession {
 	private final ServerPlayer caster;
 	private final UUID pageId;
 	private final Blueprint blueprint;
-	private final CostModel.Preview preview;
+	private final CompiledSpell compiledSpell;
+	private CostModel.Preview preview;
 	private final CastSource source;
+	private CastMode castMode;
+	private @org.jetbrains.annotations.Nullable ShoutProfile shoutProfile;
 	private final long startGameTick;
 	private final long baseEndGameTick;
 	private final int startHotbarSlot;
@@ -35,8 +40,11 @@ public final class CastSession {
 			ServerPlayer caster,
 			UUID pageId,
 			Blueprint blueprint,
+			CompiledSpell compiledSpell,
 			CostModel.Preview preview,
 			CastSource source,
+			CastMode castMode,
+			@org.jetbrains.annotations.Nullable ShoutProfile shoutProfile,
 			long startGameTick,
 			int startHotbarSlot,
 			WandTier startWandTier
@@ -45,13 +53,40 @@ public final class CastSession {
 		this.caster = caster;
 		this.pageId = pageId;
 		this.blueprint = blueprint;
+		this.compiledSpell = compiledSpell;
 		this.preview = preview;
 		this.source = source == null ? CastSource.KEYBOARD : source;
+		this.castMode = CastMode.fromNullable(castMode);
+		this.shoutProfile = shoutProfile;
 		this.startGameTick = startGameTick;
 		this.baseEndGameTick = startGameTick + preview.channelTicks();
 		this.endGameTick = baseEndGameTick;
 		this.startHotbarSlot = startHotbarSlot;
 		this.startWandTier = startWandTier;
+	}
+
+	public CompiledSpell compiledSpell() {
+		return compiledSpell;
+	}
+
+	public CastMode mode() {
+		return castMode;
+	}
+
+	public void setMode(CastMode mode) {
+		this.castMode = CastMode.fromNullable(mode);
+	}
+
+	public @org.jetbrains.annotations.Nullable ShoutProfile shoutProfile() {
+		return shoutProfile;
+	}
+
+	public void setShoutProfile(@org.jetbrains.annotations.Nullable ShoutProfile shoutProfile) {
+		this.shoutProfile = shoutProfile;
+	}
+
+	public void setPreview(CostModel.Preview preview) {
+		this.preview = preview == null ? this.preview : preview;
 	}
 
 	public int startHotbarSlot() {

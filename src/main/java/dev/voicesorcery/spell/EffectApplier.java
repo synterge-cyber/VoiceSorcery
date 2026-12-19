@@ -97,7 +97,16 @@ public final class EffectApplier {
 		if (context == null) {
 			return 0.0;
 		}
-		return areaRadius(context.blueprint(), context.config());
+		double radius = areaRadius(context.blueprint(), context.config());
+		double multiplier = context.shoutRadiusMultiplier();
+		if (radius > 0.0 && multiplier != 1.0) {
+			double cap = Double.isFinite(context.config().spells.maxAreaRadius)
+					&& context.config().spells.maxAreaRadius > 0.0
+					? Math.min(ServerConfig.HARD_MAX_AREA_RADIUS_CAP, context.config().spells.maxAreaRadius)
+					: 8.0;
+			radius = Math.min(cap, radius * multiplier);
+		}
+		return radius;
 	}
 
 	/** Pure area-radius calculation shared by runtime and preview helpers. */
