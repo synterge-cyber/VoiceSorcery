@@ -32,6 +32,7 @@ public final class GrimoirePage {
 	private @Nullable Identifier mutation;
 	private @Nullable Identifier forgeBiome;
 	private final long createdAt;
+	private final int rulesVersion;
 
 	public GrimoirePage(
 			UUID id,
@@ -48,7 +49,7 @@ public final class GrimoirePage {
 		this(id,
 				(SpellDocument) Objects.requireNonNull(blueprint, "blueprint").canonical(),
 				(SpellDocument) (effectiveBlueprint == null ? null : effectiveBlueprint.canonical()),
-				displayName, rank, trials, completedTrials, mutation, forgeBiome, createdAt);
+				displayName, rank, trials, completedTrials, mutation, forgeBiome, createdAt, 0);
 	}
 
 	public GrimoirePage(
@@ -62,6 +63,23 @@ public final class GrimoirePage {
 			@Nullable Identifier mutation,
 			@Nullable Identifier forgeBiome,
 			long createdAt
+	) {
+		this(id, source, effectiveSource, displayName, rank, trials, completedTrials, mutation, forgeBiome,
+				createdAt, 0);
+	}
+
+	public GrimoirePage(
+			UUID id,
+			SpellDocument source,
+			@Nullable SpellDocument effectiveSource,
+			String displayName,
+			int rank,
+			List<Identifier> trials,
+			Set<Identifier> completedTrials,
+			@Nullable Identifier mutation,
+			@Nullable Identifier forgeBiome,
+			long createdAt,
+			int rulesVersion
 	) {
 		this.id = Objects.requireNonNull(id, "id");
 		this.source = canonicalize(Objects.requireNonNull(source, "source"));
@@ -79,6 +97,16 @@ public final class GrimoirePage {
 		this.mutation = mutation;
 		this.forgeBiome = forgeBiome;
 		this.createdAt = createdAt;
+		this.rulesVersion = this.source instanceof Blueprint ? 0 : Math.max(0, rulesVersion);
+	}
+
+	public int rulesVersion() {
+		return rulesVersion;
+	}
+
+	/** Schema-2 pages inscribed under current player rules (rules_version >= 1). */
+	public boolean isPlayerGraph() {
+		return !isLegacyBlueprint() && rulesVersion >= 1;
 	}
 
 	private static SpellDocument canonicalize(SpellDocument document) {
@@ -122,8 +150,21 @@ public final class GrimoirePage {
 			@Nullable Identifier forgeBiome,
 			long createdAt
 	) {
+		return createDocument(id, source, displayName, trials, forgeBiome, createdAt, 0);
+	}
+
+	public static GrimoirePage createDocument(
+			UUID id,
+			SpellDocument source,
+			String displayName,
+			List<Identifier> trials,
+			@Nullable Identifier forgeBiome,
+			long createdAt,
+			int rulesVersion
+	) {
 		SpellDocument canonical = canonicalize(Objects.requireNonNull(source, "source"));
-		return new GrimoirePage(id, canonical, canonical, displayName, 0, trials, Set.of(), null, forgeBiome, createdAt);
+		return new GrimoirePage(id, canonical, canonical, displayName, 0, trials, Set.of(), null, forgeBiome,
+				createdAt, rulesVersion);
 	}
 
 	public static GrimoirePage cantripTemplate() {

@@ -51,23 +51,22 @@ public final class ProgressCodec {
 		private static CodexData from(CodexEntry entry) {
 			return new CodexData(
 					entry.signature(),
-					BlueprintCodec.encode(entry.blueprint()),
+					SpellDocumentCodec.encode(entry.document()),
 					entry.firstForgedAt(),
 					entry.inscriptionCount()
 			);
 		}
 
 		private @Nullable CodexEntry toEntry() {
-			Blueprint decoded = tryDecodeBlueprint(blueprint);
+			SpellDocument decoded = tryDecodeDocument(blueprint);
 			if (decoded == null) {
-				VoiceSorcery.LOGGER.warn("Skipping invalid Codex blueprint in player progress: {}", blueprint);
+				VoiceSorcery.LOGGER.warn("Skipping invalid Codex document in player progress: {}", blueprint);
 				return null;
 			}
-			Blueprint canonical = decoded.canonical();
 			String resolvedSignature = signature == null || signature.isEmpty()
-					? dev.voicesorcery.blueprint.SpellSignature.of(canonical)
+					? dev.voicesorcery.blueprint.SpellSignature.of(decoded)
 					: signature;
-			return new CodexEntry(resolvedSignature, canonical, Math.max(0L, firstForgedAt), Math.max(0, inscriptionCount));
+			return new CodexEntry(resolvedSignature, decoded, Math.max(0L, firstForgedAt), Math.max(0, inscriptionCount));
 		}
 	}
 
@@ -81,7 +80,8 @@ public final class ProgressCodec {
 			List<String> completedTrials,
 			String mutation,
 			String forgeBiome,
-			long createdAt
+			long createdAt,
+			int rulesVersion
 	) {
 		private static final Codec<PageData> CODEC = RecordCodecBuilder.create(instance -> instance.group(
 				Codec.STRING.optionalFieldOf("id", "").forGetter(PageData::id),
@@ -93,7 +93,8 @@ public final class ProgressCodec {
 				STRING_LIST.optionalFieldOf("completed_trials", List.of()).forGetter(PageData::completedTrials),
 				Codec.STRING.optionalFieldOf("mutation", "").forGetter(PageData::mutation),
 				Codec.STRING.optionalFieldOf("forge_biome", "").forGetter(PageData::forgeBiome),
-				Codec.LONG.optionalFieldOf("created_at", 0L).forGetter(PageData::createdAt)
+				Codec.LONG.optionalFieldOf("created_at", 0L).forGetter(PageData::createdAt),
+				Codec.INT.optionalFieldOf("rules_version", 0).forGetter(PageData::rulesVersion)
 		).apply(instance, PageData::new));
 
 		private static PageData from(GrimoirePage page) {
@@ -111,7 +112,8 @@ public final class ProgressCodec {
 					completed,
 					page.mutation() == null ? "" : page.mutation().toString(),
 					page.forgeBiome() == null ? "" : page.forgeBiome().toString(),
-					page.createdAt()
+					page.createdAt(),
+					page.rulesVersion()
 			);
 		}
 
@@ -169,7 +171,8 @@ public final class ProgressCodec {
 						completed,
 						mutationId,
 						tryParseId(forgeBiome),
-						Math.max(0L, createdAt)
+						Math.max(0L, createdAt),
+						0
 				);
 			}
 			if (base instanceof SpellProgram baseProgram) {
@@ -202,7 +205,8 @@ public final class ProgressCodec {
 							completed,
 							mutationId,
 							tryParseId(forgeBiome),
-							Math.max(0L, createdAt)
+							Math.max(0L, createdAt),
+							Math.max(0, rulesVersion)
 					);
 				} catch (RuntimeException exception) {
 					VoiceSorcery.LOGGER.warn("Skipping malformed schema-2 page in player progress: {}",
@@ -413,17 +417,6 @@ public final class ProgressCodec {
 				.flatMap(value -> ops.getNumberValue(value).result())
 				.map(Number::intValue)
 				.orElse(0);
-	}
-
-	private static @Nullable Blueprint tryDecodeBlueprint(String json) {
-		if (json == null || json.isBlank()) {
-			return null;
-		}
-		try {
-			return BlueprintCodec.decode(json);
-		} catch (RuntimeException exception) {
-			return null;
-		}
 	}
 
 	private static @Nullable SpellDocument tryDecodeDocument(String json) {

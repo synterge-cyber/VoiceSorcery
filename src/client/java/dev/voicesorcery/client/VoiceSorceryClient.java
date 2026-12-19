@@ -9,6 +9,7 @@ import dev.voicesorcery.client.render.ProjectileRenderer;
 import dev.voicesorcery.client.ui.ArcaneTableScreen;
 import dev.voicesorcery.client.ui.RecordIncantationScreen;
 import dev.voicesorcery.client.voice.ClientConfig;
+import dev.voicesorcery.network.AdvancedForgePreviewS2C;
 import dev.voicesorcery.network.CastSyncS2C;
 import dev.voicesorcery.network.ForgePreviewS2C;
 import dev.voicesorcery.network.GrimoireSyncS2C;
@@ -104,6 +105,8 @@ public class VoiceSorceryClient implements ClientModInitializer {
 				}
 			});
 		});
+		ClientPlayNetworking.registerGlobalReceiver(AdvancedForgePreviewS2C.TYPE, (payload, context) ->
+				context.client().execute(() -> TableClientState.accept(payload)));
 		ClientPlayNetworking.registerGlobalReceiver(SpellFeedbackS2C.TYPE, (payload, context) ->
 				context.client().execute(() -> ParticleTrails.showFeedback(payload)));
 		ClientPlayNetworking.registerGlobalReceiver(VoiceResultS2C.TYPE, (payload, context) ->

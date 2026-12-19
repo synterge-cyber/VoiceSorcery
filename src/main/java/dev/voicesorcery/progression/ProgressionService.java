@@ -13,14 +13,25 @@ import dev.voicesorcery.balance.CostModel;
 import dev.voicesorcery.balance.WandTier;
 import dev.voicesorcery.blueprint.Blueprint;
 import dev.voicesorcery.blueprint.BlueprintValidator;
+import dev.voicesorcery.blueprint.SpellDocumentCodec;
 import dev.voicesorcery.blueprint.SpellSignature;
 import dev.voicesorcery.config.ServerConfig;
 import dev.voicesorcery.network.GrimoireSyncS2C;
 import dev.voicesorcery.network.ProgressSyncS2C;
+import dev.voicesorcery.program.ProgramCanonicalizer;
+import dev.voicesorcery.program.SpellDocument;
+import dev.voicesorcery.program.SpellProgram;
+import dev.voicesorcery.program.SpellProgramCodec;
+import dev.voicesorcery.program.SpellShareCode;
+import dev.voicesorcery.program.compile.BudgetUsage;
 import dev.voicesorcery.program.compile.CompileContext;
+import dev.voicesorcery.program.compile.CompileResult;
+import dev.voicesorcery.program.compile.ProgramPreview;
 import dev.voicesorcery.program.compile.ShoutProfile;
 import dev.voicesorcery.program.compile.ShoutRules;
 import dev.voicesorcery.program.compile.SpellCompiler;
+import dev.voicesorcery.program.validate.ProgramError;
+import dev.voicesorcery.program.validate.ProgramValidator;
 import dev.voicesorcery.registry.ModAttachments;
 import dev.voicesorcery.registry.ModItems;
 import dev.voicesorcery.research.ItemCost;
@@ -115,15 +126,14 @@ public final class ProgressionService {
 		List<UUID> attuned = new ArrayList<>();
 		for (UUID pageId : progress.attunedOrder()) {
 			GrimoirePage page = progress.page(pageId);
-			if (page == null || page.isLegacyBlueprint()) {
+			if (page != null) {
 				attuned.add(pageId);
 			}
 		}
 		List<ProgressSyncS2C.CooldownEntry> cooldowns = new ArrayList<>();
 		progress.cooldownEndTicks().forEach((id, endTick) -> {
 			GrimoirePage page = progress.page(id);
-			if (id != null && id.equals(PlayerProgress.CANTRIP_PAGE_ID)
-					|| page != null && page.isLegacyBlueprint()) {
+			if (id != null && id.equals(PlayerProgress.CANTRIP_PAGE_ID) || page != null) {
 				cooldowns.add(new ProgressSyncS2C.CooldownEntry(id, endTick == null ? 0L : endTick));
 			}
 		});
@@ -158,6 +168,83 @@ public final class ProgressionService {
 				cantripShout.shoutCooldownTicks(),
 				cantripShout.shoutChannelTicks()
 		);
+	}
+
+	public static String safeShareCode(SpellProgram program) {
+		try {
+			return SpellShareCode.encode(program);
+		} catch (RuntimeException exception) {
+			return "";
+		}
+	}
+
+	public static String requiredTier(SpellProgram program,
+			dev.voicesorcery.program.compile.CostPlan costPlan, ServerConfig config) {
+		ProficiencyProfile adeptMax = ProficiencyService.profile(WandTier.ADEPT,
+				config.balance.researchComplexityBonusMax, config.balance.completedPagePowerBonusMax, config);
+		BudgetUsage adeptUsage = dev.voicesorcery.program.compile.ProficiencyRules.compute(
+				program, costPlan, config, adeptMax);
+		WandTier.Caps adeptCaps = config.toBalanceDefaults().caps(WandTier.ADEPT);
+		if (costPlan.weight() > adeptCaps.weightCap() || !adeptUsage.withinBudget()) {
+			return WandTier.MASTERS.id();
+		}
+		return WandTier.ADEPT.id();
+	}
+
+	private record GraphStats(int weight, int aetherCost, int channelTicks, int cooldownTicks,
+			int voiceChannelTicks, int voiceCooldownTicks, ShoutProfile shout,
+			int complexityUsed, int complexityLimit, int powerUsed, int powerLimit,
+			boolean budgetWithin, String requiredTier, String shareCode) {
+	}
+
+	private static GraphStats graphStats(GrimoirePage page, ServerConfig config, WandTier tier,
+			ProficiencyProfile profile) {
+		SpellDocument document = page.effectiveSource();
+		SpellProgram program = document instanceof SpellProgram p ? p : null;
+		if (program == null) {
+			return new GraphStats(0, 0, 0, 0, 0, 0,
+					shoutProfileFor(Blueprint.cantrip(), config, tier),
+					0, profile.complexityBudget(), 0, profile.powerBudget(), true,
+					WandTier.ADEPT.id(), "");
+		}
+		try {
+			CompileResult result = SpellCompiler.compile(program,
+					new CompileContext(config.toBalanceDefaults(), config, null));
+			if (!result.success()) {
+				return new GraphStats(0, 0, 0, 0, 0, 0,
+						new ShoutProfile(false, "shout_unsupported", 0, 0, 0, 0, 0, 0,
+								config.spells.shoutRadiusMultiplier, config.spells.shoutRangeMultiplier,
+								config.spells.shoutConeAngleMultiplier, config.spells.shoutKnockbackMultiplier,
+								0, 0.0, 0.0, 0, 0.0, 0.0),
+						0, profile.complexityBudget(), 0, profile.powerBudget(), false,
+						WandTier.ADEPT.id(), safeShareCode(program));
+			}
+			var compiled = result.orThrow();
+			CostModel model = new CostModel(config.toBalanceDefaults());
+			CostModel.Preview base = model.preview(compiled);
+			CostModel.Preview voice = CastTuning.effective(base, CastSource.VOICE,
+					config.voice.bonusEnabled, config.voice.channelMultiplier, config.voice.cooldownMultiplier);
+			ProgramPreview preview = ProgramPreview.compute(compiled, config, tier, profile);
+			BudgetUsage budget = preview.proficiencyBudget();
+			ShoutProfile shout = ShoutRules.profile(compiled, config, tier);
+			return new GraphStats(base.weight(), base.aetherCost(), base.channelTicks(), base.cooldownTicks(),
+					voice.channelTicks(), voice.cooldownTicks(), shout,
+					budget == null ? 0 : budget.complexityUsed(),
+					budget == null ? profile.complexityBudget() : budget.complexityLimit(),
+					budget == null ? 0 : budget.powerUsed(),
+					budget == null ? profile.powerBudget() : budget.powerLimit(),
+					budget == null || budget.withinBudget(),
+					requiredTier(program, compiled.costPlan(), config),
+					safeShareCode(program));
+		} catch (RuntimeException exception) {
+			return new GraphStats(0, 0, 0, 0, 0, 0,
+					new ShoutProfile(false, "shout_unsupported", 0, 0, 0, 0, 0, 0,
+							config.spells.shoutRadiusMultiplier, config.spells.shoutRangeMultiplier,
+							config.spells.shoutConeAngleMultiplier, config.spells.shoutKnockbackMultiplier,
+							0, 0.0, 0.0, 0, 0.0, 0.0),
+					0, profile.complexityBudget(), 0, profile.powerBudget(), false,
+					WandTier.ADEPT.id(), safeShareCode(program));
+		}
 	}
 
 	private static ShoutProfile shoutProfileFor(Blueprint blueprint, ServerConfig config, WandTier tier) {
@@ -205,50 +292,59 @@ public final class ProgressionService {
 		int activeCap = balance.caps(tier).attunedPages();
 		List<GrimoireSyncS2C.PageView> pages = new ArrayList<>();
 		CostModel model = new CostModel(balance);
+		ProficiencyProfile profile = ProficiencyService.profile(player, tier, progress, config);
 		for (GrimoirePage page : progress.pages().values()) {
-			if (!page.isLegacyBlueprint()) {
-				continue;
-			}
 			List<String> trials = page.trials().stream().map(Identifier::toString).toList();
 			List<String> completed = page.completedTrials().stream().map(Identifier::toString).toList();
-			CostModel.Preview stats = safePreview(model, page.effectiveBlueprint());
-			CostModel.Preview voiceStats = safeVoicePreview(stats, config.voice);
-			ShoutProfile shout = shoutProfileFor(page.effectiveBlueprint(), config, tier);
-			pages.add(new GrimoireSyncS2C.PageView(
-					page.id(),
-					page.displayName(),
-					page.blueprint(),
-					page.effectiveBlueprint(),
-					page.rank(),
-					trials,
-					completed,
-					page.mutation() == null ? "" : page.mutation().toString(),
-					page.forgeBiome() == null ? "" : page.forgeBiome().toString(),
-					page.createdAt(),
-					progress.isAttuned(page.id()),
-					progress.isAttunedActive(page.id(), activeCap),
-					stats.weight(),
-					stats.aetherCost(),
-					stats.channelTicks(),
-					stats.cooldownTicks(),
-					voiceStats.channelTicks(),
-					voiceStats.cooldownTicks(),
-					shout.supported(),
-					shout.reason(),
-					shout.shoutAetherCost(),
-					shout.shoutCooldownTicks(),
-					shout.shoutChannelTicks(),
-					shout.shoutAreaBlocks(),
-					shout.shoutExpectedDamage()
-			));
+			if (page.isLegacyBlueprint()) {
+				CostModel.Preview stats = safePreview(model, page.effectiveBlueprint());
+				CostModel.Preview voiceStats = safeVoicePreview(stats, config.voice);
+				ShoutProfile shout = shoutProfileFor(page.effectiveBlueprint(), config, tier);
+				pages.add(new GrimoireSyncS2C.PageView(
+						page.id(), page.displayName(), page.blueprint(), page.effectiveBlueprint(),
+						page.rank(), trials, completed,
+						page.mutation() == null ? "" : page.mutation().toString(),
+						page.forgeBiome() == null ? "" : page.forgeBiome().toString(),
+						page.createdAt(), progress.isAttuned(page.id()),
+						progress.isAttunedActive(page.id(), activeCap),
+						stats.weight(), stats.aetherCost(), stats.channelTicks(), stats.cooldownTicks(),
+						voiceStats.channelTicks(), voiceStats.cooldownTicks(),
+						shout.supported(), shout.reason(), shout.shoutAetherCost(),
+						shout.shoutCooldownTicks(), shout.shoutChannelTicks(),
+						shout.shoutAreaBlocks(), shout.shoutExpectedDamage(),
+						false, "", "", 0, 0, 0, 0, 0, true, "", "", true));
+			} else {
+				GraphStats graph = graphStats(page, config, tier, profile);
+				pages.add(new GrimoireSyncS2C.PageView(
+						page.id(), page.displayName(), null, null,
+						page.rank(), trials, completed,
+						page.mutation() == null ? "" : page.mutation().toString(),
+						page.forgeBiome() == null ? "" : page.forgeBiome().toString(),
+						page.createdAt(), progress.isAttuned(page.id()),
+						progress.isAttunedActive(page.id(), activeCap),
+						graph.weight(), graph.aetherCost(), graph.channelTicks(), graph.cooldownTicks(),
+						graph.voiceChannelTicks(), graph.voiceCooldownTicks(),
+						graph.shout().supported(), graph.shout().reason(), graph.shout().shoutAetherCost(),
+						graph.shout().shoutCooldownTicks(), graph.shout().shoutChannelTicks(),
+						graph.shout().shoutAreaBlocks(), graph.shout().shoutExpectedDamage(),
+						true, SpellDocumentCodec.encode(page.source()),
+						SpellDocumentCodec.encode(page.effectiveSource()), page.rulesVersion(),
+						graph.complexityUsed(), graph.complexityLimit(), graph.powerUsed(), graph.powerLimit(),
+						graph.budgetWithin(), graph.requiredTier(), graph.shareCode(), true));
+			}
 		}
 		List<GrimoireSyncS2C.CodexView> codex = new ArrayList<>();
 		for (CodexEntry entry : progress.codex().values()) {
+			boolean graphEntry = entry.document() instanceof SpellProgram;
 			codex.add(new GrimoireSyncS2C.CodexView(
 					entry.signature(),
 					entry.blueprint(),
 					entry.firstForgedAt(),
-					entry.inscriptionCount()
+					entry.inscriptionCount(),
+					graphEntry,
+					SpellDocumentCodec.encode(entry.document()),
+					graphEntry ? entry.document().schema() : 1,
+					graphEntry ? safeShareCode((SpellProgram) entry.document()) : ""
 			));
 		}
 		long now = player.level() == null ? 0L : player.level().getGameTime();
@@ -345,6 +441,125 @@ public final class ProgressionService {
 		return successPage("forged", known == null ? "first_inscription" : "reinscription", page);
 	}
 
+	/**
+	 * Server-authoritative Advanced Forge inscription for canonical schema-2
+	 * documents or VS2 share codes. Validates ownership, budget, caps, name,
+	 * signature, costs, and materials before mutating any state.
+	 */
+	public static Result inscribeProgram(ServerPlayer player, String rawName, String rawDocument, String expectedSignature) {
+		if (player == null) {
+			return failure("player_required");
+		}
+		PlayerProgress progress = progress(player);
+		if (progress.isBlocked()) {
+			return failure("progress_unavailable");
+		}
+		if (!progress.firstAttunementComplete()) {
+			return failure("not_attuned");
+		}
+		ServerConfig config = VoiceSorcery.serverConfig();
+		WandTier heldTier = heldTierOrApprentice(player);
+		if (heldTier != WandTier.ADEPT && heldTier != WandTier.MASTERS) {
+			return failure("adept_required");
+		}
+		String name = sanitizeName(rawName);
+		String nameError = validateName(progress, name, null);
+		if (nameError != null) {
+			return failure(nameError);
+		}
+		if (rawDocument == null || rawDocument.isBlank()) {
+			return failure("invalid_program", "missing document");
+		}
+		String raw = rawDocument.trim();
+		SpellProgram decoded;
+		boolean fromShareCode = SpellShareCode.looksLikeShareCode(raw);
+		try {
+			if (fromShareCode) {
+				decoded = SpellShareCode.decode(raw, config.caps.maxGraphDocumentChars);
+			} else {
+				if (raw.length() > config.caps.maxGraphDocumentChars) {
+					return failure("document_too_large");
+				}
+				decoded = SpellProgramCodec.decode(raw);
+				SpellProgram canonical = ProgramCanonicalizer.canonicalize(decoded);
+				String encoded = SpellProgramCodec.encodeCanonical(canonical);
+				if (!encoded.equals(raw)) {
+					return failure("non_canonical");
+				}
+				decoded = canonical;
+			}
+		} catch (RuntimeException exception) {
+			return failure("invalid_program", exception.getMessage());
+		}
+		SpellProgram canonical;
+		try {
+			canonical = ProgramCanonicalizer.canonicalize(decoded);
+		} catch (RuntimeException exception) {
+			return failure("invalid_program", exception.getMessage());
+		}
+		String signature = SpellSignature.of((SpellDocument) canonical);
+		if (!fromShareCode && !signature.equals(expectedSignature)) {
+			return failure("stale_signature");
+		}
+		BalanceDefaults balance = config.toBalanceDefaults();
+		ProficiencyProfile profile = ProficiencyService.profile(player, heldTier, progress, config);
+		ProgramValidator.ValidationContext validationContext = new ProgramValidator.ValidationContext(
+				balance, config, (double) player.getMaxHealth(), (double) player.getHealth())
+				.withBudget(profile, progress.knownWords());
+		CompileResult compiledResult = SpellCompiler.compile(canonical,
+				new CompileContext(balance, config, validationContext));
+		if (!compiledResult.success()) {
+			return failure(mapProgramError(compiledResult.errors()), compiledResult.errors().toString());
+		}
+		var compiled = compiledResult.orThrow();
+		if (compiled.costPlan().weight() > balance.caps(heldTier).weightCap()) {
+			return failure("weight_cap", "weight=" + compiled.costPlan().weight());
+		}
+		CodexEntry known = progress.codexEntry(signature);
+		int paperCost = known == null ? FIRST_INSCRIPTION_PAPER : REINSCRIPTION_PAPER;
+		int aetherCost = known == null ? FIRST_INSCRIPTION_AETHER : 0;
+		if (progress.aether() < aetherCost) {
+			return failure("insufficient_aether");
+		}
+		List<ItemCost> costs = List.of(new ItemCost(Items.PAPER, paperCost));
+		if (!hasItems(player, costs)) {
+			return failure("insufficient_materials");
+		}
+		if (!progress.spendAether(aetherCost)) {
+			return failure("insufficient_aether");
+		}
+		consumeItems(player, costs);
+		long now = System.currentTimeMillis();
+		if (known == null) {
+			progress.putCodexEntry(CodexEntry.firstForged(canonical, now));
+		} else {
+			progress.putCodexEntry(known.withInscription());
+		}
+		UUID pageId = UUID.randomUUID();
+		List<Identifier> trials = TrialService.selectTrials(pageId, canonical);
+		Identifier biome = TrialService.currentBiomeId(player);
+		GrimoirePage page = GrimoirePage.createDocument(pageId, canonical, name, trials, biome, now, 1);
+		progress.addPage(page);
+		sync(player);
+		return successPage("forged", known == null ? "first_inscription" : "reinscription", page);
+	}
+
+	private static String mapProgramError(List<dev.voicesorcery.program.validate.ProgramValidationError> errors) {
+		for (var error : errors) {
+			if (error.code() == ProgramError.WORD_NOT_KNOWN) {
+				return "word_not_owned";
+			}
+			if (error.code() == ProgramError.COMPLEXITY_BUDGET_EXCEEDED
+					|| error.code() == ProgramError.POWER_BUDGET_EXCEEDED) {
+				return "budget_exceeded";
+			}
+			if (error.code() == ProgramError.SHOUT_COST_UNAVAILABLE) {
+				return "shout_cost_unavailable";
+			}
+		}
+		return "invalid_program";
+	}
+
 	public static Result reinscribe(ServerPlayer player, String signature, String rawName) {
 		if (player == null) {
 			return failure("player_required");
@@ -360,6 +575,46 @@ public final class ProgressionService {
 		if (entry == null) {
 			return failure("codex_not_found");
 		}
+		if (entry.document() instanceof SpellProgram graphProgram) {
+			ServerConfig graphConfig = VoiceSorcery.serverConfig();
+			WandTier graphTier = heldTierOrApprentice(player);
+			if (graphTier != WandTier.ADEPT && graphTier != WandTier.MASTERS) {
+				return failure("adept_required");
+			}
+			String graphName = sanitizeName(rawName);
+			String graphNameError = validateName(progress, graphName, null);
+			if (graphNameError != null) {
+				return failure(graphNameError);
+			}
+			String canonicalJson = SpellProgramCodec.encodeCanonical(graphProgram);
+			BalanceDefaults graphBalance = graphConfig.toBalanceDefaults();
+			ProficiencyProfile graphProfile = ProficiencyService.profile(player, graphTier, progress, graphConfig);
+			ProgramValidator.ValidationContext graphCtx = new ProgramValidator.ValidationContext(
+					graphBalance, graphConfig, (double) player.getMaxHealth(), (double) player.getHealth())
+					.withBudget(graphProfile, progress.knownWords());
+			CompileResult graphCompiled = SpellCompiler.compile(graphProgram,
+					new CompileContext(graphBalance, graphConfig, graphCtx));
+			if (!graphCompiled.success()) {
+				return failure(mapProgramError(graphCompiled.errors()), graphCompiled.errors().toString());
+			}
+			if (graphCompiled.orThrow().costPlan().weight() > graphBalance.caps(graphTier).weightCap()) {
+				return failure("weight_cap");
+			}
+			List<ItemCost> graphCosts = List.of(new ItemCost(Items.PAPER, REINSCRIPTION_PAPER));
+			if (!hasItems(player, graphCosts)) {
+				return failure("insufficient_materials");
+			}
+			consumeItems(player, graphCosts);
+			long graphNow = System.currentTimeMillis();
+			progress.putCodexEntry(entry.withInscription());
+			UUID graphPageId = UUID.randomUUID();
+			List<Identifier> graphTrials = TrialService.selectTrials(graphPageId, graphProgram);
+			GrimoirePage graphPage = GrimoirePage.createDocument(graphPageId, graphProgram, graphName,
+					graphTrials, TrialService.currentBiomeId(player), graphNow, 1);
+			progress.addPage(graphPage);
+			sync(player);
+			return successPage("reinscribed", "codex:" + signature, graphPage);
+		}
 		String name = sanitizeName(rawName);
 		String nameError = validateName(progress, name, null);
 		if (nameError != null) {
@@ -368,6 +623,9 @@ public final class ProgressionService {
 		ServerConfig config = VoiceSorcery.serverConfig();
 		BalanceDefaults balance = config.toBalanceDefaults();
 		WandTier tier = heldTierOrApprentice(player);
+		if (entry.blueprint() == null) {
+			return failure("codex_not_found");
+		}
 		BlueprintValidator.Result validation = new BlueprintValidator(balance, config.caps.maxModifiersPerBlueprint).validate(
 				entry.blueprint(),
 				BlueprintValidator.ValidationContext.forPlayer(progress.knownWords(), tier)

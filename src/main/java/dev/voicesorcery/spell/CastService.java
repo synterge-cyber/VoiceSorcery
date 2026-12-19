@@ -17,12 +17,18 @@ import dev.voicesorcery.blueprint.BlueprintError;
 import dev.voicesorcery.blueprint.BlueprintValidator;
 import dev.voicesorcery.config.ServerConfig;
 import dev.voicesorcery.network.CastSyncS2C;
+import dev.voicesorcery.program.ProgramCanonicalizer;
+import dev.voicesorcery.program.SpellProgram;
 import dev.voicesorcery.program.compile.CompileContext;
 import dev.voicesorcery.program.compile.CompileResult;
 import dev.voicesorcery.program.compile.CompiledSpell;
 import dev.voicesorcery.program.compile.ShoutProfile;
 import dev.voicesorcery.program.compile.ShoutRules;
 import dev.voicesorcery.program.compile.SpellCompiler;
+import dev.voicesorcery.program.validate.ProgramError;
+import dev.voicesorcery.program.validate.ProgramValidator;
+import dev.voicesorcery.progression.ProficiencyProfile;
+import dev.voicesorcery.progression.ProficiencyService;
 import dev.voicesorcery.progression.GrimoirePage;
 import dev.voicesorcery.progression.PlayerProgress;
 import dev.voicesorcery.progression.ProgressionService;
@@ -254,9 +260,6 @@ public final class CastService {
 		if (rejectReason == null && page == null) {
 			rejectReason = "page_not_found";
 		}
-		if (rejectReason == null && page != null && !page.isLegacyBlueprint()) {
-			rejectReason = "page_not_found";
-		}
 		if (rejectReason == null && !cantrip && !progress.isAttunedActive(pageId, balance.caps(tier).attunedPages())) {
 			rejectReason = "page_not_attuned";
 		}
@@ -264,37 +267,71 @@ public final class CastService {
 			rejectReason = "page_not_attuned";
 		}
 		Blueprint blueprint = null;
+		SpellProgram program = null;
 		CostModel.Preview preview = null;
 		CompiledSpell compiled = null;
 		ShoutProfile shoutProfile = null;
 		if (rejectReason == null) {
-			BlueprintValidator validator = new BlueprintValidator(balance, config.caps.maxModifiersPerBlueprint);
-			BlueprintValidator.Result result = cantrip
-					? validator.validateCantrip(page.effectiveBlueprint())
-					: validator.validate(page.effectiveBlueprint(), BlueprintValidator.ValidationContext.allWords(tier));
-			if (!result.valid()) {
-				if (result.has(BlueprintError.WEIGHT_CAP_EXCEEDED)) {
-					rejectReason = "weight_cap";
+			if (page.isLegacyBlueprint()) {
+				BlueprintValidator validator = new BlueprintValidator(balance, config.caps.maxModifiersPerBlueprint);
+				BlueprintValidator.Result result = cantrip
+						? validator.validateCantrip(page.effectiveBlueprint())
+						: validator.validate(page.effectiveBlueprint(), BlueprintValidator.ValidationContext.allWords(tier));
+				if (!result.valid()) {
+					if (result.has(BlueprintError.WEIGHT_CAP_EXCEEDED)) {
+						rejectReason = "weight_cap";
+					} else {
+						rejectReason = "invalid_blueprint";
+					}
 				} else {
-					rejectReason = "invalid_blueprint";
+					blueprint = result.canonical();
+					CompileResult compiledResult = SpellCompiler.compile(blueprint,
+							new CompileContext(balance, config, null));
+					if (!compiledResult.success()) {
+						rejectReason = "invalid_blueprint";
+					} else {
+						compiled = compiledResult.orThrow();
+					}
 				}
+			} else if (!page.isPlayerGraph()) {
+				rejectReason = "rules_unavailable";
+			} else if (!(page.effectiveSource() instanceof SpellProgram graphSource)) {
+				rejectReason = "invalid_program";
 			} else {
-				blueprint = result.canonical();
-				CompileResult compiledResult = SpellCompiler.compile(blueprint,
-						new CompileContext(balance, config, null));
-				if (!compiledResult.success()) {
-					rejectReason = "invalid_blueprint";
-				} else {
-					compiled = compiledResult.orThrow();
-					if (castMode == CastMode.SHOUT) {
-						shoutProfile = ShoutRules.profile(compiled, config, tier);
-						if (!shoutProfile.supported()) {
-							rejectReason = "shout_unsupported";
+				try {
+					program = ProgramCanonicalizer.canonicalize(graphSource);
+				} catch (RuntimeException exception) {
+					rejectReason = "invalid_program";
+				}
+				if (rejectReason == null) {
+					ProficiencyProfile profile = ProficiencyService.profile(player, tier, progress, config);
+					ProgramValidator.ValidationContext validationContext =
+							new ProgramValidator.ValidationContext(balance, config,
+									(double) player.getMaxHealth(), (double) player.getHealth())
+									.withBudget(profile, progress.knownWords());
+					CompileResult compiledResult = SpellCompiler.compile(program,
+							new CompileContext(balance, config, validationContext));
+					if (!compiledResult.success()) {
+						rejectReason = mapProgramReject(compiledResult.errors());
+					} else {
+						compiled = compiledResult.orThrow();
+						if (compiled.costPlan().weight() > balance.caps(tier).weightCap()) {
+							rejectReason = "weight_cap";
 						}
 					}
 				}
+			}
+			if (rejectReason == null && compiled != null) {
+				if (castMode == CastMode.SHOUT) {
+					shoutProfile = ShoutRules.profile(compiled, config, tier);
+					if (!shoutProfile.supported()) {
+						rejectReason = "shout_unsupported";
+					}
+				}
 				if (rejectReason == null) {
-					CostModel.Preview basePreview = new CostModel(balance).preview(blueprint);
+					CostModel.Preview basePreview = blueprint != null
+							? new CostModel(balance).preview(blueprint)
+							: new CostModel(balance).preview(compiled);
 					if (castMode == CastMode.SHOUT && shoutProfile != null) {
 						basePreview = new CostModel.Preview(basePreview.weight(), shoutProfile.shoutAetherCost(),
 								shoutProfile.shoutChannelTicks(), shoutProfile.shoutCooldownTicks(),
@@ -350,6 +387,7 @@ public final class CastService {
 				player,
 				pageId,
 				blueprint,
+				program,
 				compiled,
 				preview,
 				castSource,
@@ -422,16 +460,37 @@ public final class CastService {
 				? progress.cantripEnrolled()
 				: page != null && tier != null
 						&& progress.isAttunedActive(session.pageId(), balance.caps(tier).attunedPages());
-		boolean structuralValid = !player.isRemoved()
+		boolean baseValid = !player.isRemoved()
 				&& player.isAlive()
 				&& !player.isSpectator()
 				&& !progress.isBlocked()
 				&& tier != null
-				&& canHold(session.blueprint(), tier, balance)
+				&& canHoldSession(session, tier, balance)
 				&& page != null
-				&& page.isLegacyBlueprint()
-				&& attuned
-				&& page.effectiveBlueprint().canonical().equals(session.blueprint());
+				&& attuned;
+		boolean structuralValid = false;
+		if (baseValid) {
+			if (session.program() != null) {
+				boolean pageMatches = !page.isLegacyBlueprint() && page.isPlayerGraph()
+						&& page.effectiveSource() instanceof SpellProgram pageProgram
+						&& ProgramCanonicalizer.canonicalize(pageProgram).equals(session.program());
+				if (pageMatches) {
+					ProficiencyProfile profile = ProficiencyService.profile(player, tier, progress, config);
+					ProgramValidator.ValidationContext validationContext =
+							new ProgramValidator.ValidationContext(balance, config,
+									(double) player.getMaxHealth(), (double) player.getHealth())
+									.withBudget(profile, progress.knownWords());
+					CompileResult revalidated = SpellCompiler.compile(session.program(),
+							new CompileContext(balance, config, validationContext));
+					structuralValid = revalidated.success()
+							&& revalidated.orThrow().costPlan().weight() <= balance.caps(tier).weightCap();
+				}
+			} else {
+				structuralValid = session.blueprint() != null && page.isLegacyBlueprint()
+						&& page.effectiveBlueprint() != null
+						&& page.effectiveBlueprint().canonical().equals(session.blueprint());
+			}
+		}
 		if (structuralValid && progress.aether() < session.preview().aetherCost()) {
 			String aetherReason = session.mode() == CastMode.SHOUT
 					? "shout_cost_unavailable" : "insufficient_aether";
@@ -501,13 +560,40 @@ public final class CastService {
 			if (toExecute != null) {
 				executor.executeCompiled(player, toExecute, session.startWandTier(), session.pageId(),
 						session.sessionId(), session.mode(), executionShout);
-			} else {
+			} else if (session.blueprint() != null) {
 				executor.execute(player, session.blueprint(), session.startWandTier(), session.pageId(),
 						session.sessionId());
 			}
 		} catch (RuntimeException exception) {
-			VoiceSorcery.LOGGER.warn("Spell execution failed for {}: {}", session.blueprint().form(), exception.toString());
+			VoiceSorcery.LOGGER.warn("Spell execution failed for {}: {}",
+					session.blueprint() == null ? "graph" : session.blueprint().form(), exception.toString());
 		}
+	}
+
+	private static String mapProgramReject(List<dev.voicesorcery.program.validate.ProgramValidationError> errors) {
+		for (var error : errors) {
+			if (error.code() == ProgramError.WORD_NOT_KNOWN) {
+				return "word_not_owned";
+			}
+			if (error.code() == ProgramError.COMPLEXITY_BUDGET_EXCEEDED
+					|| error.code() == ProgramError.POWER_BUDGET_EXCEEDED) {
+				return "budget_exceeded";
+			}
+			if (error.code() == ProgramError.SHOUT_UNSUPPORTED) {
+				return "shout_unsupported";
+			}
+			if (error.code() == ProgramError.SHOUT_COST_UNAVAILABLE) {
+				return "shout_cost_unavailable";
+			}
+		}
+		return "invalid_program";
+	}
+
+	private boolean canHoldSession(CastSession session, WandTier tier, BalanceDefaults balance) {
+		if (session.compiledSpell() != null) {
+			return session.compiledSpell().costPlan().weight() <= balance.caps(tier).weightCap();
+		}
+		return session.blueprint() != null && canHold(session.blueprint(), tier, balance);
 	}
 
 	private void cancelWithRevalidationFailure(CastSession session, ServerPlayer player, long now) {
@@ -540,7 +626,9 @@ public final class CastService {
 		BalanceDefaults balance = config.toBalanceDefaults();
 		PlayerProgress progress = ProgressionService.progress(player);
 		ShoutProfile profile = null;
-		CostModel.Preview base = new CostModel(balance).preview(session.blueprint());
+		CostModel.Preview base = session.compiledSpell() != null
+				? new CostModel(balance).preview(session.compiledSpell())
+				: new CostModel(balance).preview(session.blueprint());
 		if (target == CastMode.SHOUT) {
 			profile = ShoutRules.profile(session.compiledSpell(), config, session.startWandTier());
 			if (!profile.supported()) {
@@ -647,7 +735,7 @@ public final class CastService {
 				continue;
 			}
 			WandTier tier = ModItems.tierOf(player.getMainHandItem()).orElse(null);
-			if (tier == null || !canHold(session.blueprint(), tier, balance)) {
+			if (tier == null || !canHoldSession(session, tier, balance)) {
 				cancelInternal(session, "wand_removed");
 				continue;
 			}

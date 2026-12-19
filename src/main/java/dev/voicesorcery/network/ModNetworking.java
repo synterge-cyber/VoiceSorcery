@@ -17,6 +17,8 @@ public final class ModNetworking {
 		PayloadTypeRegistry.playC2S().register(CastModeChangeC2S.TYPE, CastModeChangeC2S.STREAM_CODEC);
 		PayloadTypeRegistry.playC2S().register(ForgeDraftC2S.TYPE, ForgeDraftC2S.STREAM_CODEC);
 		PayloadTypeRegistry.playC2S().register(ForgeConfirmC2S.TYPE, ForgeConfirmC2S.STREAM_CODEC);
+		PayloadTypeRegistry.playC2S().register(AdvancedForgeDraftC2S.TYPE, AdvancedForgeDraftC2S.STREAM_CODEC);
+		PayloadTypeRegistry.playC2S().register(AdvancedForgeConfirmC2S.TYPE, AdvancedForgeConfirmC2S.STREAM_CODEC);
 		PayloadTypeRegistry.playC2S().register(PageActionC2S.TYPE, PageActionC2S.STREAM_CODEC);
 		PayloadTypeRegistry.playC2S().register(ResearchC2S.TYPE, ResearchC2S.STREAM_CODEC);
 		PayloadTypeRegistry.playC2S().register(TableUpgradeC2S.TYPE, TableUpgradeC2S.STREAM_CODEC);
@@ -28,6 +30,7 @@ public final class ModNetworking {
 		PayloadTypeRegistry.playS2C().register(GrimoireSyncS2C.TYPE, GrimoireSyncS2C.STREAM_CODEC);
 		PayloadTypeRegistry.playS2C().register(TableSyncS2C.TYPE, TableSyncS2C.STREAM_CODEC);
 		PayloadTypeRegistry.playS2C().register(ForgePreviewS2C.TYPE, ForgePreviewS2C.STREAM_CODEC);
+		PayloadTypeRegistry.playS2C().register(AdvancedForgePreviewS2C.TYPE, AdvancedForgePreviewS2C.STREAM_CODEC);
 		PayloadTypeRegistry.playS2C().register(SpellFeedbackS2C.TYPE, SpellFeedbackS2C.STREAM_CODEC);
 		PayloadTypeRegistry.playS2C().register(VoiceResultS2C.TYPE, VoiceResultS2C.STREAM_CODEC);
 		PayloadTypeRegistry.playS2C().register(VoiceStateS2C.TYPE, VoiceStateS2C.STREAM_CODEC);
@@ -56,6 +59,14 @@ public final class ModNetworking {
 		});
 		ServerPlayNetworking.registerGlobalReceiver(ForgeConfirmC2S.TYPE, (payload, context) -> {
 			guard("forge_confirm", context.player(), () -> TableRequestHandler.handleForgeConfirm(context.player(), payload));
+		});
+		ServerPlayNetworking.registerGlobalReceiver(AdvancedForgeDraftC2S.TYPE, (payload, context) -> {
+			guard("advanced_forge_draft", context.player(),
+					() -> TableRequestHandler.handleAdvancedForgeDraft(context.player(), payload));
+		});
+		ServerPlayNetworking.registerGlobalReceiver(AdvancedForgeConfirmC2S.TYPE, (payload, context) -> {
+			guard("advanced_forge_confirm", context.player(),
+					() -> TableRequestHandler.handleAdvancedForgeConfirm(context.player(), payload));
 		});
 		ServerPlayNetworking.registerGlobalReceiver(PageActionC2S.TYPE, (payload, context) -> {
 			guard("page_action", context.player(), () -> TableRequestHandler.handlePageAction(context.player(), payload));

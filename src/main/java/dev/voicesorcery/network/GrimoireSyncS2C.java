@@ -43,7 +43,19 @@ public record GrimoireSyncS2C(
 			int shoutCooldownTicks,
 			int shoutChannelTicks,
 			double shoutAreaBlocks,
-			double shoutExpectedDamage
+			double shoutExpectedDamage,
+			boolean graph,
+			String documentJson,
+			String effectiveDocumentJson,
+			int rulesVersion,
+			int complexityUsed,
+			int complexityLimit,
+			int powerUsed,
+			int powerLimit,
+			boolean budgetWithin,
+			String requiredTier,
+			String shareCode,
+			boolean codexAvailable
 	) {
 		public PageView {
 			displayName = displayName == null ? "" : displayName;
@@ -60,6 +72,15 @@ public record GrimoireSyncS2C(
 			shoutAreaBlocks = Double.isFinite(shoutAreaBlocks) && shoutAreaBlocks >= 0.0 ? shoutAreaBlocks : 0.0;
 			shoutExpectedDamage = Double.isFinite(shoutExpectedDamage) && shoutExpectedDamage >= 0.0
 					? shoutExpectedDamage : 0.0;
+			documentJson = documentJson == null ? "" : documentJson;
+			effectiveDocumentJson = effectiveDocumentJson == null ? "" : effectiveDocumentJson;
+			rulesVersion = Math.max(0, rulesVersion);
+			complexityUsed = Math.max(0, complexityUsed);
+			complexityLimit = Math.max(0, complexityLimit);
+			powerUsed = Math.max(0, powerUsed);
+			powerLimit = Math.max(0, powerLimit);
+			requiredTier = requiredTier == null ? "" : requiredTier;
+			shareCode = shareCode == null ? "" : shareCode;
 		}
 
 		public PageView(UUID id, String displayName, Blueprint blueprint, Blueprint effectiveBlueprint,
@@ -70,7 +91,23 @@ public record GrimoireSyncS2C(
 			this(id, displayName, blueprint, effectiveBlueprint, rank, trials, completedTrials, mutation,
 					forgeBiome, createdAt, attuned, activeAttuned, weight, castAetherCost, channelTicks,
 					cooldownTicks, voiceChannelTicks, voiceCooldownTicks,
-					false, "", 0, 0, 0, 0.0, 0.0);
+					false, "", 0, 0, 0, 0.0, 0.0,
+					false, "", "", 0, 0, 0, 0, 0, true, "", "", true);
+		}
+
+		public PageView(UUID id, String displayName, Blueprint blueprint, Blueprint effectiveBlueprint,
+				int rank, List<String> trials, List<String> completedTrials, String mutation,
+				String forgeBiome, long createdAt, boolean attuned, boolean activeAttuned, int weight,
+				int castAetherCost, int channelTicks, int cooldownTicks, int voiceChannelTicks,
+				int voiceCooldownTicks, boolean shoutAvailable, String shoutReason, int shoutAetherCost,
+				int shoutCooldownTicks, int shoutChannelTicks, double shoutAreaBlocks,
+				double shoutExpectedDamage) {
+			this(id, displayName, blueprint, effectiveBlueprint, rank, trials, completedTrials, mutation,
+					forgeBiome, createdAt, attuned, activeAttuned, weight, castAetherCost, channelTicks,
+					cooldownTicks, voiceChannelTicks, voiceCooldownTicks,
+					shoutAvailable, shoutReason, shoutAetherCost, shoutCooldownTicks, shoutChannelTicks,
+					shoutAreaBlocks, shoutExpectedDamage,
+					false, "", "", 0, 0, 0, 0, 0, true, "", "", true);
 		}
 	}
 
@@ -78,8 +115,21 @@ public record GrimoireSyncS2C(
 			String signature,
 			Blueprint blueprint,
 			long firstForgedAt,
-			int inscriptionCount
+			int inscriptionCount,
+			boolean graph,
+			String documentJson,
+			int rulesVersion,
+			String shareCode
 	) {
+		public CodexView {
+			documentJson = documentJson == null ? "" : documentJson;
+			rulesVersion = Math.max(0, rulesVersion);
+			shareCode = shareCode == null ? "" : shareCode;
+		}
+
+		public CodexView(String signature, Blueprint blueprint, long firstForgedAt, int inscriptionCount) {
+			this(signature, blueprint, firstForgedAt, inscriptionCount, false, "", 1, "");
+		}
 	}
 
 	public static final Type<GrimoireSyncS2C> TYPE = new Type<>(VoiceSorcery.id("grimoire_sync"));
@@ -98,8 +148,8 @@ public record GrimoireSyncS2C(
 		for (PageView page : pages) {
 			buffer.writeUUID(page.id());
 			buffer.writeUtf(page.displayName(), 64);
-			buffer.writeUtf(BlueprintCodec.encode(page.blueprint()), 2048);
-			buffer.writeUtf(BlueprintCodec.encode(page.effectiveBlueprint()), 2048);
+			buffer.writeUtf(page.blueprint() == null ? "" : BlueprintCodec.encode(page.blueprint()), 2048);
+			buffer.writeUtf(page.effectiveBlueprint() == null ? "" : BlueprintCodec.encode(page.effectiveBlueprint()), 2048);
 			buffer.writeVarInt(page.rank());
 			writeStrings(buffer, page.trials());
 			writeStrings(buffer, page.completedTrials());
@@ -121,13 +171,29 @@ public record GrimoireSyncS2C(
 			buffer.writeVarInt(page.shoutChannelTicks());
 			buffer.writeDouble(page.shoutAreaBlocks());
 			buffer.writeDouble(page.shoutExpectedDamage());
+			buffer.writeBoolean(page.graph());
+			buffer.writeUtf(page.documentJson(), 32768);
+			buffer.writeUtf(page.effectiveDocumentJson(), 32768);
+			buffer.writeVarInt(page.rulesVersion());
+			buffer.writeVarInt(page.complexityUsed());
+			buffer.writeVarInt(page.complexityLimit());
+			buffer.writeVarInt(page.powerUsed());
+			buffer.writeVarInt(page.powerLimit());
+			buffer.writeBoolean(page.budgetWithin());
+			buffer.writeUtf(page.requiredTier(), 64);
+			buffer.writeUtf(page.shareCode(), 44000);
+			buffer.writeBoolean(page.codexAvailable());
 		}
 		buffer.writeVarInt(codex.size());
 		for (CodexView entry : codex) {
 			buffer.writeUtf(entry.signature(), 128);
-			buffer.writeUtf(BlueprintCodec.encode(entry.blueprint()), 2048);
+			buffer.writeUtf(entry.blueprint() == null ? "" : BlueprintCodec.encode(entry.blueprint()), 2048);
 			buffer.writeLong(entry.firstForgedAt());
 			buffer.writeVarInt(entry.inscriptionCount());
+			buffer.writeBoolean(entry.graph());
+			buffer.writeUtf(entry.documentJson(), 32768);
+			buffer.writeVarInt(entry.rulesVersion());
+			buffer.writeUtf(entry.shareCode(), 44000);
 		}
 		buffer.writeLong(syncGameTick);
 	}
@@ -139,8 +205,8 @@ public record GrimoireSyncS2C(
 			pages.add(new PageView(
 					buffer.readUUID(),
 					buffer.readUtf(64),
-					BlueprintCodec.decode(buffer.readUtf(2048)),
-					BlueprintCodec.decode(buffer.readUtf(2048)),
+					decodeBlueprintOrNull(buffer.readUtf(2048)),
+					decodeBlueprintOrNull(buffer.readUtf(2048)),
 					buffer.readVarInt(),
 					readStrings(buffer, 16),
 					readStrings(buffer, 16),
@@ -161,7 +227,19 @@ public record GrimoireSyncS2C(
 					buffer.readVarInt(),
 					buffer.readVarInt(),
 					buffer.readDouble(),
-					buffer.readDouble()
+					buffer.readDouble(),
+					buffer.readBoolean(),
+					buffer.readUtf(32768),
+					buffer.readUtf(32768),
+					buffer.readVarInt(),
+					buffer.readVarInt(),
+					buffer.readVarInt(),
+					buffer.readVarInt(),
+					buffer.readVarInt(),
+					buffer.readBoolean(),
+					buffer.readUtf(64),
+					buffer.readUtf(44000),
+					buffer.readBoolean()
 			));
 		}
 		int codexCount = buffer.readVarInt();
@@ -169,12 +247,27 @@ public record GrimoireSyncS2C(
 		for (int i = 0; i < codexCount; i++) {
 			codex.add(new CodexView(
 					buffer.readUtf(128),
-					BlueprintCodec.decode(buffer.readUtf(2048)),
+					decodeBlueprintOrNull(buffer.readUtf(2048)),
 					buffer.readLong(),
-					buffer.readVarInt()
+					buffer.readVarInt(),
+					buffer.readBoolean(),
+					buffer.readUtf(32768),
+					buffer.readVarInt(),
+					buffer.readUtf(44000)
 			));
 		}
 		return new GrimoireSyncS2C(pages, codex, buffer.readLong());
+	}
+
+	private static Blueprint decodeBlueprintOrNull(String json) {
+		if (json == null || json.isBlank()) {
+			return null;
+		}
+		try {
+			return BlueprintCodec.decode(json);
+		} catch (RuntimeException exception) {
+			return null;
+		}
 	}
 
 	private static void writeStrings(RegistryFriendlyByteBuf buffer, List<String> values) {

@@ -883,6 +883,10 @@ public final class CastInstanceService {
 			}
 			return;
 		}
+		if (WordRegistry.VORTEX.equals(effect.effect())) {
+			targetCap = Math.max(1, Math.min(targetCap <= 0 ? config.caps.maxVortexTargets : targetCap,
+					Math.min(config.caps.maxVortexTargets, ServerConfig.HARD_MAX_VORTEX_TARGETS)));
+		}
 		ShapeNode shape = activeShape != null ? activeShape : new ShapeNode("shape", ShapeKind.SPHERE, 2.0,
 				0.0, 0.0, 0.0, 0.0, "aim");
 		if (WordRegistry.VORTEX.equals(effect.effect())

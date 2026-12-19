@@ -36,7 +36,7 @@ public final class MutationService {
 
 	public static List<Option> options(ServerPlayer player, GrimoirePage page) {
 		List<Option> result = new ArrayList<>();
-		if (page == null || page.blueprint().effect() == null) {
+		if (page == null || page.blueprint() == null || page.blueprint().effect() == null) {
 			return result;
 		}
 		ServerConfig config = VoiceSorcery.serverConfig();
@@ -83,6 +83,9 @@ public final class MutationService {
 		GrimoirePage page = progress.page(pageId);
 		if (page == null) {
 			return new Result(false, "page_not_found", null, mutationId, false);
+		}
+		if (!page.isLegacyBlueprint() || page.blueprint() == null) {
+			return new Result(false, "invalid_mutation", page, mutationId, false);
 		}
 		if (page.rank() >= 1 || page.isMutated()) {
 			return new Result(false, "already_mutated", page, mutationId, false);

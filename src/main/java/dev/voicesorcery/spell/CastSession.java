@@ -21,6 +21,7 @@ public final class CastSession {
 	private final ServerPlayer caster;
 	private final UUID pageId;
 	private final Blueprint blueprint;
+	private final dev.voicesorcery.program.SpellProgram program;
 	private final CompiledSpell compiledSpell;
 	private CostModel.Preview preview;
 	private final CastSource source;
@@ -40,6 +41,7 @@ public final class CastSession {
 			ServerPlayer caster,
 			UUID pageId,
 			Blueprint blueprint,
+			dev.voicesorcery.program.SpellProgram program,
 			CompiledSpell compiledSpell,
 			CostModel.Preview preview,
 			CastSource source,
@@ -53,6 +55,7 @@ public final class CastSession {
 		this.caster = caster;
 		this.pageId = pageId;
 		this.blueprint = blueprint;
+		this.program = program;
 		this.compiledSpell = compiledSpell;
 		this.preview = preview;
 		this.source = source == null ? CastSource.KEYBOARD : source;
@@ -115,6 +118,10 @@ public final class CastSession {
 
 	public Blueprint blueprint() {
 		return blueprint;
+	}
+
+	public dev.voicesorcery.program.SpellProgram program() {
+		return program;
 	}
 
 	public CostModel.Preview preview() {

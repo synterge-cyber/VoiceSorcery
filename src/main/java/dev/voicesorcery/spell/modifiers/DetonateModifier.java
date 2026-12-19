@@ -58,6 +58,11 @@ public final class DetonateModifier {
 			return 0;
 		}
 		int targetCap = detonate ? maxTargets(context.config()) : 0;
+		if (WordRegistry.VORTEX.equals(context.effectId())) {
+			int vortexCap = Math.max(1, Math.min(ServerConfig.HARD_MAX_VORTEX_TARGETS,
+					context.config().caps.maxVortexTargets));
+			targetCap = targetCap > 0 ? Math.min(targetCap, vortexCap) : vortexCap;
+		}
 		int applied = EffectApplier.applyArea(context, center, radius, directHit, true, targetCap);
 		if (detonate) {
 			SpellFeedback.send(context.level(), center, "modifier_detonate", context.effectId());

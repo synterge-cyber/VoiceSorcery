@@ -84,7 +84,13 @@ public final class CodexTab extends TableTab {
 		int actionWidth = Math.min(ACTION_WIDTH, Math.max(0, rowWidth - 2 * TableStyle.CARD_PAD));
 		int bodyWidth = TableCardRow.bodyWidth(rowWidth, actionWidth, true);
 		TableTextBlock body = new TableTextBlock(font, bodyWidth);
-		body.wrapped(UiKit.blueprintTitle(entry.blueprint()), UiKit.COLOR_ACCENT);
+		Component entryTitle = entry.graph()
+				? Component.translatableWithFallback("voicesorcery.table.codex.graph", "Graph spell")
+				: UiKit.blueprintTitle(entry.blueprint());
+		body.wrapped(entryTitle, UiKit.COLOR_ACCENT);
+		if (!entry.shareCode().isEmpty()) {
+			body.wrapped(Component.literal(entry.shareCode()), UiKit.COLOR_MUTED);
+		}
 		Component stats = Component.translatable("voicesorcery.table.card.stats",
 				entry.weight(), entry.castAetherCost(), entry.channelTicks(), UiKit.seconds(entry.channelTicks()),
 				entry.cooldownTicks(), UiKit.seconds(entry.cooldownTicks()));
@@ -111,7 +117,8 @@ public final class CodexTab extends TableTab {
 		}
 
 		Button reinscribe = Button.builder(Component.translatable("voicesorcery.table.codex.reinscribe"), button -> {
-			String initial = UiKit.blueprintTitle(entry.blueprint()).getString();
+			String initial = entry.graph() ? "Graph Spell"
+					: UiKit.blueprintTitle(entry.blueprint()).getString();
 			if (initial.length() > 32) {
 				initial = initial.substring(0, 32);
 			}
@@ -143,7 +150,7 @@ public final class CodexTab extends TableTab {
 		int actionHeight = TableCardRow.actionColumnHeight(actions);
 		int height = Math.max(body.height(), actionHeight) + 2 * TableStyle.CARD_PAD;
 		return TableCardRow.create(0, 0, rowWidth, height, actionWidth,
-				UiKit.blueprintTitle(entry.blueprint()), body::render, actions);
+				entryTitle, body::render, actions);
 	}
 
 	@Override
