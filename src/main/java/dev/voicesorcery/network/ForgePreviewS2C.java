@@ -33,7 +33,10 @@ public record ForgePreviewS2C(
 		String powerTier,
 		double damageMultiplier,
 		double controlMultiplier,
-		int focusPoints
+		int focusPoints,
+		int maxTargets,
+		double areaBlocks,
+		double expectedTotalDamage
 ) implements CustomPacketPayload {
 	public record PreviewError(String code, String detail) {
 		public PreviewError {
@@ -59,6 +62,11 @@ public record ForgePreviewS2C(
 		damageMultiplier = Double.isFinite(damageMultiplier) && damageMultiplier >= 0.0 ? damageMultiplier : 0.0;
 		controlMultiplier = Double.isFinite(controlMultiplier) && controlMultiplier >= 0.0 ? controlMultiplier : 0.0;
 		focusPoints = Math.max(0, focusPoints);
+		maxTargets = Math.max(0, maxTargets);
+		areaBlocks = Double.isFinite(areaBlocks) && areaBlocks >= 0.0 ? areaBlocks : 0.0;
+		expectedTotalDamage = Double.isFinite(expectedTotalDamage) && expectedTotalDamage >= 0.0
+				? expectedTotalDamage
+				: 0.0;
 	}
 
 	private void write(RegistryFriendlyByteBuf buffer) {
@@ -89,6 +97,9 @@ public record ForgePreviewS2C(
 		buffer.writeDouble(damageMultiplier);
 		buffer.writeDouble(controlMultiplier);
 		buffer.writeVarInt(focusPoints);
+		buffer.writeVarInt(maxTargets);
+		buffer.writeDouble(areaBlocks);
+		buffer.writeDouble(expectedTotalDamage);
 	}
 
 	private static ForgePreviewS2C read(RegistryFriendlyByteBuf buffer) {
@@ -119,6 +130,9 @@ public record ForgePreviewS2C(
 		double damageMultiplier = buffer.readDouble();
 		double controlMultiplier = buffer.readDouble();
 		int focusPoints = buffer.readVarInt();
+		int maxTargets = buffer.readVarInt();
+		double areaBlocks = buffer.readDouble();
+		double expectedTotalDamage = buffer.readDouble();
 		return new ForgePreviewS2C(
 				requestId,
 				previewAvailable,
@@ -142,7 +156,10 @@ public record ForgePreviewS2C(
 				powerTier,
 				damageMultiplier,
 				controlMultiplier,
-				focusPoints
+				focusPoints,
+				maxTargets,
+				areaBlocks,
+				expectedTotalDamage
 		);
 	}
 

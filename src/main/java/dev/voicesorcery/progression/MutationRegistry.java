@@ -29,6 +29,8 @@ public final class MutationRegistry {
 	public static final Identifier OVERLOAD = VoiceSorcery.id("overload");
 	public static final Identifier DEEP_CUT = VoiceSorcery.id("deep_cut");
 	public static final Identifier SUNDER = VoiceSorcery.id("sunder");
+	public static final Identifier AFTERSHOCK = VoiceSorcery.id("aftershock");
+	public static final Identifier FAULT_LINE = VoiceSorcery.id("fault_line");
 
 	public record Definition(Identifier id, Identifier primaryEffect, int defaultWeightDelta) {
 		public Definition {
@@ -54,7 +56,9 @@ public final class MutationRegistry {
 			new Definition(SHOCK_CHAIN, WordRegistry.SHOCK, 1),
 			new Definition(OVERLOAD, WordRegistry.SHOCK, 2),
 			new Definition(DEEP_CUT, WordRegistry.REND, 2),
-			new Definition(SUNDER, WordRegistry.REND, 1)
+			new Definition(SUNDER, WordRegistry.REND, 1),
+			new Definition(AFTERSHOCK, WordRegistry.QUAKE, 2),
+			new Definition(FAULT_LINE, WordRegistry.QUAKE, 1)
 	);
 
 	private static final Map<Identifier, Definition> BY_ID;

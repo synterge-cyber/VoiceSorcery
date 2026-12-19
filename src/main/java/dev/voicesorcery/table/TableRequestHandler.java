@@ -6,6 +6,7 @@ import java.util.List;
 import dev.voicesorcery.VoiceSorcery;
 import dev.voicesorcery.balance.BalanceDefaults;
 import dev.voicesorcery.balance.CostModel;
+import dev.voicesorcery.balance.PreviewMetrics;
 import dev.voicesorcery.balance.SpellPower;
 import dev.voicesorcery.balance.WandTier;
 import dev.voicesorcery.blueprint.Blueprint;
@@ -118,7 +119,10 @@ public final class TableRequestHandler {
 					"",
 					0.0,
 					0.0,
-					0
+					0,
+					0,
+					0.0,
+					0.0
 			);
 		}
 		if (player != null) {
@@ -135,7 +139,7 @@ public final class TableRequestHandler {
 			return new ForgePreviewS2C(requestId, false,
 					List.of(new ForgePreviewS2C.PreviewError("invalid_blueprint", "missing draft")),
 					"", "", false, 0, 0, 0, 0, "", 0, 0, 0, 0, false, false, 0, 0,
-					"", 0.0, 0.0, 0);
+					"", 0.0, 0.0, 0, 0, 0.0, 0.0);
 		}
 		PlayerProgress progress = ProgressionService.progress(player);
 		ServerConfigView config = configFor(player, progress);
@@ -153,7 +157,7 @@ public final class TableRequestHandler {
 		if (draft.mutation() != null) {
 			errors.add(new ForgePreviewS2C.PreviewError("mutation_not_allowed", ""));
 		}
-		BlueprintValidator.Result validation = new BlueprintValidator(config.balance()).validate(
+		BlueprintValidator.Result validation = new BlueprintValidator(config.balance(), config.maxModifiers()).validate(
 				draft,
 				BlueprintValidator.ValidationContext.forPlayer(progress.knownWords(), config.capsTier())
 		);
@@ -173,7 +177,7 @@ public final class TableRequestHandler {
 			return new ForgePreviewS2C(requestId, false, errors, nameError, "", false,
 					0, 0, 0, 0, "", 0, 0,
 					ProgressionService.countItem(player, Items.PAPER), progress.aether(), false, false, 0, 0,
-					"", 0.0, 0.0, 0);
+					"", 0.0, 0.0, 0, 0, 0.0, 0.0);
 		}
 
 		Blueprint canonical = validation.canonical();
@@ -206,6 +210,7 @@ public final class TableRequestHandler {
 				&& !progress.isBlocked()
 				&& progress.firstAttunementComplete();
 		SpellPower power = SpellPower.of(canonical, config.capsTier(), config.balance());
+		PreviewMetrics metrics = PreviewMetrics.compute(canonical, VoiceSorcery.serverConfig(), config.capsTier());
 		return new ForgePreviewS2C(
 				requestId,
 				previewAvailable,
@@ -229,7 +234,10 @@ public final class TableRequestHandler {
 				power.tier().id(),
 				power.damage(),
 				power.control(),
-				power.focusPoints()
+				power.focusPoints(),
+				metrics.maxTargets(),
+				metrics.areaBlocks(),
+				metrics.expectedTotalDamage()
 		);
 	}
 
@@ -421,7 +429,7 @@ public final class TableRequestHandler {
 					forgetBlocked = true;
 				}
 			}
-			BlueprintValidator.Result validation = new BlueprintValidator(balance).validate(
+			BlueprintValidator.Result validation = new BlueprintValidator(balance, serverConfig.caps.maxModifiersPerBlueprint).validate(
 					entry.blueprint(),
 					BlueprintValidator.ValidationContext.forPlayer(progress.knownWords(), activeTier)
 			);
@@ -537,14 +545,14 @@ public final class TableRequestHandler {
 		);
 	}
 
-	private record ServerConfigView(BalanceDefaults balance, WandTier capsTier, ServerConfig.Voice voice) {
+	private record ServerConfigView(BalanceDefaults balance, WandTier capsTier, ServerConfig.Voice voice, int maxModifiers) {
 	}
 
 	private static ServerConfigView configFor(ServerPlayer player, PlayerProgress progress) {
 		ServerConfig serverConfig = VoiceSorcery.serverConfig();
 		BalanceDefaults balance = serverConfig.toBalanceDefaults();
 		WandTier tier = ModItems.tierOf(player.getMainHandItem()).orElse(WandTier.APPRENTICE);
-		return new ServerConfigView(balance, tier, serverConfig.voice);
+		return new ServerConfigView(balance, tier, serverConfig.voice, serverConfig.caps.maxModifiersPerBlueprint);
 	}
 
 	private static TableSyncS2C.ActionResult toActionResult(String action, ProgressionService.Result result) {

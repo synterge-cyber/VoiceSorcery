@@ -117,25 +117,6 @@ public final class RadialMenuScreen extends Screen {
 	public void render(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
 		int centerX = this.width / 2;
 		int centerY = this.height / 2;
-		double radius = Math.min(this.width, this.height) * 0.30;
-		double mouseDx = mouseX - centerX;
-		double mouseDy = mouseY - centerY;
-		double mouseDistance = Math.sqrt(mouseDx * mouseDx + mouseDy * mouseDy);
-		if (!entries.isEmpty() && mouseDistance > 36.0) {
-			double pointerAngle = Math.atan2(mouseDy, mouseDx);
-			double bestDelta = Double.MAX_VALUE;
-			int bestIndex = highlightedIndex;
-			for (int i = 0; i < entries.size(); i++) {
-				double angle = slotAngle(i, entries.size());
-				double deltaAngle = Math.abs(wrapAngle(pointerAngle - angle));
-				if (deltaAngle < bestDelta) {
-					bestDelta = deltaAngle;
-					bestIndex = i;
-				}
-			}
-			highlightedIndex = bestIndex;
-		}
-
 		graphics.drawCenteredString(this.font, this.title, centerX, 16, UiKit.COLOR_ACCENT);
 		Component mode = Component.translatable("voicesorcery.hud.mode", controller.mode().label());
 		graphics.drawCenteredString(this.font, mode, centerX, 28, UiKit.COLOR_MUTED);
@@ -147,19 +128,37 @@ public final class RadialMenuScreen extends Screen {
 			return;
 		}
 
+		RadialMenuLayout.Layout layout = RadialMenuLayout.compute(this.width, this.height, entries.size());
+		if (!layout.hub().contains(mouseX, mouseY)) {
+			int hovered = layout.cardAt(mouseX, mouseY);
+			if (hovered >= 0) {
+				highlightedIndex = hovered;
+			} else {
+				long mouseDx = mouseX - centerX;
+				long mouseDy = mouseY - centerY;
+				if (mouseDx * mouseDx + mouseDy * mouseDy > 36L * 36L) {
+					int nearest = layout.nearestCard(mouseX, mouseY);
+					if (nearest >= 0) {
+						highlightedIndex = nearest;
+					}
+				}
+			}
+		}
+
 		CastInputController.PageEntry selected = entries.get(Mth.clamp(highlightedIndex, 0, entries.size() - 1));
 		long localTick = controller.localTick();
 		for (int i = 0; i < entries.size(); i++) {
 			CastInputController.PageEntry entry = entries.get(i);
-			double angle = slotAngle(i, entries.size());
-			int cardX = (int) Math.round(centerX + Math.cos(angle) * radius) - 64;
-			int cardY = (int) Math.round(centerY + Math.sin(angle) * radius) - 24;
+			RadialMenuLayout.Rect card = layout.cards().get(i);
 			boolean highlighted = i == highlightedIndex;
 			int fill = highlighted ? UiKit.COLOR_SELECTED : UiKit.COLOR_CARD;
-			UiKit.box(graphics, cardX, cardY, 128, 48, fill,
+			UiKit.box(graphics, card.x(), card.y(), card.width(), card.height(), fill,
 					highlighted ? UiKit.COLOR_ACCENT : UiKit.COLOR_BORDER_MUTED);
-			String name = UiKit.fit(this.font, entry.name(), 118);
-			graphics.drawString(this.font, (highlighted ? "> " : "  ") + name, cardX + 5, cardY + 4,
+			int textWidth = Math.max(0, card.width() - 10);
+			String prefix = highlighted ? "> " : "  ";
+			int nameWidth = Math.max(0, textWidth - this.font.width(prefix));
+			String name = UiKit.fit(this.font, entry.name(), nameWidth);
+			graphics.drawString(this.font, prefix + name, card.x() + 5, card.y() + 4,
 					highlighted ? UiKit.COLOR_ACCENT : UiKit.COLOR_TEXT, false);
 			CastMode activeMode = controller.mode();
 			int channelTicks = entry.effectiveChannelTicks(activeMode);
@@ -168,50 +167,41 @@ public final class RadialMenuScreen extends Screen {
 							: "voicesorcery.radial.stats",
 					entry.weight(), entry.aetherCost(),
 					String.format("%.2f", channelTicks / 20.0));
-			graphics.drawString(this.font, UiKit.fit(this.font, entryStats, 118),
-					cardX + 5, cardY + 16, UiKit.COLOR_MUTED, false);
+			graphics.drawString(this.font, UiKit.fit(this.font, entryStats, textWidth),
+					card.x() + 5, card.y() + 16, UiKit.COLOR_MUTED, false);
 			int cooldown = ProgressClientState.cooldownRemainingTicks(entry.id(), localTick);
 			Component cooldownText = cooldown > 0
 					? Component.translatable("voicesorcery.radial.cooldown", String.format("%.1f", cooldown / 20.0))
 					: Component.translatable("voicesorcery.radial.ready");
-			graphics.drawString(this.font, UiKit.fit(this.font, cooldownText, 118), cardX + 5, cardY + 27,
+			graphics.drawString(this.font, UiKit.fit(this.font, cooldownText, textWidth),
+					card.x() + 5, card.y() + 27,
 					cooldown > 0 ? UiKit.COLOR_WARNING : UiKit.COLOR_GOOD, false);
 			boolean profile = VoiceClientState.hasAlias(entry.id());
 			Component profileText = Component.translatable(profile
 					? "voicesorcery.radial.voice_recorded"
 					: "voicesorcery.radial.voice_missing");
-			graphics.drawString(this.font, UiKit.fit(this.font, profileText, 118), cardX + 5, cardY + 38,
+			graphics.drawString(this.font, UiKit.fit(this.font, profileText, textWidth),
+					card.x() + 5, card.y() + 38,
 					profile ? UiKit.COLOR_INFO : UiKit.COLOR_MUTED, false);
 		}
 
 		// Center hub with selected page summary.
-		int hubWidth = Math.min(this.width - 40, 220);
-		int hubX = centerX - hubWidth / 2;
-		int hubY = centerY - 26;
-		UiKit.box(graphics, hubX, hubY, hubWidth, 52, UiKit.COLOR_BG, UiKit.COLOR_BORDER);
-		graphics.drawCenteredString(this.font, UiKit.fit(this.font, selected.name(), hubWidth - 12), centerX,
-				hubY + 6, UiKit.COLOR_ACCENT);
+		RadialMenuLayout.Rect hub = layout.hub();
+		UiKit.box(graphics, hub.x(), hub.y(), hub.width(), hub.height(), UiKit.COLOR_BG, UiKit.COLOR_BORDER);
+		int hubCenterX = hub.x() + hub.width() / 2;
+		int hubTextWidth = Math.max(0, hub.width() - 12);
+		graphics.drawCenteredString(this.font, UiKit.fit(this.font, selected.name(), hubTextWidth), hubCenterX,
+				hub.y() + 6, UiKit.COLOR_ACCENT);
 		graphics.drawCenteredString(this.font,
-				Component.translatable("voicesorcery.radial.selected"), centerX, hubY + 19, UiKit.COLOR_TEXT);
-		graphics.drawCenteredString(this.font, Component.translatable("voicesorcery.radial.hint"), centerX,
-				hubY + 33, UiKit.COLOR_MUTED);
+				UiKit.fit(this.font, Component.translatable("voicesorcery.radial.selected"), hubTextWidth),
+				hubCenterX, hub.y() + 19, UiKit.COLOR_TEXT);
+		graphics.drawCenteredString(this.font,
+				UiKit.fit(this.font, Component.translatable("voicesorcery.radial.hint"), hubTextWidth),
+				hubCenterX, hub.y() + 33, UiKit.COLOR_MUTED);
 
-		graphics.drawCenteredString(this.font, Component.translatable("voicesorcery.radial.footer"), centerX,
-				this.height - 18, UiKit.COLOR_MUTED);
+		graphics.drawCenteredString(this.font, UiKit.fit(this.font,
+				Component.translatable("voicesorcery.radial.footer"), Math.max(0, this.width - 16)),
+				centerX, this.height - 18, UiKit.COLOR_MUTED);
 		super.render(graphics, mouseX, mouseY, delta);
-	}
-
-	private static double slotAngle(int index, int count) {
-		return -Math.PI / 2.0 + (Math.PI * 2.0 * index) / Math.max(1, count);
-	}
-
-	private static double wrapAngle(double angle) {
-		while (angle > Math.PI) {
-			angle -= Math.PI * 2.0;
-		}
-		while (angle < -Math.PI) {
-			angle += Math.PI * 2.0;
-		}
-		return angle;
 	}
 }

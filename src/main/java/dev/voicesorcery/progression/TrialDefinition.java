@@ -6,7 +6,11 @@ import dev.voicesorcery.word.WordRegistry;
 
 import net.minecraft.resources.Identifier;
 
-/** The ten server-observed trial events listed in section 6.8 of the plan. */
+/**
+ * Server-observed trial events. v0.1.4 events are appended after the v0.1.3
+ * definitions so existing pages keep the same eligible order and deterministic
+ * selections.
+ */
 public enum TrialDefinition {
 	AFFECT_HOSTILE("affect_hostile", true),
 	KILL_HOSTILE("kill_hostile", false),
@@ -19,7 +23,10 @@ public enum TrialDefinition {
 	KNOCKBACK_HOSTILE("knockback_hostile", true),
 	WARD_BLOCK("ward_block", true),
 	SHOCK_HOSTILE("shock_hostile", true),
-	BLEED_HOSTILE("bleed_hostile", true);
+	BLEED_HOSTILE("bleed_hostile", true),
+	BEAM_HOSTILE("beam_hostile", true),
+	CONE_HOSTILE("cone_hostile", true),
+	QUAKE_HOSTILE("quake_hostile", true);
 
 	private final Identifier id;
 	private final boolean averageCompletable;
@@ -51,28 +58,40 @@ public enum TrialDefinition {
 		boolean flick = WordRegistry.FLICK.equals(form);
 		boolean ward = WordRegistry.WARD.equals(form);
 		boolean blink = WordRegistry.BLINK.equals(form);
+		boolean beam = WordRegistry.BEAM.equals(form);
+		boolean cone = WordRegistry.CONE.equals(form);
 		boolean ember = WordRegistry.EMBER.equals(effect);
 		boolean gale = WordRegistry.GALE.equals(effect);
 		boolean rime = WordRegistry.RIME.equals(effect);
 		boolean shock = WordRegistry.SHOCK.equals(effect);
 		boolean rend = WordRegistry.REND.equals(effect);
+		boolean quake = WordRegistry.QUAKE.equals(effect);
 		boolean split = blueprint.modifiers().contains(WordRegistry.SPLIT);
+		boolean deliveryModifier = blueprint.modifiers().contains(WordRegistry.CHAIN)
+				|| blueprint.modifiers().contains(WordRegistry.PIERCE)
+				|| blueprint.modifiers().contains(WordRegistry.DETONATE);
 
 		return switch (this) {
 			case AFFECT_HOSTILE -> true;
-			case KILL_HOSTILE -> ember || rime || shock || rend;
-			case LONG_RANGE_AFFECT -> flick;
+			case KILL_HOSTILE -> ember || rime || shock || rend || quake;
+			case LONG_RANGE_AFFECT -> flick || beam;
 			case AFFECT_TWO_IN_ONE_CAST ->
 					(flick && split)
-							|| ((flick || blink) && blueprint.sizeLevel() >= 1);
+							|| ((flick || blink) && blueprint.sizeLevel() >= 1)
+							|| cone
+							|| quake
+							|| deliveryModifier;
 			case CAST_LOW_HEALTH -> true;
 			case CAST_IN_NEW_BIOME -> true;
 			case IGNITE_HOSTILE -> ember;
 			case SLOW_HOSTILE -> rime;
-			case KNOCKBACK_HOSTILE -> gale;
+			case KNOCKBACK_HOSTILE -> gale || quake;
 			case WARD_BLOCK -> ward;
 			case SHOCK_HOSTILE -> shock;
 			case BLEED_HOSTILE -> rend;
+			case BEAM_HOSTILE -> beam;
+			case CONE_HOSTILE -> cone;
+			case QUAKE_HOSTILE -> quake;
 		};
 	}
 

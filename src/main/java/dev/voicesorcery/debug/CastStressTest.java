@@ -174,6 +174,7 @@ public final class CastStressTest {
 		int maxActualProjectiles;
 		int maxMobs;
 		int maxActiveStatuses;
+		int maxPendingPulses;
 		int entityScanCounter;
 		boolean negativeAetherSeen;
 
@@ -284,7 +285,18 @@ public final class CastStressTest {
 					Blueprint.forged(WordRegistry.FLICK, WordRegistry.SHOCK, List.of(), 0, 0)
 							.withMutation(MutationRegistry.SHOCK_CHAIN),
 					Blueprint.forged(WordRegistry.FLICK, WordRegistry.REND, List.of(), 0, 0)
-							.withMutation(MutationRegistry.SUNDER)
+							.withMutation(MutationRegistry.SUNDER),
+					Blueprint.forged(WordRegistry.BEAM, WordRegistry.QUAKE)
+							.withMutation(MutationRegistry.AFTERSHOCK),
+					Blueprint.forged(WordRegistry.CONE, WordRegistry.EMBER, List.of(WordRegistry.CHAIN), 0, 0),
+					Blueprint.forged(WordRegistry.BEAM, WordRegistry.EMBER,
+							List.of(WordRegistry.PIERCE, WordRegistry.DETONATE), 0, 0),
+					Blueprint.forged(WordRegistry.FLICK, WordRegistry.EMBER,
+							List.of(WordRegistry.PIERCE, WordRegistry.CHAIN), 0, 0),
+					Blueprint.forged(WordRegistry.BEAM, WordRegistry.REND, List.of(WordRegistry.CHAIN), 0, 0),
+					Blueprint.forged(WordRegistry.CONE, WordRegistry.QUAKE)
+							.withMutation(MutationRegistry.FAULT_LINE),
+					Blueprint.forged(WordRegistry.BEAM, WordRegistry.QUAKE, List.of(WordRegistry.PIERCE), 0, 0)
 			);
 		}
 
@@ -379,6 +391,7 @@ public final class CastStressTest {
 			int sessions = service.activeSessionCount();
 			maxSessions = Math.max(maxSessions, sessions);
 			maxActiveStatuses = Math.max(maxActiveStatuses, service.statuses().activeStatusCount());
+			maxPendingPulses = Math.max(maxPendingPulses, service.pendingPulseCount());
 			int tracked = 0;
 			for (CasterState state : casters) {
 				tracked += service.liveProjectileCount(state.player.getUUID());
@@ -408,6 +421,7 @@ public final class CastStressTest {
 			int sessions = service.activeSessionCount();
 			maxSessions = Math.max(maxSessions, sessions);
 			maxActiveStatuses = Math.max(maxActiveStatuses, service.statuses().activeStatusCount());
+			maxPendingPulses = Math.max(maxPendingPulses, service.pendingPulseCount());
 			int tracked = 0;
 			for (CasterState state : casters) {
 				tracked += service.liveProjectileCount(state.player.getUUID());
@@ -469,6 +483,18 @@ public final class CastStressTest {
 				failures.add("max active statuses " + maxActiveStatuses + " exceeded cap "
 						+ config.caps.maxActiveStatuses);
 			}
+			int pendingPulsesLeft = service.pendingPulseCount();
+			if (pendingPulsesLeft == 0) {
+				checks++;
+			} else {
+				failures.add("pending pulses leaked=" + pendingPulsesLeft);
+			}
+			if (maxPendingPulses <= config.caps.maxPendingAftershocks) {
+				checks++;
+			} else {
+				failures.add("max pending pulses " + maxPendingPulses + " exceeded cap "
+						+ config.caps.maxPendingAftershocks);
+			}
 			int projectileCap = config.caps.maxProjectilesPerCaster;
 			if (maxSessions <= casterCount) {
 				checks++;
@@ -516,11 +542,11 @@ public final class CastStressTest {
 			String metrics = String.format(Locale.ROOT,
 					"casters=%d seconds=%d castsCompleted=%d castsCancelled=%d castsRejected=%d "
 							+ "projectilesSpawned=%d splitChildren=%d maxSessions=%d maxTrackedProjectiles=%d "
-							+ "maxActualProjectiles=%d maxMobs=%d maxActiveStatuses=%d mobRespawns=%d "
+							+ "maxActualProjectiles=%d maxMobs=%d maxActiveStatuses=%d maxPendingPulses=%d mobRespawns=%d "
 							+ "avgTickMs=%.2f earlyAvgMs=%.2f lateAvgMs=%.2f maxTickMs=%.2f",
 					casterCount, seconds, stats.castsCompleted(), stats.castsCancelled(), stats.castsRejected(),
 					stats.projectilesSpawned(), stats.splitChildrenSpawned(), maxSessions, maxTrackedProjectiles,
-					maxActualProjectiles, maxMobs, maxActiveStatuses, totalMobRespawns(),
+					maxActualProjectiles, maxMobs, maxActiveStatuses, maxPendingPulses, totalMobRespawns(),
 					avgTick, earlyAvg, lateAvg, maxTick);
 			cleanup();
 			if (!failures.isEmpty()) {
@@ -599,6 +625,7 @@ public final class CastStressTest {
 				service.wards().clear();
 				service.scheduler().clear();
 				service.statuses().clear();
+				service.pendingPulses().clear();
 			}
 			for (CasterState state : casters) {
 				if (state.player != null) {

@@ -1,0 +1,67 @@
+package dev.voicesorcery.spell.modifiers;
+
+import dev.voicesorcery.config.ServerConfig;
+import dev.voicesorcery.spell.EffectApplier;
+import dev.voicesorcery.spell.SpellContext;
+import dev.voicesorcery.spell.SpellFeedback;
+import dev.voicesorcery.word.WordRegistry;
+
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
+
+/**
+ * General Detonate Modifier: an impact area burst using the shared additive
+ * area-radius formula (size + Flare + Detonate + Quake base, capped by
+ * {@code spells.maxAreaRadius}). Initial hit targets are excluded through the
+ * per-cast {@link dev.voicesorcery.spell.CastHits} guard and bursts are capped
+ * by {@code caps.maxDetonateTargets}. Quake pages have no second burst;
+ * Detonate adds its radius bonus to the single Quake pulse instead.
+ */
+public final class DetonateModifier {
+	private DetonateModifier() {
+	}
+
+	/** Effective detonation/pulse target cap after the hard ceiling. */
+	public static int maxTargets(ServerConfig config) {
+		if (config == null || config.caps == null) {
+			return 1;
+		}
+		int configured = config.caps.maxDetonateTargets;
+		return Math.max(1, Math.min(ServerConfig.HARD_MAX_DETONATE_TARGETS, configured));
+	}
+
+	/**
+	 * Applies one Form-level area burst for a non-Quake Effect. When
+	 * {@code allowSizeRadius} is false (Ward), only the Detonate modifier
+	 * enables the burst; old non-Detonate Ward behavior stays unchanged.
+	 * Quake pulses are handled separately and never run a second burst here.
+	 */
+	public static int applyImpactBurst(
+			SpellContext context,
+			Vec3 center,
+			@Nullable LivingEntity directHit,
+			boolean allowSizeRadius
+	) {
+		if (context == null || context.effectId() == null || center == null) {
+			return 0;
+		}
+		if (WordRegistry.QUAKE.equals(context.effectId())) {
+			return 0;
+		}
+		boolean detonate = context.hasModifier(WordRegistry.DETONATE);
+		if (!detonate && !allowSizeRadius) {
+			return 0;
+		}
+		double radius = EffectApplier.areaRadius(context);
+		if (radius <= 0.0) {
+			return 0;
+		}
+		int targetCap = detonate ? maxTargets(context.config()) : 0;
+		int applied = EffectApplier.applyArea(context, center, radius, directHit, true, targetCap);
+		if (detonate) {
+			SpellFeedback.send(context.level(), center, "modifier_detonate", context.effectId());
+		}
+		return applied;
+	}
+}

@@ -24,13 +24,13 @@ class SpellPowerTest {
 		SpellPower apprentice = SpellPower.of(basic, WandTier.APPRENTICE, balance);
 		assertEquals(WandTier.APPRENTICE, apprentice.tier());
 		assertEquals(0, apprentice.focusPoints());
-		assertEquals(0.875, apprentice.damage(), EPSILON);
+		assertEquals(1.00, apprentice.damage(), EPSILON);
 		assertEquals(1.00, apprentice.control(), EPSILON);
 
 		SpellPower adept = SpellPower.of(basic, WandTier.ADEPT, balance);
 		assertEquals(WandTier.ADEPT, adept.tier());
 		assertEquals(0, adept.focusPoints());
-		assertEquals(2.00, adept.damage(), EPSILON);
+		assertEquals(1.00, adept.damage(), EPSILON);
 		assertEquals(1.50, adept.control(), EPSILON);
 	}
 
@@ -52,11 +52,12 @@ class SpellPowerTest {
 		Blueprint focused = sizeTwo.withMutation(MutationRegistry.FLARE).withAddedModifier(WordRegistry.SPLIT);
 		assertEquals(4, SpellPower.focusPoints(focused, balance));
 
-		// Cinder + size 2 is the documented 3-focus Apprentice build.
+		// Cinder + size 2 is the documented 3-focus Apprentice build. Focus
+		// scales control only under the default flat 1.0x damage multiplier.
 		SpellPower cinderSizeTwo = SpellPower.of(
 				sizeTwo.withMutation(MutationRegistry.CINDER), WandTier.APPRENTICE, balance);
 		assertEquals(3, cinderSizeTwo.focusPoints());
-		assertEquals(1.79375, cinderSizeTwo.damage(), EPSILON);
+		assertEquals(1.00, cinderSizeTwo.damage(), EPSILON);
 		assertEquals(1.30, cinderSizeTwo.control(), EPSILON);
 	}
 
@@ -101,13 +102,13 @@ class SpellPowerTest {
 				.withAddedModifier(WordRegistry.SPLIT);
 		SpellPower parent = SpellPower.of(focused, WandTier.ADEPT, balance);
 		assertEquals(4, parent.focusPoints());
-		assertEquals(4.80, parent.damage(), EPSILON);
+		assertEquals(1.00, parent.damage(), EPSILON);
 		assertEquals(2.10, parent.control(), EPSILON);
 
 		SpellPower child = parent.scale(0.6); // matches the default spells.splitChildPotency
 		assertEquals(WandTier.ADEPT, child.tier());
 		assertEquals(4, child.focusPoints());
-		assertEquals(2.88, child.damage(), EPSILON);
+		assertEquals(0.60, child.damage(), EPSILON);
 		assertEquals(1.26, child.control(), EPSILON);
 		assertNotEquals(parent.damage() * 0.36, child.damage(), EPSILON);
 		assertEquals(0.0, parent.scale(0.0).damage(), EPSILON);
@@ -115,7 +116,7 @@ class SpellPowerTest {
 	}
 
 	@Test
-	void apprenticeAndAdeptOrderingHoldsForEveryPage() {
+	void defaultDamageStaysFlatWhileControlScalesWithTierAndFocus() {
 		BalanceDefaults balance = BalanceDefaults.defaults();
 		List<Blueprint> pages = List.of(
 				Blueprint.forged(WordRegistry.FLICK, WordRegistry.EMBER),
@@ -128,7 +129,8 @@ class SpellPowerTest {
 		for (Blueprint page : pages) {
 			SpellPower apprentice = SpellPower.of(page, WandTier.APPRENTICE, balance);
 			SpellPower adept = SpellPower.of(page, WandTier.ADEPT, balance);
-			assertTrue(adept.damage() > apprentice.damage(), "Adept damage should exceed Apprentice for " + page);
+			assertEquals(1.00, apprentice.damage(), EPSILON, "Apprentice damage should stay flat for " + page);
+			assertEquals(1.00, adept.damage(), EPSILON, "Adept damage should stay flat for " + page);
 			assertTrue(adept.control() > apprentice.control(), "Adept control should exceed Apprentice for " + page);
 		}
 	}

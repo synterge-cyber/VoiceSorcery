@@ -266,7 +266,7 @@ public final class ProgressionService {
 		ServerConfig config = VoiceSorcery.serverConfig();
 		BalanceDefaults balance = config.toBalanceDefaults();
 		WandTier tier = heldTierOrApprentice(player);
-		BlueprintValidator.Result validation = new BlueprintValidator(balance).validate(
+		BlueprintValidator.Result validation = new BlueprintValidator(balance, config.caps.maxModifiersPerBlueprint).validate(
 				draft,
 				BlueprintValidator.ValidationContext.forPlayer(progress.knownWords(), tier)
 		);
@@ -324,7 +324,7 @@ public final class ProgressionService {
 		ServerConfig config = VoiceSorcery.serverConfig();
 		BalanceDefaults balance = config.toBalanceDefaults();
 		WandTier tier = heldTierOrApprentice(player);
-		BlueprintValidator.Result validation = new BlueprintValidator(balance).validate(
+		BlueprintValidator.Result validation = new BlueprintValidator(balance, config.caps.maxModifiersPerBlueprint).validate(
 				entry.blueprint(),
 				BlueprintValidator.ValidationContext.forPlayer(progress.knownWords(), tier)
 		);
@@ -502,8 +502,9 @@ public final class ProgressionService {
 		if (progress.isBlocked()) {
 			return null;
 		}
-		BalanceDefaults balance = VoiceSorcery.serverConfig().toBalanceDefaults();
-		BlueprintValidator validator = new BlueprintValidator(balance);
+		ServerConfig serverConfig = VoiceSorcery.serverConfig();
+		BalanceDefaults balance = serverConfig.toBalanceDefaults();
+		BlueprintValidator validator = new BlueprintValidator(balance, serverConfig.caps.maxModifiersPerBlueprint);
 		BlueprintValidator.Result result = cantrip
 				? validator.validateCantrip(blueprint)
 				: validator.validate(blueprint, BlueprintValidator.ValidationContext.allWords(null));

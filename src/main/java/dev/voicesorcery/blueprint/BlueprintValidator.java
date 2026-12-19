@@ -9,6 +9,7 @@ import java.util.Set;
 
 import dev.voicesorcery.balance.BalanceDefaults;
 import dev.voicesorcery.balance.WandTier;
+import dev.voicesorcery.config.ServerConfig;
 import dev.voicesorcery.progression.MutationRegistry;
 import dev.voicesorcery.word.EffectWord;
 import dev.voicesorcery.word.FormWord;
@@ -25,13 +26,19 @@ import net.minecraft.resources.Identifier;
  */
 public final class BlueprintValidator {
 	private final BalanceDefaults balance;
+	private final int maxModifiers;
 
 	public BlueprintValidator() {
-		this(BalanceDefaults.defaults());
+		this(BalanceDefaults.defaults(), ServerConfig.HARD_MAX_MODIFIERS_PER_BLUEPRINT);
 	}
 
 	public BlueprintValidator(BalanceDefaults balance) {
+		this(balance, ServerConfig.HARD_MAX_MODIFIERS_PER_BLUEPRINT);
+	}
+
+	public BlueprintValidator(BalanceDefaults balance, int maxModifiers) {
 		this.balance = Objects.requireNonNull(balance, "balance");
+		this.maxModifiers = Math.max(0, Math.min(ServerConfig.HARD_MAX_MODIFIERS_PER_BLUEPRINT, maxModifiers));
 	}
 
 	/**
@@ -102,6 +109,10 @@ public final class BlueprintValidator {
 				&& formWord != null
 				&& formWord.supportsEffectless();
 		List<ModifierWord> modifierWords = resolveModifiers(draft, formWord, errors);
+		if (draft.modifiers().size() > maxModifiers) {
+			add(errors, BlueprintError.MODIFIER_LIMIT_EXCEEDED,
+					"modifiers=" + draft.modifiers().size() + ",cap=" + maxModifiers);
+		}
 
 		boolean rangeValid = validateRange(draft, formWord, errors);
 		boolean sizeValid = validateSize(draft, effectWord, errors);
@@ -121,6 +132,7 @@ public final class BlueprintValidator {
 		}
 
 		MutationRegistry.Definition mutation = resolveMutation(draft, effectWord, errors);
+		validateConflicts(draft, modifierWords, mutation, errors);
 
 		Integer weight = null;
 		boolean modifiersResolvable = modifierWords.size() == draft.modifiers().size()
@@ -249,11 +261,56 @@ public final class BlueprintValidator {
 				continue;
 			}
 			result.add(modifier);
-			if (formWord != null && !modifier.supportsForm(formWord.id())) {
+			if (formWord != null && !formWord.supportsModifier(modifier.id())) {
 				add(errors, BlueprintError.INCOMPATIBLE_MODIFIER, modifierId + " cannot attach to " + formWord.id());
 			}
 		}
 		return result;
+	}
+
+	private static void validateConflicts(
+			Blueprint draft,
+			List<ModifierWord> modifierWords,
+			MutationRegistry.Definition mutation,
+			List<Error> errors
+	) {
+		for (int i = 0; i < modifierWords.size(); i++) {
+			ModifierWord first = modifierWords.get(i);
+			for (int j = i + 1; j < modifierWords.size(); j++) {
+				ModifierWord second = modifierWords.get(j);
+				if (modifiersConflict(first.id(), second.id())) {
+					add(errors, BlueprintError.MODIFIER_CONFLICT,
+							first.id() + " conflicts with " + second.id());
+				}
+			}
+		}
+		if (mutation != null
+				&& MutationRegistry.SHOCK_CHAIN.equals(mutation.id())
+				&& containsModifier(modifierWords, WordRegistry.CHAIN)) {
+			add(errors, BlueprintError.MODIFIER_CONFLICT,
+					MutationRegistry.SHOCK_CHAIN + " conflicts with " + WordRegistry.CHAIN);
+		}
+	}
+
+	/** Split conflicts with the three v0.1.4 delivery modifiers. */
+	private static boolean modifiersConflict(Identifier first, Identifier second) {
+		return (WordRegistry.SPLIT.equals(first) && isSplitConflict(second))
+				|| (WordRegistry.SPLIT.equals(second) && isSplitConflict(first));
+	}
+
+	private static boolean isSplitConflict(Identifier modifierId) {
+		return WordRegistry.PIERCE.equals(modifierId)
+				|| WordRegistry.CHAIN.equals(modifierId)
+				|| WordRegistry.DETONATE.equals(modifierId);
+	}
+
+	private static boolean containsModifier(List<ModifierWord> modifierWords, Identifier modifierId) {
+		for (ModifierWord modifier : modifierWords) {
+			if (modifier.id().equals(modifierId)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private boolean validateRange(Blueprint draft, FormWord formWord, List<Error> errors) {

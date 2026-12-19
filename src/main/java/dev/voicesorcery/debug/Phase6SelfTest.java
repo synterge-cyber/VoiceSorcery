@@ -36,6 +36,7 @@ import dev.voicesorcery.spell.FlickProjectile;
 import dev.voicesorcery.spell.SpellTargeting;
 import dev.voicesorcery.spell.WardManager;
 import dev.voicesorcery.spell.effects.EmberEffect;
+import dev.voicesorcery.spell.effects.QuakeEffect;
 import dev.voicesorcery.spell.effects.RendEffect;
 import dev.voicesorcery.spell.effects.RimeEffect;
 import dev.voicesorcery.spell.effects.ShockEffect;
@@ -120,16 +121,16 @@ public final class Phase6SelfTest {
 		runner.add(new ScalingChecksStep());
 		for (String mode : MODES) {
 			for (Identifier effect : List.of(WordRegistry.EMBER, WordRegistry.GALE, WordRegistry.RIME,
-					WordRegistry.SHOCK, WordRegistry.REND)) {
+					WordRegistry.SHOCK, WordRegistry.REND, WordRegistry.QUAKE)) {
 				runner.add(new MatrixStep(mode, FormKind.FLICK, effect, false));
 			}
 			runner.add(new MatrixStep(mode, FormKind.FLICK, WordRegistry.EMBER, true));
 			for (Identifier effect : List.of(WordRegistry.EMBER, WordRegistry.GALE, WordRegistry.RIME,
-					WordRegistry.SHOCK, WordRegistry.REND)) {
+					WordRegistry.SHOCK, WordRegistry.REND, WordRegistry.QUAKE)) {
 				runner.add(new MatrixStep(mode, FormKind.WARD, effect, false));
 			}
 			for (Identifier effect : List.of(WordRegistry.EMBER, WordRegistry.GALE, WordRegistry.RIME,
-					WordRegistry.SHOCK, WordRegistry.REND)) {
+					WordRegistry.SHOCK, WordRegistry.REND, WordRegistry.QUAKE)) {
 				runner.add(new MatrixStep(mode, FormKind.BLINK, effect, false));
 			}
 		}
@@ -805,9 +806,10 @@ public final class Phase6SelfTest {
 	}
 
 	/**
-	 * Explicit tier/focus scaling checks: Ember damage across Apprentice and
-	 * Adept on the same focused page, bounded stronger Adept/focus Gale
-	 * displacement, longer Adept/focus Rime slow, and scaled Ward absorption.
+	 * Explicit tier/focus checks: flat Ember direct damage with higher
+	 * Adept/focus burn control on the same focused page, bounded stronger
+	 * Adept/focus Gale displacement, longer Adept/focus Rime slow, and scaled
+	 * Ward absorption.
 	 */
 	private static final class ScalingChecksStep implements Step {
 		private static final Vec3 TARGET_POS = new Vec3(100.5, 150.0, 96.5);
@@ -824,11 +826,13 @@ public final class Phase6SelfTest {
 		private long beginTick;
 		private long phaseStart;
 		private double expectedDamage;
+		private double basicEmberControl;
+		private int basicEmberFireTicks;
 		private double basicRimeDuration;
 
 		@Override
 		public String name() {
-			return "tier-focus-damage-duration-absorption-gale-scaling";
+			return "tier-focus-flat-damage-control-duration-absorption-gale-scaling";
 		}
 
 		@Override
@@ -954,7 +958,7 @@ public final class Phase6SelfTest {
 			boolean finished = false;
 			switch (index) {
 				case 0, 1 -> {
-					if (target.getHealth() >= EMBER_TARGET_HEALTH - 5.0f) {
+					if (target.getHealth() >= EMBER_TARGET_HEALTH - 0.5f) {
 						if (now - phaseStart > 80) {
 							throw new IllegalStateException("Ember scaling impact not observed for case " + index);
 						}
@@ -972,9 +976,16 @@ public final class Phase6SelfTest {
 								+ ": got " + remaining + " expected ~" + expectedFire);
 					}
 					emberDamage[index] = dealt;
-					if (index == 1 && emberDamage[1] <= emberDamage[0]) {
-						throw new IllegalStateException("Adept focused Ember did not beat Apprentice: "
-								+ emberDamage[1] + " vs " + emberDamage[0]);
+					if (index == 0) {
+						basicEmberControl = power.control();
+						basicEmberFireTicks = expectedFire;
+					} else if (Math.abs(emberDamage[1] - emberDamage[0]) > 0.05
+							|| !(power.control() > basicEmberControl)
+							|| !(expectedFire > basicEmberFireTicks)) {
+						throw new IllegalStateException("Adept focused Ember should keep flat direct damage "
+								+ "while raising control/burn: damage " + emberDamage[1] + " vs " + emberDamage[0]
+								+ ", control " + power.control() + " vs " + basicEmberControl
+								+ ", fire " + expectedFire + " vs " + basicEmberFireTicks);
 					}
 					finished = true;
 				}
@@ -1131,8 +1142,9 @@ public final class Phase6SelfTest {
 			}
 			runner.clearScenarioEntities();
 			runner.resetCaster();
-			if (form == FormKind.BLINK && WordRegistry.SHOCK.equals(effect)) {
-				// Blink 3 + Shock 3 + size 1 = 7 Weight, which needs the Adept cap.
+			if (form == FormKind.BLINK && (WordRegistry.SHOCK.equals(effect)
+					|| WordRegistry.QUAKE.equals(effect))) {
+				// Blink 3 + Shock/Quake 3 + size 1 = 7 Weight, which needs the Adept cap.
 				runner.caster.setItemSlot(EquipmentSlot.MAINHAND, ModItems.adeptWand());
 			}
 			casterStart = runner.caster.position();
@@ -1349,10 +1361,14 @@ public final class Phase6SelfTest {
 		double rendDirect = WordRegistry.REND.equals(effect)
 				? RendEffect.directDamage(config.spells, power, pve)
 				: 0.0;
+		double quakeDirect = WordRegistry.QUAKE.equals(effect)
+				? QuakeEffect.directDamage(config.spells, power, pve)
+				: 0.0;
 		if (!isGale) {
 			double expectedDirect = ember != null ? ember.directDamage()
 					: rime != null ? rime.damage()
-					: shock != null ? shock.damage() : rendDirect;
+					: shock != null ? shock.damage()
+					: WordRegistry.QUAKE.equals(effect) ? quakeDirect : rendDirect;
 			float maxHealth = Math.max(0.0f, 20.0f - (float) expectedDirect) + 0.05f;
 			if (target.getHealth() > maxHealth || target.getHealth() >= 20.0f) {
 				return false;

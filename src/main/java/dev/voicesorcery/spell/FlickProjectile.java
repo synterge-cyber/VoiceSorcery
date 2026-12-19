@@ -1,8 +1,10 @@
 package dev.voicesorcery.spell;
 
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import dev.voicesorcery.VoiceSorcery;
@@ -11,6 +13,9 @@ import dev.voicesorcery.blueprint.Blueprint;
 import dev.voicesorcery.config.ServerConfig;
 import dev.voicesorcery.registry.ModEntities;
 import dev.voicesorcery.registry.ModItems;
+import dev.voicesorcery.spell.modifiers.ChainModifier;
+import dev.voicesorcery.spell.modifiers.DetonateModifier;
+import dev.voicesorcery.spell.modifiers.PierceModifier;
 import dev.voicesorcery.spell.modifiers.SplitModifier;
 import dev.voicesorcery.word.WordRegistry;
 
@@ -39,8 +44,14 @@ import org.jetbrains.annotations.Nullable;
  * {@code caps.maxCandidateEntitiesPerHit} nearby entities per tick, stops on
  * blocks, never changes blocks, and applies its Effect through the central
  * {@link EffectApplier}. Split children have {@code canSplit = false}.
+ *
+ * <p>With the Pierce Modifier, the projectile tracks pierced entity UUIDs,
+ * applies later hits at per-index falloff, and continues until its target cap,
+ * a block hit, or lifetime expiry before running the one normal impact
+ * finalize (area/detonation/Quake pulse and Chain Modifier).</p>
  */
 public final class FlickProjectile extends SpellProjectile implements ItemSupplier {
+	private static final double EPSILON = 1.0E-9;
 	private Blueprint blueprint;
 	private SpellPower power;
 	private boolean canSplit;
@@ -50,6 +61,10 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 	private @Nullable UUID pageId;
 	private @Nullable UUID castId;
 	private boolean countedProjectile;
+	private final CastHits hitGuard = new CastHits();
+	private final Set<UUID> piercedIds = new LinkedHashSet<>();
+	private @Nullable LivingEntity piercingOrigin;
+	private int piercedHits;
 
 	/** EntityType factory constructor (also used on the client). */
 	public FlickProjectile(EntityType<? extends FlickProjectile> type, Level level) {
@@ -162,7 +177,14 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 		if (!(level() instanceof ServerLevel serverLevel)) {
 			return;
 		}
+		boolean piercing = PierceModifier.isActive(blueprint);
 		if (++ageTicks > lifetimeTicks) {
+			if (piercing) {
+				ServerPlayer caster = resolveServerCaster();
+				if (caster != null) {
+					finalizePiercing(serverLevel, caster, position(), currentDirection(caster));
+				}
+			}
 			discard();
 			return;
 		}
@@ -203,6 +225,9 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 			if (!(entity instanceof LivingEntity living)) {
 				return false;
 			}
+			if (piercing && piercedIds.contains(living.getUUID())) {
+				return false;
+			}
 			return living != getOwner()
 					&& !living.isRemoved()
 					&& living.isAlive()
@@ -211,12 +236,23 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 
 		EntityHitResult entityHit = null;
 		double bestDistanceSq = nearestDistanceSq;
+		UUID bestId = null;
 		for (Entity entity : candidates) {
 			Optional<Vec3> hit = entity.getBoundingBox().inflate(0.3).clip(start, end);
 			if (hit.isPresent()) {
 				double distanceSq = start.distanceToSqr(hit.get());
-				if (distanceSq <= bestDistanceSq) {
+				boolean better;
+				if (piercing) {
+					better = distanceSq < bestDistanceSq - EPSILON
+							|| (Math.abs(distanceSq - bestDistanceSq) <= EPSILON
+									&& distanceSq <= nearestDistanceSq + EPSILON
+									&& (bestId == null || entity.getUUID().compareTo(bestId) < 0));
+				} else {
+					better = distanceSq <= bestDistanceSq;
+				}
+				if (better) {
 					bestDistanceSq = distanceSq;
+					bestId = entity.getUUID();
 					entityHit = new EntityHitResult(entity, hit.get());
 				}
 			}
@@ -225,13 +261,111 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 		if (entityHit != null) {
 			Vec3 impact = entityHit.getLocation();
 			setPos(impact);
-			impact(serverLevel, caster, entityHit.getEntity(), impact);
+			if (piercing) {
+				handlePiercingHit(serverLevel, caster, entityHit.getEntity(), impact);
+			} else {
+				impact(serverLevel, caster, entityHit.getEntity(), impact);
+			}
 		} else if (blockHit.getType() != HitResult.Type.MISS) {
 			Vec3 impact = blockHit.getLocation();
 			setPos(impact);
-			impact(serverLevel, caster, null, impact);
+			if (piercing) {
+				finalizePiercing(serverLevel, caster, impact, currentDirection(caster));
+				discard();
+			} else {
+				impact(serverLevel, caster, null, impact);
+			}
 		} else {
 			setPos(end);
+		}
+	}
+
+	private Vec3 currentDirection(ServerPlayer caster) {
+		Vec3 movement = getDeltaMovement();
+		Vec3 direction = movement.lengthSqr() > 1.0E-8 ? movement.normalize() : caster.getLookAngle().normalize();
+		if (direction.lengthSqr() < 1.0E-8) {
+			direction = new Vec3(0.0, 0.0, 1.0);
+		}
+		return direction;
+	}
+
+	private SpellContext buildContext(ServerLevel serverLevel, ServerPlayer caster, Vec3 impactPosition, Vec3 direction) {
+		ServerConfig config = VoiceSorcery.serverConfig();
+		return new SpellContext(
+				serverLevel,
+				caster,
+				blueprint,
+				config.toBalanceDefaults(),
+				config,
+				impactPosition,
+				direction,
+				power,
+				pageId,
+				castId,
+				hitGuard
+		);
+	}
+
+	private void handlePiercingHit(
+			ServerLevel serverLevel,
+			ServerPlayer caster,
+			Entity directHit,
+			Vec3 impactPosition
+	) {
+		if (!(directHit instanceof LivingEntity living)) {
+			finalizePiercing(serverLevel, caster, impactPosition, currentDirection(caster));
+			discard();
+			return;
+		}
+		if (blueprint == null) {
+			discard();
+			return;
+		}
+		ServerConfig config = VoiceSorcery.serverConfig();
+		int index = piercedHits;
+		SpellContext context = buildContext(serverLevel, caster, impactPosition, currentDirection(caster));
+		if (!blueprint.isCantrip() && blueprint.effect() != null) {
+			double potency = index == 0 ? 1.0 : PierceModifier.potency(config, index);
+			EffectApplier.applyTo(context, living, index == 0, power.scale(potency));
+		}
+		piercedIds.add(living.getUUID());
+		piercedHits++;
+		if (index == 0) {
+			piercingOrigin = living;
+		}
+		SpellFeedback.send(serverLevel, impactPosition, "impact", blueprint.effect());
+		if (piercedHits >= PierceModifier.maxTargets(config)) {
+			finalizePiercing(serverLevel, caster, impactPosition, currentDirection(caster));
+			discard();
+		} else {
+			setPos(impactPosition);
+		}
+	}
+
+	/** Runs the one normal impact finalize after Flick's Pierce hits stop. */
+	private void finalizePiercing(ServerLevel serverLevel, ServerPlayer caster, Vec3 impactPosition, Vec3 direction) {
+		if (blueprint == null) {
+			return;
+		}
+		if (piercedHits == 0) {
+			SpellFeedback.send(serverLevel, impactPosition, "impact",
+					blueprint.isCantrip() ? null : blueprint.effect());
+		}
+		if (blueprint.isCantrip() || blueprint.effect() == null) {
+			return;
+		}
+		SpellContext context = buildContext(serverLevel, caster, impactPosition, direction);
+		if (WordRegistry.QUAKE.equals(blueprint.effect())) {
+			EffectApplier.triggerQuakePulse(context, impactPosition, direction);
+		} else {
+			DetonateModifier.applyImpactBurst(context, impactPosition, null, true);
+		}
+		if (piercingOrigin != null) {
+			ChainModifier.apply(context, piercingOrigin);
+		}
+		if (canSplit && SplitModifier.shouldSplit(blueprint)) {
+			SplitModifier.spawnChildren(serverLevel, caster, blueprint, impactPosition,
+					getDeltaMovement(), power, pageId, castId);
 		}
 	}
 
@@ -266,7 +400,8 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 				direction,
 				storedPower,
 				storedPageId,
-				storedCastId
+				storedCastId,
+				hitGuard
 		);
 		if (storedBlueprint.isCantrip()) {
 			if (directHit instanceof LivingEntity living) {
@@ -274,19 +409,23 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 			}
 		} else if (storedBlueprint.effect() != null) {
 			if (directHit instanceof LivingEntity living) {
+				context.hits().reserve(living.getUUID());
 				EffectApplier.applyTo(context, living, true);
 			}
-			double radius = EffectApplier.areaRadius(context);
-			if (radius > 0.0) {
+			if (WordRegistry.QUAKE.equals(storedBlueprint.effect())) {
+				EffectApplier.triggerQuakePulse(context, impactPosition, direction);
+			} else {
 				LivingEntity exclude = directHit instanceof LivingEntity living ? living : null;
-				EffectApplier.applyArea(context, impactPosition, radius, exclude, true);
+				DetonateModifier.applyImpactBurst(context, impactPosition, exclude, true);
+			}
+			if (directHit instanceof LivingEntity living) {
+				ChainModifier.apply(context, living);
 			}
 		}
 
-		if (storedCanSplit
-				&& WordRegistry.FLICK.equals(storedBlueprint.form())
-				&& storedBlueprint.modifiers().contains(WordRegistry.SPLIT)) {
-			SplitModifier.spawnChildren(serverLevel, caster, storedBlueprint, impactPosition, movement, storedPower, storedPageId, storedCastId);
+		if (storedCanSplit && SplitModifier.shouldSplit(storedBlueprint)) {
+			SplitModifier.spawnChildren(serverLevel, caster, storedBlueprint, impactPosition, movement,
+					storedPower, storedPageId, storedCastId);
 		}
 	}
 

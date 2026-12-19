@@ -29,17 +29,17 @@ final class RendEffectTest {
 		SpellPower apprentice = SpellPower.of(rend, WandTier.APPRENTICE, balance);
 		SpellPower adept = SpellPower.of(rend, WandTier.ADEPT, balance);
 
-		assertEquals(5.0 * 0.875, RendEffect.directDamage(spells, apprentice, PVE), EPSILON);
-		assertEquals(5.0 * 2.0, RendEffect.directDamage(spells, adept, PVE), EPSILON);
-		assertEquals(0.75 * 0.875, RendEffect.bleedDamagePerStack(spells, apprentice, PVE, false), EPSILON);
-		assertEquals(0.75 * 1.5 * 0.875,
+		assertEquals(5.0, RendEffect.directDamage(spells, apprentice, PVE), EPSILON);
+		assertEquals(5.0, RendEffect.directDamage(spells, adept, PVE), EPSILON);
+		assertEquals(0.75, RendEffect.bleedDamagePerStack(spells, apprentice, PVE, false), EPSILON);
+		assertEquals(0.75 * 1.5,
 				RendEffect.bleedDamagePerStack(spells, apprentice, PVE, true), EPSILON);
 		assertEquals(100, RendEffect.bleedDurationTicks(spells, false));
 		assertEquals(120, RendEffect.bleedDurationTicks(spells, true));
 
-		assertEquals(5.0, RendEffect.directDamage(spells, adept, PVP), EPSILON);
-		assertEquals(0.75 * 2.0 * 0.5, RendEffect.bleedDamagePerStack(spells, adept, PVP, false), EPSILON);
-		assertEquals(0.75 * 1.5 * 2.0 * 0.5,
+		assertEquals(5.0 * 0.5, RendEffect.directDamage(spells, adept, PVP), EPSILON);
+		assertEquals(0.75 * 0.5, RendEffect.bleedDamagePerStack(spells, adept, PVP, false), EPSILON);
+		assertEquals(0.75 * 1.5 * 0.5,
 				RendEffect.bleedDamagePerStack(spells, adept, PVP, true), EPSILON);
 	}
 

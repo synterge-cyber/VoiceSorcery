@@ -14,10 +14,11 @@ import net.minecraft.resources.Identifier;
 
 /**
  * Immutable balance data used by validation and the cost model. Weights and
- * form cooldown bases match the original plan tables; Phases 2 cost formulas
- * (Aether 2/Weight, channel 10 + 2/Weight, cooldown base + 4/Weight) are the
- * v0.2 balance pass defaults. The server config can build an overridden copy
- * instead of changing the defaults.
+ * form cooldown bases match the original plan tables; cost/time formulas use
+ * the original plan values (Aether 5/Weight, channel 10 + 3/Weight, cooldown
+ * base + 5/Weight). Default direct-damage scaling is flat 1.0x for both wand
+ * tiers; focus points scale control only. The server config can build an
+ * overridden copy instead of changing the defaults.
  */
 public record BalanceDefaults(
 		Map<Identifier, Integer> wordWeights,
@@ -107,7 +108,7 @@ public record BalanceDefaults(
 		}
 	}
 
-	/** Default balance values (v0.2 playtest balance pass). */
+	/** Default balance values (original plan costs/time formulas, flat 1.0x damage scaling). */
 	public static BalanceDefaults defaults() {
 		Map<Identifier, Integer> wordWeights = new LinkedHashMap<>();
 		for (Word word : WordRegistry.all()) {
@@ -123,6 +124,8 @@ public record BalanceDefaults(
 		cooldownBases.put(WordRegistry.FLICK, 20);
 		cooldownBases.put(WordRegistry.WARD, 60);
 		cooldownBases.put(WordRegistry.BLINK, 50);
+		cooldownBases.put(WordRegistry.BEAM, 30);
+		cooldownBases.put(WordRegistry.CONE, 35);
 
 		Map<Identifier, Integer> areaFactors = new LinkedHashMap<>();
 		areaFactors.put(WordRegistry.EMBER, 1);
@@ -130,14 +133,15 @@ public record BalanceDefaults(
 		areaFactors.put(WordRegistry.RIME, 1);
 		areaFactors.put(WordRegistry.SHOCK, 1);
 		areaFactors.put(WordRegistry.REND, 1);
+		areaFactors.put(WordRegistry.QUAKE, 2);
 
 		Map<WandTier, WandTier.Caps> caps = new EnumMap<>(WandTier.class);
 		caps.put(WandTier.APPRENTICE, new WandTier.Caps(6, 100, 3, 1));
 		caps.put(WandTier.ADEPT, new WandTier.Caps(10, 160, 4, 1));
 
 		Map<WandTier, WandTier.Power> power = new EnumMap<>(WandTier.class);
-		power.put(WandTier.APPRENTICE, new WandTier.Power(0.875, 1.00));
-		power.put(WandTier.ADEPT, new WandTier.Power(2.00, 1.50));
+		power.put(WandTier.APPRENTICE, new WandTier.Power(1.00, 1.00));
+		power.put(WandTier.ADEPT, new WandTier.Power(1.00, 1.50));
 
 		return new BalanceDefaults(
 				wordWeights,
@@ -146,14 +150,14 @@ public record BalanceDefaults(
 				areaFactors,
 				caps,
 				power,
-				0.35, // focus damage bonus per point
+				0.0, // focus damage bonus per point (control-only progression by default)
 				0.10, // focus control bonus per point
 				1, // range surcharge per level
 				1, // size surcharge per level (multiplied by the effect area factor)
-				2, // Aether per Weight
+				5, // Aether per Weight
 				10, // channel base ticks
-				2, // channel ticks per Weight
-				4, // cooldown ticks per Weight
+				3, // channel ticks per Weight
+				5, // cooldown ticks per Weight
 				0, // seed cantrip Aether cost
 				0, 2, // range levels
 				0, 2 // size levels

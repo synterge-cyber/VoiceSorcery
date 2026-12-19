@@ -65,34 +65,73 @@ final class ServerConfigMergeTest {
 		assertEquals(120, config.spells.sunderDurationTicks);
 		assertEquals(5, config.caps.maxBleedStacksPerTarget);
 		assertEquals(256, config.caps.maxActiveStatuses);
-		assertEquals(0.35, config.balance.focusDamageBonusPerPoint, EPSILON);
+		assertEquals(2, config.caps.maxModifiersPerBlueprint);
+		assertEquals(6, config.caps.maxConeTargets);
+		assertEquals(3, config.caps.maxPierceTargets);
+		assertEquals(8, config.caps.maxDetonateTargets);
+		assertEquals(128, config.caps.maxPendingAftershocks);
+		assertEquals(12, config.spells.beamRanges[0]);
+		assertEquals(16, config.spells.beamRanges[1]);
+		assertEquals(20, config.spells.beamRanges[2]);
+		assertEquals(0.35, config.spells.beamHitRadius, EPSILON);
+		assertEquals(4, config.spells.coneRanges[0]);
+		assertEquals(30.0, config.spells.coneHalfAnglesDegrees[0], EPSILON);
+		assertEquals(10.0, config.spells.flareConeHalfAngleBonusDegrees, EPSILON);
+		assertEquals(6.0, config.spells.quakeDamage, EPSILON);
+		assertEquals(2.0, config.spells.quakeBaseRadius, EPSILON);
+		assertEquals(3.0, config.spells.quakeKnockbackHorizontal, EPSILON);
+		assertEquals(0.4, config.spells.quakeKnockbackUpward, EPSILON);
+		assertEquals(30, config.spells.quakeStaggerTicks);
+		assertEquals(0, config.spells.quakeStaggerAmplifier);
+		assertEquals(20, config.spells.quakeAftershockDelayTicks);
+		assertEquals(0.6, config.spells.quakeAftershockPotency, EPSILON);
+		assertEquals(4.0, config.spells.quakeFaultLineLengths[0], EPSILON);
+		assertEquals(1.5, config.spells.quakeFaultLineWidth, EPSILON);
+		assertEquals(8.0, config.spells.maxAreaRadius, EPSILON);
+		assertEquals(6.0, config.spells.chainRange, EPSILON);
+		assertEquals(2, config.spells.chainMaxJumps);
+		assertEquals(0.65, config.spells.chainFalloff, EPSILON);
+		assertEquals(0.7, config.spells.pierceFalloff, EPSILON);
+		assertEquals(1.0, config.spells.detonateBonusRadius, EPSILON);
+		assertEquals(0.0, config.balance.focusDamageBonusPerPoint, EPSILON);
 		assertEquals(0.10, config.balance.focusControlBonusPerPoint, EPSILON);
 		ServerConfig.WandPowerData apprentice = config.balance.wandPower.get(WandTier.APPRENTICE.id());
 		ServerConfig.WandPowerData adept = config.balance.wandPower.get(WandTier.ADEPT.id());
 		assertNotNull(apprentice);
 		assertNotNull(adept);
-		assertEquals(0.875, apprentice.damageMultiplier, EPSILON);
+		assertEquals(1.00, apprentice.damageMultiplier, EPSILON);
 		assertEquals(1.00, apprentice.controlMultiplier, EPSILON);
-		assertEquals(2.00, adept.damageMultiplier, EPSILON);
+		assertEquals(1.00, adept.damageMultiplier, EPSILON);
 		assertEquals(1.50, adept.controlMultiplier, EPSILON);
 
 		BalanceDefaults balance = config.toBalanceDefaults();
 		assertEquals(3, balance.aetherPerWeight());
 		assertEquals(5, balance.caps(WandTier.APPRENTICE).weightCap());
-		assertEquals(new WandTier.Power(0.875, 1.00), balance.power(WandTier.APPRENTICE));
-		assertEquals(new WandTier.Power(2.00, 1.50), balance.power(WandTier.ADEPT));
-		assertEquals(0.35, balance.focusDamageBonusPerPoint(), EPSILON);
+		assertEquals(new WandTier.Power(1.00, 1.00), balance.power(WandTier.APPRENTICE));
+		assertEquals(new WandTier.Power(1.00, 1.50), balance.power(WandTier.ADEPT));
+		assertEquals(0.0, balance.focusDamageBonusPerPoint(), EPSILON);
 		assertEquals(0.10, balance.focusControlBonusPerPoint(), EPSILON);
 		// New Words, mutations, and area factors are filled from defaults when
 		// an old config only carries the original entries.
 		assertEquals(3, balance.wordWeight(WordRegistry.SHOCK));
 		assertEquals(2, balance.wordWeight(WordRegistry.REND));
+		assertEquals(3, balance.wordWeight(WordRegistry.BEAM));
+		assertEquals(2, balance.wordWeight(WordRegistry.CONE));
+		assertEquals(3, balance.wordWeight(WordRegistry.QUAKE));
+		assertEquals(3, balance.wordWeight(WordRegistry.CHAIN));
+		assertEquals(2, balance.wordWeight(WordRegistry.PIERCE));
+		assertEquals(2, balance.wordWeight(WordRegistry.DETONATE));
 		assertEquals(1, balance.effectAreaFactor(WordRegistry.SHOCK));
 		assertEquals(1, balance.effectAreaFactor(WordRegistry.REND));
+		assertEquals(2, balance.effectAreaFactor(WordRegistry.QUAKE));
+		assertEquals(30, balance.formCooldownBaseTicks(WordRegistry.BEAM));
+		assertEquals(35, balance.formCooldownBaseTicks(WordRegistry.CONE));
 		assertEquals(1, balance.mutationWeight(dev.voicesorcery.progression.MutationRegistry.SHOCK_CHAIN));
 		assertEquals(2, balance.mutationWeight(dev.voicesorcery.progression.MutationRegistry.OVERLOAD));
 		assertEquals(2, balance.mutationWeight(dev.voicesorcery.progression.MutationRegistry.DEEP_CUT));
 		assertEquals(1, balance.mutationWeight(dev.voicesorcery.progression.MutationRegistry.SUNDER));
+		assertEquals(2, balance.mutationWeight(dev.voicesorcery.progression.MutationRegistry.AFTERSHOCK));
+		assertEquals(1, balance.mutationWeight(dev.voicesorcery.progression.MutationRegistry.FAULT_LINE));
 	}
 
 	@Test
@@ -167,14 +206,82 @@ final class ServerConfigMergeTest {
 		assertEquals(2.0, config.balance.focusControlBonusPerPoint, EPSILON);
 		assertEquals(0.1, config.balance.wandPower.get(WandTier.APPRENTICE.id()).damageMultiplier, EPSILON);
 		assertEquals(10.0, config.balance.wandPower.get(WandTier.APPRENTICE.id()).controlMultiplier, EPSILON);
-		assertEquals(2.0, config.balance.wandPower.get(WandTier.ADEPT.id()).damageMultiplier, EPSILON);
+		assertEquals(1.0, config.balance.wandPower.get(WandTier.ADEPT.id()).damageMultiplier, EPSILON);
 		assertEquals(1.5, config.balance.wandPower.get(WandTier.ADEPT.id()).controlMultiplier, EPSILON);
 
 		BalanceDefaults balance = config.toBalanceDefaults();
 		assertEquals(new WandTier.Power(0.1, 10.0), balance.power(WandTier.APPRENTICE));
-		assertEquals(new WandTier.Power(2.0, 1.5), balance.power(WandTier.ADEPT));
+		assertEquals(new WandTier.Power(1.0, 1.5), balance.power(WandTier.ADEPT));
 		assertEquals(0.0, balance.focusDamageBonusPerPoint(), EPSILON);
 		assertEquals(2.0, balance.focusControlBonusPerPoint(), EPSILON);
+	}
+
+	@Test
+	void newDeliveryFieldsClampAndArraysResetWhenMalformed() {
+		JsonObject invalid = JsonParser.parseString("""
+				{
+				  "caps": {
+				    "maxModifiersPerBlueprint": 9,
+				    "maxConeTargets": 99,
+				    "maxPierceTargets": 99,
+				    "maxDetonateTargets": 99,
+				    "maxPendingAftershocks": 9999
+				  },
+				  "spells": {
+				    "beamRanges": [99, -1],
+				    "beamHitRadius": 99.0,
+				    "coneRanges": [0, 0, 0],
+				    "coneHalfAnglesDegrees": [1.0, 90.0, 999.0],
+				    "flareConeHalfAngleBonusDegrees": -5.0,
+				    "quakeDamage": 999.0,
+				    "quakeBaseRadius": -2.0,
+				    "quakeKnockbackHorizontal": 99.0,
+				    "quakeKnockbackUpward": -1.0,
+				    "quakeStaggerTicks": 500,
+				    "quakeStaggerAmplifier": 9,
+				    "quakeAftershockDelayTicks": 0,
+				    "quakeAftershockPotency": 5.0,
+				    "quakeFaultLineLengths": [0.1, 99.0, 2.0],
+				    "quakeFaultLineWidth": 99.0,
+				    "maxAreaRadius": 99.0,
+				    "chainRange": 999.0,
+				    "chainMaxJumps": 99,
+				    "chainFalloff": 0.0,
+				    "pierceFalloff": 5.0,
+				    "detonateBonusRadius": 99.0
+				  }
+				}
+				""").getAsJsonObject();
+
+		ServerConfig config = ServerConfig.fromMergedJson(invalid);
+		assertEquals(2, config.caps.maxModifiersPerBlueprint);
+		assertEquals(16, config.caps.maxConeTargets);
+		assertEquals(5, config.caps.maxPierceTargets);
+		assertEquals(16, config.caps.maxDetonateTargets);
+		assertEquals(256, config.caps.maxPendingAftershocks);
+		org.junit.jupiter.api.Assertions.assertArrayEquals(new int[] { 12, 16, 20 }, config.spells.beamRanges);
+		assertEquals(2.0, config.spells.beamHitRadius, EPSILON);
+		org.junit.jupiter.api.Assertions.assertArrayEquals(new int[] { 1, 1, 1 }, config.spells.coneRanges);
+		org.junit.jupiter.api.Assertions.assertArrayEquals(new double[] { 5.0, 80.0, 80.0 },
+				config.spells.coneHalfAnglesDegrees);
+		assertEquals(0.0, config.spells.flareConeHalfAngleBonusDegrees, EPSILON);
+		assertEquals(100.0, config.spells.quakeDamage, EPSILON);
+		assertEquals(0.0, config.spells.quakeBaseRadius, EPSILON);
+		assertEquals(10.0, config.spells.quakeKnockbackHorizontal, EPSILON);
+		assertEquals(0.0, config.spells.quakeKnockbackUpward, EPSILON);
+		assertEquals(100, config.spells.quakeStaggerTicks);
+		assertEquals(4, config.spells.quakeStaggerAmplifier);
+		assertEquals(1, config.spells.quakeAftershockDelayTicks);
+		assertEquals(2.0, config.spells.quakeAftershockPotency, EPSILON);
+		org.junit.jupiter.api.Assertions.assertArrayEquals(new double[] { 1.0, 16.0, 2.0 },
+				config.spells.quakeFaultLineLengths);
+		assertEquals(4.0, config.spells.quakeFaultLineWidth, EPSILON);
+		assertEquals(16.0, config.spells.maxAreaRadius, EPSILON);
+		assertEquals(64.0, config.spells.chainRange, EPSILON);
+		assertEquals(4, config.spells.chainMaxJumps);
+		assertEquals(0.1, config.spells.chainFalloff, EPSILON);
+		assertEquals(1.0, config.spells.pierceFalloff, EPSILON);
+		assertEquals(4.0, config.spells.detonateBonusRadius, EPSILON);
 	}
 
 	@Test
@@ -209,7 +316,7 @@ final class ServerConfigMergeTest {
 		assertEquals(0.0, config.balance.focusControlBonusPerPoint, EPSILON);
 		assertEquals(0.1, config.balance.wandPower.get(WandTier.APPRENTICE.id()).damageMultiplier, EPSILON);
 		assertEquals(0.1, config.balance.wandPower.get(WandTier.APPRENTICE.id()).controlMultiplier, EPSILON);
-		assertEquals(2.0, config.balance.wandPower.get(WandTier.ADEPT.id()).damageMultiplier, EPSILON);
+		assertEquals(1.0, config.balance.wandPower.get(WandTier.ADEPT.id()).damageMultiplier, EPSILON);
 		assertEquals(1.5, config.balance.wandPower.get(WandTier.ADEPT.id()).controlMultiplier, EPSILON);
 
 		BalanceDefaults built = config.toBalanceDefaults();
@@ -232,17 +339,17 @@ final class ServerConfigMergeTest {
 				""").getAsJsonObject();
 		ServerConfig config = ServerConfig.fromMergedJson(root);
 		assertEquals(240, config.spells.emberMaxFireTicks);
-		assertEquals(8.0, config.spells.emberDamage, EPSILON);
-		assertEquals(0.35, config.balance.focusDamageBonusPerPoint, EPSILON);
-		assertEquals(0.875, config.balance.wandPower.get(WandTier.APPRENTICE.id()).damageMultiplier, EPSILON);
+		assertEquals(5.0, config.spells.emberDamage, EPSILON);
+		assertEquals(0.0, config.balance.focusDamageBonusPerPoint, EPSILON);
+		assertEquals(1.0, config.balance.wandPower.get(WandTier.APPRENTICE.id()).damageMultiplier, EPSILON);
 
 		JsonObject nullPower = new JsonObject();
 		JsonObject balance = new JsonObject();
 		balance.add("wandPower", JsonNull.INSTANCE);
 		nullPower.add("balance", balance);
 		ServerConfig fromNullMap = ServerConfig.fromMergedJson(nullPower);
-		assertEquals(2.0, fromNullMap.balance.wandPower.get(WandTier.ADEPT.id()).damageMultiplier, EPSILON);
-		assertEquals(new WandTier.Power(2.0, 1.5), fromNullMap.toBalanceDefaults().power(WandTier.ADEPT));
+		assertEquals(1.0, fromNullMap.balance.wandPower.get(WandTier.ADEPT.id()).damageMultiplier, EPSILON);
+		assertEquals(new WandTier.Power(1.0, 1.5), fromNullMap.toBalanceDefaults().power(WandTier.ADEPT));
 	}
 
 	@Test
@@ -252,9 +359,9 @@ final class ServerConfigMergeTest {
 		config.balance.wandPower.remove(WandTier.ADEPT.id());
 		config.balance.focusDamageBonusPerPoint = -5.0;
 		BalanceDefaults balance = config.toBalanceDefaults();
-		assertEquals(new WandTier.Power(0.875, 1.0), balance.power(WandTier.APPRENTICE));
-		assertEquals(new WandTier.Power(2.0, 1.5), balance.power(WandTier.ADEPT));
-		assertEquals(0.35, balance.focusDamageBonusPerPoint(), EPSILON);
+		assertEquals(new WandTier.Power(1.0, 1.0), balance.power(WandTier.APPRENTICE));
+		assertEquals(new WandTier.Power(1.0, 1.5), balance.power(WandTier.ADEPT));
+		assertEquals(0.0, balance.focusDamageBonusPerPoint(), EPSILON);
 		// Existing word weights remain untouched by the new power defaults.
 		assertEquals(2, balance.wordWeight(WordRegistry.EMBER));
 	}

@@ -69,6 +69,30 @@ class BlueprintCodecTest {
 	}
 
 	@Test
+	void newV014PagesAndMultipleModifiersRoundTripWithoutSchemaBump() {
+		List<Blueprint> pages = List.of(
+				Blueprint.forged(WordRegistry.BEAM, WordRegistry.EMBER, List.of(), 1, 0),
+				Blueprint.forged(WordRegistry.CONE, WordRegistry.RIME, List.of(), 2, 1),
+				Blueprint.forged(WordRegistry.FLICK, WordRegistry.QUAKE, List.of(), 0, 0)
+						.withMutation(MutationRegistry.AFTERSHOCK),
+				Blueprint.forged(WordRegistry.BEAM, WordRegistry.QUAKE, List.of(), 1, 2)
+						.withMutation(MutationRegistry.FAULT_LINE),
+				Blueprint.forged(WordRegistry.FLICK, WordRegistry.EMBER,
+						List.of(WordRegistry.DETONATE, WordRegistry.CHAIN), 0, 0),
+				Blueprint.forged(WordRegistry.BEAM, WordRegistry.SHOCK,
+						List.of(WordRegistry.PIERCE, WordRegistry.CHAIN), 1, 0)
+		);
+		for (Blueprint page : pages) {
+			String encoded = BlueprintCodec.encode(page);
+			assertTrue(encoded.contains("\"schema\":1"), "blueprint schema must stay 1: " + encoded);
+			Blueprint decoded = BlueprintCodec.decode(encoded);
+			assertEquals(page.canonical(), decoded, encoded);
+			assertEquals(encoded, BlueprintCodec.encode(decoded));
+		}
+		assertEquals(List.of(WordRegistry.CHAIN, WordRegistry.DETONATE), pages.get(4).canonical().modifiers());
+	}
+
+	@Test
 	void sortsModifierIdsInCanonicalOutput() {
 		Identifier zeta = Identifier.parse("voicesorcery:zeta");
 		Identifier alpha = Identifier.parse("voicesorcery:alpha");

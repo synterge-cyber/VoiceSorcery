@@ -1,4 +1,4 @@
-# VoiceSorcery — Dedicated Server Setup (v0.1.3)
+# VoiceSorcery — Dedicated Server Setup (v0.1.4)
 
 This guide is for running VoiceSorcery on a small dedicated Fabric server with friends. No Simple Voice Chat, LLM service, Cloth Config, or Mod Menu is required on either side.
 
@@ -10,14 +10,14 @@ This guide is for running VoiceSorcery on a small dedicated Fabric server with f
 | Fabric Loader | `0.20.1` (server and every client) |
 | Java | Java 21 runtime for the server and clients |
 | Fabric API | `0.141.7+1.21.11` (or the current 1.21.11 release) |
-| VoiceSorcery | `build/libs/voicesorcery-0.1.3.jar` from this repository |
+| VoiceSorcery | `build/libs/voicesorcery-0.1.4.jar` from this repository |
 
 Build the release jar from the repository root with a JDK 25 Gradle JVM (only needed to build; the game runs on Java 21):
 
 ```bash
 export JAVA_HOME=/path/to/jdk-25
 ./gradlew build test
-ls build/libs/voicesorcery-0.1.3.jar
+ls build/libs/voicesorcery-0.1.4.jar
 ```
 
 ## 2. Server install
@@ -26,7 +26,7 @@ ls build/libs/voicesorcery-0.1.3.jar
 2. Accept the Minecraft EULA in `eula.txt` (`eula=true`).
 3. Create a `mods/` directory and place these jars inside:
    - `fabric-api-0.141.7+1.21.11.jar` (or matching 1.21.11 Fabric API release)
-   - `voicesorcery-0.1.3.jar`
+   - `voicesorcery-0.1.4.jar`
 4. Start the server with Java 21, for example:
    ```bash
    java -Xmx4G -jar fabric-server-launch.jar nogui
@@ -40,7 +40,9 @@ VoiceSorcery is server-authoritative for progression, costs, cooldowns, damage, 
 Every player needs the same Minecraft 1.21.11 + Fabric Loader `0.20.1` setup, with these jars in their client `mods/` folder:
 
 - `fabric-api-0.141.7+1.21.11.jar`
-- `voicesorcery-0.1.3.jar`
+- `voicesorcery-0.1.4.jar`
+
+v0.1.4 appends three preview metric fields to `ForgePreviewS2C`; clients and servers must run the same VoiceSorcery release. Blueprint, progress, and config schemas remain version `1`, and existing v0.1.3 pages/saves remain valid.
 
 No extra speech libraries, models, or native files are needed on clients. Each client keeps only local preferences (mode, selected page, microphone device) in `config/voicesorcery/client.json`. Players can use keyboard mode whenever the host speech service is unavailable or no microphone works. Spoken names are assigned in game with one to three real English words; no recording step is required.
 
@@ -71,11 +73,41 @@ No extra speech libraries, models, or native files are needed on clients. Each c
   "maxSplitChildrenPerProjectile": 2,
   "maxCandidateEntitiesPerHit": 16,
   "maxBleedStacksPerTarget": 5,
-  "maxActiveStatuses": 256
+  "maxActiveStatuses": 256,
+  "maxModifiersPerBlueprint": 2,
+  "maxConeTargets": 6,
+  "maxPierceTargets": 3,
+  "maxDetonateTargets": 8,
+  "maxPendingAftershocks": 128
 }
 ```
 
-One active cast per player is enforced unconditionally. Split only applies to Flick, spawns at most two child projectiles that never re-split, and every impact/area check evaluates at most the candidate cap. `maxBleedStacksPerTarget` is clamped to `1..8` (hard cap `8`) and `maxActiveStatuses` to `1..512` (hard cap `512`).
+One active cast per player is enforced unconditionally. Split only applies to projectile-producing Forms (Flick in v0.1.4 per `FormWord` metadata), spawns at most two child projectiles that never re-split, and every impact/area check evaluates at most the candidate cap. Caps clamp to `maxBleedStacksPerTarget` `1..8`, `maxActiveStatuses` `1..512`, `maxModifiersPerBlueprint` `0..2` (hard `2`), `maxConeTargets` `1..16` (hard `16`), `maxPierceTargets` `1..5` (hard `5`), `maxDetonateTargets` `1..16` (hard `16`), and `maxPendingAftershocks` `0..256` (hard `256`).
+
+### v0.1.4 modifier compatibility, conflicts, and limits
+
+Per-Form metadata is the single source of truth (`FormWord.compatibleModifiers`):
+
+| Form | Compatible Modifiers |
+|---|---|
+| Flick | Split, Pierce, Chain, Detonate |
+| Ward | Chain, Detonate |
+| Blink | Chain, Detonate |
+| Beam | Pierce, Chain, Detonate |
+| Cone | Chain |
+
+- At most two modifiers per blueprint (`MODIFIER_LIMIT_EXCEEDED` above the cap). Incompatible attachments report `INCOMPATIBLE_MODIFIER`; overlapping/duplicate modifier sources report `MODIFIER_CONFLICT` with both parts named.
+- `Split` conflicts with `Pierce`, `Chain`, and `Detonate` (Split child behavior stays bounded and identical to v0.1.3).
+- The Shock mutation `shock_chain` conflicts with the general `chain` Modifier because both run a chain; `shock_chain` keeps its old id/config/behavior and offer pair with Overload. Shock with no chain mutation or with Overload may take the `chain` Modifier.
+- Flare + Detonate is allowed on Ember: their radius bonuses are additive and clamped by `spells.maxAreaRadius`.
+- Chain hops are deterministic (distance then UUID), require line of sight, exclude every target already reserved/applied in the same delivery, use `chainRange`/`chainMaxJumps`/`chainFalloff`, and never recurse beyond the hop cap. Pierce is Flick/Beam only with `pierceFalloff` and capped total targets (index 0 primary, later targets non-primary). Detonate adds `detonateBonusRadius` to Flick/Beam/Ward/Blink area bursts and to Quake's single pulse (never a second burst); Cone is incompatible. Shared `CastHits` reservations prevent double hits across combinations.
+- Every cast delivers at most one `primary=true` application (Flick direct hit, Ward attacker, Beam first target, Cone nearest, each Split child direct hit). Shock Overload boosts only the primary target; Shock's mutation chain triggers only from it.
+
+### Quake pulses and Aftershock lifecycle
+
+Quake's area impact is a server-memory pulse at the Form's impact center/direction (sphere by default, or a Fault Line corridor). All Forms run their normal primary delivery and then one bounded Quake pulse; the pulse replaces generic area/arrival bursts for Quake pages and excludes targets already hit by the initial delivery. Target count is capped by `maxDetonateTargets`, LOS is checked from the pulse center, and only loaded chunks/entities are queried (`level.hasChunkAt`, `level.getEntities`; never chunk loading or block scans).
+
+Aftershock schedules exactly one delayed second pulse at `now + quakeAftershockDelayTicks` with `quakeAftershockPotency` through `PendingPulseService`, capped by `maxPendingAftershocks` (new schedules beyond the cap are dropped with a debug log). The delayed pulse intentionally may hit the same targets again, still respects LOS/eligibility/candidate/target caps, and never triggers Chain/Detonate/another Aftershock recursively. Pending pulses are held in memory only and are cleared on server stop/reset, owner death, owner logout, or owner entity unload; no world or player data schema changes.
 
 ### Combat status lifecycle (Rend bleed and Sunder)
 
@@ -93,13 +125,16 @@ Release default is `false`: the `/voicesorcery debug ...` command tree is hidden
 
 - Apprentice's Wand caps: Weight 6, Aether 100, 3 attuned forged pages, Rank cap 1.
 - Adept's Wand caps: Weight 10, Aether 160, 4 attuned forged pages, Rank cap 1.
-- v0.1.2 spell power (preserved in v0.1.3): `balance.wandPower.apprentice` defaults to damage `0.875` / control `1.00`; `balance.wandPower.adept` defaults to `2.00` / `1.50`; focus bonuses default to `+0.35` damage and `+0.10` control per focus point (size dial levels, a Rank 1 mutation, and Split; capped at 4; range/Form/Effect words do not add focus). Ward absorption and duration, Ember/Gale/Rime/Shock/Rend damage and control, and Split child power (`0.6×` applied once) all derive from the cast-time power.
-- Effect defaults: Ember direct damage `8.0`, fire ticks `80`, Cinder bonus `40`, stacked-burn cap `emberMaxFireTicks` `240`; Flare radius bonus `1`; Gale horizontal `2.0`, upward `0.35`, Gust `1.35×`, Updraft `+0.45`; Rime cold damage `2.0`, slow `80` ticks, freeze `60` ticks, `rimeSlowAmplifier` `0`, Deep Chill `+40` slow ticks and `+30` freeze ticks (`deepChillBonusFreezeTicks`), Frostbite `+3.0` cold damage only when the target already had Slowness or freeze ticks before the hit; Ward absorption `4` HP, duration `100` ticks (scaled duration clamps to the existing 1200-tick ceiling).
+- Cost/timing: Aether cost `5 × Weight` (cantrip `0`); channel `10 + 3 × Weight` ticks; cooldown form base (`Flick 20`, `Ward 60`, `Blink 50`, `Beam 30`, `Cone 35`) `+ 5 × Weight` ticks. Aether regenerates at `4/s` after `40` ticks (`2 s`) without cast activity; repeated casting is intentionally net-negative per cycle so the pool drains.
+- Spell power: `balance.wandPower.apprentice` defaults to damage `1.00` / control `1.00`; `balance.wandPower.adept` defaults to damage `1.00` / control `1.50`; focus bonuses default to `+0.0` damage and `+0.10` control per focus point (size dial levels, a Rank 1 mutation, and Split; capped at 4; range/Form/Effect words do not add focus). Direct damage is therefore flat `1.0×` by default; control-derived effects (Ward absorption/duration, Gale impulse, Rime slow/freeze, Ember burn duration) scale with tier/focus. Ward absorption and duration, Ember/Gale/Rime/Shock/Rend output, and Split child power (`0.6×` applied once) all derive from the cast-time power. Operators can opt into damage scaling by raising `wandPower.*.damageMultiplier` or `focusDamageBonusPerPoint`.
+- Effect defaults: Ember direct damage `5.0`, fire ticks `80`, Cinder bonus `40`, stacked-burn cap `emberMaxFireTicks` `240`; Flare radius bonus `1`; Gale horizontal `2.0`, upward `0.35`, Gust `1.35×`, Updraft `+0.45`; Rime cold damage `4.0` (2 hearts), slow `80` ticks, freeze `60` ticks, `rimeSlowAmplifier` `0`, Deep Chill `+40` slow ticks and `+30` freeze ticks (`deepChillBonusFreezeTicks`), Frostbite `+3.0` cold damage only when the target already had Slowness or freeze ticks before the hit; Ward absorption `4` HP, duration `100` ticks (scaled duration clamps to the existing 1200-tick ceiling).
 - Shock/Rend defaults: `shockDamage` `10.0`, `overloadDamageMultiplier` `1.6`, `shockChainRange` `6.0`, `shockChainMaxJumps` `2` (`0..4`), `shockChainFalloff` `0.65` (`0.1..1.0`); `rendDamage` `5.0`, `rendBleedDamagePerStack` `0.75`, `rendBleedIntervalTicks` `20` (`10..100`), `rendBleedDurationTicks` `100` (`20..600`), `rendBleedMaxDurationTicks` `200` (`20..1200`, raised to at least the base duration), `deepCutBleedMultiplier` `1.5` (`1.0..3.0`), `deepCutBonusDurationTicks` `20`, `sunderArmorReduction` `0.25` (`0.0..0.8`), `sunderDurationTicks` `120` (`20..1200`). Rime/Shock/Rend scaled control durations clamp to the existing 1200-tick ceiling.
+- v0.1.4 defaults/limits: Beam `beamRanges` `{12, 16, 20}` (each `1..32`), `beamHitRadius` `0.35` (`0.0..2.0`); Cone `coneRanges` `{4, 6, 8}` (each `1..32`), `coneHalfAnglesDegrees` `{30.0, 40.0, 50.0}` (each `5.0..80.0`), `flareConeHalfAngleBonusDegrees` `10.0` (`0.0..45.0`); Quake `quakeDamage` `6.0` (`0.0..100.0`), `quakeBaseRadius` `2.0` (`0.0..8.0`; `effectAreaFactors.quake = 2` while other Effects remain `1`), `quakeKnockbackHorizontal` `3.0` (`0.0..10.0`), `quakeKnockbackUpward` `0.4` (`0.0..10.0`), `quakeStaggerTicks` `30` (`0..100`, merges Slowness without shortening/weakening stronger/longer existing slow), `quakeStaggerAmplifier` `0` (`0..4`), `quakeAftershockDelayTicks` `20` (`1..100`), `quakeAftershockPotency` `0.6` (`0.0..2.0`), `quakeFaultLineLengths` `{4.0, 6.0, 8.0}` (each `1.0..16.0`), `quakeFaultLineWidth` `1.5` (`0.5..4.0`); area `maxAreaRadius` `8.0` (`1.0..16.0`, hard cap `16.0`); modifiers `chainRange` `6.0` (`0.0..64.0`), `chainMaxJumps` `2` (`0..4`), `chainFalloff` `0.65` (`0.1..1.0`), `pierceFalloff` `0.7` (`0.1..1.0`), `detonateBonusRadius` `1.0` (`0.0..4.0`). New `FormWord` cooldown bases are Beam `30` and Cone `35`; Chain/Pierce/Detonate weights are `3`/`2`/`2`. Arrays reset to defaults with a warning if null or wrong length (`beamRanges`/`coneRanges`/`quakeFaultLineLengths`/`coneHalfAnglesDegrees` length 3).
+- Absorptions/area radius: shared `areaRadius(context)` sums `sizeRadii[sizeLevel]`, Flare bonus (`1.0` when Ember has Flare), Detonate bonus (`1.0` when modifier present), and Quake base radius (`2.0` when effect is Quake), then clamps to `maxAreaRadius`.
 - New v0.1.2/v0.1.3 fields are clamped safely if invalid (`wandPower` multipliers `[0.1, 10.0]`, focus coefficients `[0.0, 2.0]`, `emberMaxFireTicks` `[20, 600]`, shock/rend ranges above). `frostbiteBonusDamage` keeps its field name and numeric override but **v0.1.3 semantics are conditional**: it now applies only to targets already slowed or frozen before the hit (previously it was unconditional Rime bonus damage). Old config files that set `frostbiteBonusDamage` keep the numeric override under the new conditional rule; remove or lower it if expecting the old unconditional `+3.0` behavior.
-- Word weights, dial surcharges, Aether/channel/cooldown formulas, form cooldown bases, effect tuning, Ward duration/absorption, Blink distances, Split child potency/lifetime/spread, damage-delay internals (`5 + floor(damage * 2.5)` ticks, 5-tick internal cooldown, +40-tick cap), and Aether regen (`6/s` after 1 s, refreshed on cast completion) are all overridable in `balance` and `spells`; the defaults include the v0.2 playtest balance pass.
-- **Config regeneration caveat:** v0.1.2/v0.1.3 add fields additively and preserve existing custom `server.json` values on load (schema stays version `1`). Existing configs therefore keep old overrides, especially low playtest values such as Ember `4.0`, Rime `1.0`, or Gale `0.8`, which can make spells feel unchanged; old configs lack the new Shock/Rend/bleed/Sunder fields, which arrive from defaults automatically. To receive the v0.1.3 defaults, back up `config/voicesorcery/server.json`, delete it, and restart the server (or let `/voicesorcery reload` regenerate a clean file after removal); player saves, codex pages, and forged Rime pages require no schema migration. Do not edit `run/config` from source/tests; local selftest verification uses generated defaults or a deliberate backup-and-regenerate step.
-- Spell casting never places blocks, breaks blocks, or loads chunks; Ember ignites entities only. No permanent terrain changes are possible; combat statuses are server-memory only and Sunder's armor modifier is transient.
+- Word weights, dial surcharges, Aether/channel/cooldown formulas, form cooldown bases, effect tuning, Ward duration/absorption, Blink distances, Split child potency/lifetime/spread, damage-delay internals (`5 + floor(damage * 2.5)` ticks, 5-tick internal cooldown, +40-tick cap), Aether regen (`4/s` after 2 s, refreshed on cast completion), and power scaling are all overridable in `balance` and `spells`; defaults use the original plan cost/time formulas and flat `1.0×` damage.
+- **Config regeneration caveat / upgrading from v0.1.3:** config fields are merged additively and existing custom `server.json` values are preserved on load (schema stays version `1`). v0.1.4 adds the new `caps.*`, Beam/Cone/quake/chain/pierce/detonate `spells.*` fields, and Beam/Cone/Quake/Chain/Pierce/Detonate word/form/mutation/area defaults; old configs lacking them receive defaults automatically while old custom values and old v0.1.3 pages/signatures remain unchanged. Existing configs therefore keep old overrides: low playtest values such as Ember `4.0`, Rime `1.0`/`2.0`, or Gale `0.8` make spells weaker, while old generous balance values (`aetherPerWeight: 2`, `aetherRegenPerSecond: 6.0`, `aetherRegenDelayTicks: 20`, `channelTicksPerWeight: 2`, `cooldownTicksPerWeight: 4`, `wandPower.*.damageMultiplier: 2.0`, `focusDamageBonusPerPoint: 0.35`) keep Aether and damage too generous. To receive current defaults, back up `config/voicesorcery/server.json`, delete it, and restart the server (or let `/voicesorcery reload` regenerate a clean file after removal); player saves, codex pages, and forged Rime/older pages require no schema migration. Do not edit `run/config` from source/tests; local selftest verification uses generated defaults or a deliberate backup-and-regenerate step.
+- Spell casting never places blocks, breaks blocks, or loads chunks; Ember ignites entities only. No permanent terrain changes are possible; combat statuses and pending Aftershock pulses are server-memory only, and Sunder's armor modifier is transient.
 
 ## 5. Permissions and commands
 
@@ -123,7 +158,8 @@ python3 scripts/phase4-selftest.py
 python3 scripts/phase5-selftest.py
 python3 scripts/phase6-selftest.py
 python3 scripts/phase8-selftest.py               # damage diversity, status caps/cleanup, no chunk loads
-python3 scripts/phase7-stress.py 30 8            # quick 8-caster stress gate (Shock/Rend rotation + status checks)
+python3 scripts/phase9-selftest.py               # v0.1.4 Beam/Cone/Quake/modifier/preview checks, pulse cleanup, no chunk loads
+python3 scripts/phase7-stress.py 30 8            # quick 8-caster stress gate (Beam/Cone/Quake/modifier rotation + pulse/status checks)
 python3 scripts/phase7-stress.py 900 8 --spark   # 15-minute soak with Spark capture
 ```
 
@@ -137,5 +173,5 @@ See `docs/test-report.md` for the latest recorded results and the manual test ch
 - **Spoken name rejected:** names must be one to three ordinary English dictionary words (the mod's own game words are also allowed), letters only, and unique among that player's pages. Recognition is exact after ignoring case and punctuation, so the player should say the same words in the same order.
 - **Clients cannot connect / missing content:** all clients need Minecraft 1.21.11, Fabric Loader `0.20.1`, Fabric API, and the same VoiceSorcery jar as the server.
 - **Recipe or data errors:** check `logs/latest.log` for `voicesorcery` warnings. Delete a corrupt `config/voicesorcery/server.json` to regenerate defaults (keep player data backed up as usual).
-- **Spells feel weak after updating:** check for an existing `config/voicesorcery/server.json` with old low Ember/Gale/Rime playtest overrides; back it up, delete it, and restart to regenerate the v0.1.3 defaults. Frostbite's `frostbiteBonusDamage` override is now conditional on pre-existing control. Also confirm clients and servers run the same mod version (`0.1.3`); v0.1.2's `ForgePreviewS2C` power fields remain required on both sides.
-- **Verbose mod diagnostics:** the dev `runServer` configuration loads Spark for profiling; Spark is not shipped in `voicesorcery-0.1.3.jar` and is not needed on a friends' server.
+- **Spells feel weak after updating:** check for an existing `config/voicesorcery/server.json` with old low Ember/Gale/Rime playtest overrides; back it up, delete it, and restart to regenerate the v0.1.4 defaults. Frostbite's `frostbiteBonusDamage` override is conditional on pre-existing control. Also confirm clients and servers run the same mod version (`0.1.4`); v0.1.2's `ForgePreviewS2C` power fields and v0.1.4's appended preview metric fields are required on both sides.
+- **Verbose mod diagnostics:** the dev `runServer` configuration loads Spark for profiling; Spark is not shipped in `voicesorcery-0.1.4.jar` and is not needed on a friends' server.

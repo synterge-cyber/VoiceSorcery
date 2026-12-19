@@ -36,7 +36,7 @@ These apply to every milestone unless an explicit decision changes them:
 | Version | Status | Theme | Primary outcome |
 |---|---|---|---|
 | **v0.1.3** | Complete (2026-12-19) | Damage diversity | Rime is a real cold option; Shock and Rend provide non-fire damage; resistances are visible and testable |
-| **v0.1.4** | Planned | Delivery and modifiers | Beam, Cone, Quake, Chain, Pierce, Detonate, and generalized Split create distinct spell shapes |
+| **v0.1.4** | Complete (2026-12-19) | Delivery and modifiers | Beam, Cone, Quake, Chain, Pierce, Detonate, and generalized Split create distinct spell shapes |
 | **v0.1.5** | Planned | Composable core | A versioned spell graph, compiler, and bounded timeline runtime replace the single-shot internal path without changing existing pages |
 | **v0.2.0** | Planned | Spellcraft | Zone/Aura/Sigil/Skyfall, Charge/Repeat/Persist/Trigger/Toll, explicit Shout cast mode, Vortex, Master's Wand tier, proficiency budgets, advanced forge, showcase spells, optional experimental LLM authoring |
 
@@ -120,6 +120,8 @@ work, and advanced authoring.
 
 ## v0.1.4 — Delivery and Modifiers
 
+**Status:** Complete (2026-12-19) — shipped as `voicesorcery-0.1.4.jar`; 15 Words, 11 research recipes, 12 mutations, Phase 9 world selftest and updated stress suite passing.
+
 **Theme:** the same Effects should play differently depending on how they are
 delivered. Establish the vocabulary that v0.1.5 will turn into a graph.
 
@@ -142,7 +144,9 @@ delivered. Establish the vocabulary that v0.1.5 will turn into a graph.
   - **Pierce** — passes through a capped number of targets with falloff.
   - **Detonate** — impact creates an area burst; generalizes what Flare does for
     Ember.
-  - **Split** — generalized beyond Flick to supported projectile-producing Forms.
+  - **Split** — generalized beyond Flick to supported projectile-producing Forms via per-Form compatibility metadata (Flick remains the only projectile-producing Form in v0.1.4; behavior unchanged).
+
+Note from the developer for the planning phase (resolved in the v0.1.4 plan): Chain and Detonate are general Modifiers usable with every Effect, including Shock and Ember; only the redundant `shock_chain` mutation + `chain` modifier combination is rejected as `MODIFIER_CONFLICT`, while Flare + Detonate stack their radius bonuses additively under the area cap.
 
 ### Systems and infrastructure
 

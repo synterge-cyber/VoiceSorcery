@@ -43,8 +43,11 @@ class CastPayloadCodecTest {
 				7, true, List.of(new ForgePreviewS2C.PreviewError("code", "detail")),
 				"", "sig", false, 3, 6, 16, 32, "summary",
 				2, 10, 5, 100, true, true, 10, 24,
-				"adept", 8.20, 1.95, 3
+				"adept", 8.20, 1.95, 3, 5, 12.5, 42.0
 		);
+		assertEquals(5, preview.maxTargets());
+		assertEquals(12.5, preview.areaBlocks());
+		assertEquals(42.0, preview.expectedTotalDamage());
 		RegistryFriendlyByteBuf buffer = newBuffer();
 		ForgePreviewS2C.STREAM_CODEC.encode(buffer, preview);
 		assertEquals(preview, ForgePreviewS2C.STREAM_CODEC.decode(buffer));
@@ -55,12 +58,27 @@ class CastPayloadCodecTest {
 		ForgePreviewS2C preview = new ForgePreviewS2C(
 				9, false, List.of(), "", "", false, 0, 0, 0, 0, "",
 				0, 0, 0, 0, false, false, 0, 0,
-				null, Double.NaN, -2.0, -1
+				null, Double.NaN, -2.0, -1, -3, Double.NaN, -2.0
 		);
 		assertEquals("", preview.powerTier());
 		assertEquals(0.0, preview.damageMultiplier());
 		assertEquals(0.0, preview.controlMultiplier());
 		assertEquals(0, preview.focusPoints());
+		assertEquals(0, preview.maxTargets());
+		assertEquals(0.0, preview.areaBlocks());
+		assertEquals(0.0, preview.expectedTotalDamage());
+		RegistryFriendlyByteBuf buffer = newBuffer();
+		ForgePreviewS2C.STREAM_CODEC.encode(buffer, preview);
+		assertEquals(preview, ForgePreviewS2C.STREAM_CODEC.decode(buffer));
+	}
+
+	@Test
+	void forgePreviewRoundTripsZeroMetrics() {
+		ForgePreviewS2C preview = new ForgePreviewS2C(
+				11, true, List.of(), "", "sig", false, 3, 6, 16, 32, "summary",
+				2, 10, 5, 100, true, true, 10, 24,
+				"apprentice", 1.0, 1.0, 0, 0, 0.0, 0.0
+		);
 		RegistryFriendlyByteBuf buffer = newBuffer();
 		ForgePreviewS2C.STREAM_CODEC.encode(buffer, preview);
 		assertEquals(preview, ForgePreviewS2C.STREAM_CODEC.decode(buffer));

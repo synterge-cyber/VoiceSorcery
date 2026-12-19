@@ -234,6 +234,57 @@ public final class Phase4SelfTest {
 							&& progress.knownWords().size() == 9
 							&& ProgressionService.countItem(caster, Items.IRON_INGOT) == 0
 							&& ProgressionService.countItem(caster, Items.FLINT) == 0);
+			check("research-defaults-expose-eleven-recipes",
+					ResearchService.recipes().size() == 11);
+			caster.getInventory().add(new ItemStack(Items.SPYGLASS, 1));
+			caster.getInventory().add(new ItemStack(Items.PRISMARINE_CRYSTALS, 2));
+			caster.getInventory().add(new ItemStack(Items.WIND_CHARGE, 1));
+			caster.getInventory().add(new ItemStack(Items.FEATHER, 2));
+			caster.getInventory().add(new ItemStack(Items.IRON_INGOT, 3));
+			caster.getInventory().add(new ItemStack(Items.GUNPOWDER, 4));
+			caster.getInventory().add(new ItemStack(Items.IRON_CHAIN, 1));
+			caster.getInventory().add(new ItemStack(Items.AMETHYST_SHARD, 2));
+			caster.getInventory().add(new ItemStack(Items.ARROW, 2));
+			caster.getInventory().add(new ItemStack(Items.FIRE_CHARGE, 1));
+			progress.setAether(100);
+			ProgressionService.Result beam = ResearchService.research(caster, WordRegistry.BEAM);
+			check("research-beam-consumes-materials-and-aether",
+					beam.success() && progress.knowsWord(WordRegistry.BEAM)
+							&& progress.aether() == 75 && progress.knownWords().size() == 10
+							&& ProgressionService.countItem(caster, Items.SPYGLASS) == 0
+							&& ProgressionService.countItem(caster, Items.PRISMARINE_CRYSTALS) == 0);
+			ProgressionService.Result cone = ResearchService.research(caster, WordRegistry.CONE);
+			check("research-cone-consumes-materials-and-aether",
+					cone.success() && progress.knowsWord(WordRegistry.CONE)
+							&& progress.aether() == 50 && progress.knownWords().size() == 11
+							&& ProgressionService.countItem(caster, Items.WIND_CHARGE) == 0
+							&& ProgressionService.countItem(caster, Items.FEATHER) == 0);
+			ProgressionService.Result quake = ResearchService.research(caster, WordRegistry.QUAKE);
+			check("research-quake-consumes-materials-and-aether",
+					quake.success() && progress.knowsWord(WordRegistry.QUAKE)
+							&& progress.aether() == 20 && progress.knownWords().size() == 12
+							&& ProgressionService.countItem(caster, Items.GUNPOWDER) == 2
+							&& ProgressionService.countItem(caster, Items.IRON_INGOT) == 1);
+			progress.setAether(100);
+			ProgressionService.Result chain = ResearchService.research(caster, WordRegistry.CHAIN);
+			check("research-chain-consumes-materials-and-aether",
+					chain.success() && progress.knowsWord(WordRegistry.CHAIN)
+							&& progress.aether() == 75 && progress.knownWords().size() == 13
+							&& ProgressionService.countItem(caster, Items.IRON_CHAIN) == 0
+							&& ProgressionService.countItem(caster, Items.AMETHYST_SHARD) == 0);
+			ProgressionService.Result pierce = ResearchService.research(caster, WordRegistry.PIERCE);
+			check("research-pierce-consumes-materials-and-aether",
+					pierce.success() && progress.knowsWord(WordRegistry.PIERCE)
+							&& progress.aether() == 55 && progress.knownWords().size() == 14
+							&& ProgressionService.countItem(caster, Items.ARROW) == 0
+							&& ProgressionService.countItem(caster, Items.IRON_INGOT) == 0);
+			ProgressionService.Result detonate = ResearchService.research(caster, WordRegistry.DETONATE);
+			check("research-detonate-consumes-materials-and-aether",
+					detonate.success() && progress.knowsWord(WordRegistry.DETONATE)
+							&& progress.aether() == 30 && progress.knownWords().size() == 15
+							&& ProgressionService.countItem(caster, Items.GUNPOWDER) == 0
+							&& ProgressionService.countItem(caster, Items.FIRE_CHARGE) == 0);
+			progress.setAether(50);
 			ProgressionService.Result repeat = ResearchService.research(caster, WordRegistry.RIME);
 			check("research-already-known-rejected", !repeat.success() && "already_known".equals(repeat.reason())
 					&& progress.aether() == 50);
@@ -465,6 +516,37 @@ public final class Phase4SelfTest {
 				VoiceSorcery.castService().cancel(caster);
 			}
 			check("adept-restores-extra-page-active", accepted);
+
+			// v0.1.4 Quake mutation flow: both Aftershock and Fault Line are offered
+			// and choosing one evolves the page/signature/effective blueprint.
+			GrimoirePage quakePage = ProgressionService.debugCreatePage(caster,
+					Blueprint.forged(WordRegistry.BEAM, WordRegistry.QUAKE), false, false, "Quake Test");
+			TrialService.recordEvent(caster, quakePage.id(), quakePage.trials().get(0));
+			TrialService.recordEvent(caster, quakePage.id(), quakePage.trials().get(1));
+			List<MutationService.Option> quakeOptions = MutationService.options(caster, quakePage);
+			MutationService.Option aftershockOption = null;
+			MutationService.Option faultLineOption = null;
+			for (MutationService.Option option : quakeOptions) {
+				if (MutationRegistry.AFTERSHOCK.equals(option.definition().id())) {
+					aftershockOption = option;
+				}
+				if (MutationRegistry.FAULT_LINE.equals(option.definition().id())) {
+					faultLineOption = option;
+				}
+			}
+			String quakeBeforeSignature = quakePage.signature();
+			MutationService.Result quakeMutated = MutationService.choose(
+					caster, quakePage.id(), MutationRegistry.AFTERSHOCK);
+			check("quake-mutation-offers-aftershock-and-fault-line-and-applies",
+					quakeOptions.size() == 2
+							&& aftershockOption != null && aftershockOption.weight() == 8
+							&& aftershockOption.fitsCurrentWand()
+							&& faultLineOption != null && faultLineOption.weight() == 7
+							&& faultLineOption.fitsCurrentWand()
+							&& quakeMutated.success() && quakePage.rank() == 1
+							&& MutationRegistry.AFTERSHOCK.equals(quakePage.mutation())
+							&& MutationRegistry.AFTERSHOCK.equals(quakePage.effectiveBlueprint().mutation())
+							&& !quakeBeforeSignature.equals(quakePage.signature()));
 		}
 
 		void secondPlayerIsolation() {

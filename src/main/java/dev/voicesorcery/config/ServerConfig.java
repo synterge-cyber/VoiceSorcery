@@ -43,6 +43,13 @@ public final class ServerConfig {
 	public static final int HARD_MAX_SHOCK_CHAIN_JUMPS = 4;
 	public static final int HARD_MAX_BLEED_STACKS_PER_TARGET = 8;
 	public static final int HARD_MAX_ACTIVE_STATUSES = 512;
+	public static final int HARD_MAX_MODIFIERS_PER_BLUEPRINT = 2;
+	public static final int HARD_MAX_CONE_TARGETS = 16;
+	public static final int HARD_MAX_PIERCE_TARGETS = 5;
+	public static final int HARD_MAX_DETONATE_TARGETS = 16;
+	public static final int HARD_MAX_CHAIN_JUMPS = 4;
+	public static final int HARD_MAX_PENDING_AFTERSHOCKS = 256;
+	public static final double HARD_MAX_AREA_RADIUS_CAP = 16.0;
 
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
 
@@ -69,6 +76,11 @@ public final class ServerConfig {
 		public int maxCandidateEntitiesPerHit = HARD_MAX_CANDIDATE_ENTITIES;
 		public int maxBleedStacksPerTarget = 5;
 		public int maxActiveStatuses = 256;
+		public int maxModifiersPerBlueprint = HARD_MAX_MODIFIERS_PER_BLUEPRINT;
+		public int maxConeTargets = 6;
+		public int maxPierceTargets = 3;
+		public int maxDetonateTargets = 8;
+		public int maxPendingAftershocks = 128;
 	}
 
 	public static final class WandCapsData {
@@ -90,14 +102,14 @@ public final class ServerConfig {
 		public Map<String, Integer> effectAreaFactors = new LinkedHashMap<>();
 		public Map<String, WandCapsData> wandCaps = new LinkedHashMap<>();
 		public Map<String, WandPowerData> wandPower = new LinkedHashMap<>();
-		public double focusDamageBonusPerPoint = 0.35;
+		public double focusDamageBonusPerPoint = 0.0;
 		public double focusControlBonusPerPoint = 0.10;
 		public int rangeSurchargePerLevel = 1;
 		public int sizeSurchargePerLevel = 1;
-		public int aetherPerWeight = 2;
+		public int aetherPerWeight = 5;
 		public int channelBaseTicks = 10;
-		public int channelTicksPerWeight = 2;
-		public int cooldownTicksPerWeight = 4;
+		public int channelTicksPerWeight = 3;
+		public int cooldownTicksPerWeight = 5;
 		public int cantripAetherCost = 0;
 		public int minRangeLevel = 0;
 		public int maxRangeLevel = 2;
@@ -173,7 +185,7 @@ public final class ServerConfig {
 		public int[] blinkDistances = { 15, 19, 23 };
 		public int wardDurationTicks = 100;
 		public int wardAbsorptionHp = 4;
-		public double emberDamage = 8.0;
+		public double emberDamage = 5.0;
 		public int emberFireTicks = 80;
 		public int emberMaxFireTicks = 240;
 		public int cinderBonusFireTicks = 40;
@@ -182,7 +194,7 @@ public final class ServerConfig {
 		public double galeUpward = 0.35;
 		public double gustMultiplier = 1.35;
 		public double updraftBonusLift = 0.45;
-		public double rimeDamage = 2.0;
+		public double rimeDamage = 4.0;
 		public int rimeSlowTicks = 80;
 		public int rimeSlowAmplifier = 0;
 		public int rimeFreezeTicks = 60;
@@ -207,12 +219,33 @@ public final class ServerConfig {
 		public double splitChildPotency = 0.6;
 		public int splitChildLifetimeTicks = 40;
 		public double splitSpreadDegrees = 25.0;
+		public int[] beamRanges = { 12, 16, 20 };
+		public double beamHitRadius = 0.35;
+		public int[] coneRanges = { 4, 6, 8 };
+		public double[] coneHalfAnglesDegrees = { 30.0, 40.0, 50.0 };
+		public double flareConeHalfAngleBonusDegrees = 10.0;
+		public double quakeDamage = 6.0;
+		public double quakeBaseRadius = 2.0;
+		public double quakeKnockbackHorizontal = 3.0;
+		public double quakeKnockbackUpward = 0.4;
+		public int quakeStaggerTicks = 30;
+		public int quakeStaggerAmplifier = 0;
+		public int quakeAftershockDelayTicks = 20;
+		public double quakeAftershockPotency = 0.6;
+		public double[] quakeFaultLineLengths = { 4.0, 6.0, 8.0 };
+		public double quakeFaultLineWidth = 1.5;
+		public double maxAreaRadius = 8.0;
+		public double chainRange = 6.0;
+		public int chainMaxJumps = 2;
+		public double chainFalloff = 0.65;
+		public double pierceFalloff = 0.7;
+		public double detonateBonusRadius = 1.0;
 		public int damageDelayInternalCooldownTicks = 5;
 		public int damageDelayCapTicks = 40;
 		public int damageDelayBaseTicks = 5;
 		public double damageDelayPerDamage = 2.5;
-		public double aetherRegenPerSecond = 6.0;
-		public int aetherRegenDelayTicks = 20;
+		public double aetherRegenPerSecond = 4.0;
+		public int aetherRegenDelayTicks = 40;
 	}
 
 	public static Path configPath() {
@@ -370,6 +403,14 @@ public final class ServerConfig {
 				"caps.maxBleedStacksPerTarget");
 		caps.maxActiveStatuses = clamp(caps.maxActiveStatuses, 1, HARD_MAX_ACTIVE_STATUSES,
 				"caps.maxActiveStatuses");
+		caps.maxModifiersPerBlueprint = clamp(caps.maxModifiersPerBlueprint, 0, HARD_MAX_MODIFIERS_PER_BLUEPRINT,
+				"caps.maxModifiersPerBlueprint");
+		caps.maxConeTargets = clamp(caps.maxConeTargets, 1, HARD_MAX_CONE_TARGETS, "caps.maxConeTargets");
+		caps.maxPierceTargets = clamp(caps.maxPierceTargets, 1, HARD_MAX_PIERCE_TARGETS, "caps.maxPierceTargets");
+		caps.maxDetonateTargets = clamp(caps.maxDetonateTargets, 1, HARD_MAX_DETONATE_TARGETS,
+				"caps.maxDetonateTargets");
+		caps.maxPendingAftershocks = clamp(caps.maxPendingAftershocks, 0, HARD_MAX_PENDING_AFTERSHOCKS,
+				"caps.maxPendingAftershocks");
 		if (voice == null) {
 			voice = new Voice();
 		}
@@ -398,20 +439,21 @@ public final class ServerConfig {
 		if (spells == null) {
 			spells = new Spells();
 		}
-		if (spells.sizeRadii == null || spells.sizeRadii.length != 3) {
-			spells.sizeRadii = new Spells().sizeRadii;
-		}
-		if (spells.blinkDistances == null || spells.blinkDistances.length != 3) {
-			spells.blinkDistances = new Spells().blinkDistances;
-		}
+		ServerConfig.Spells spellDefaults = new Spells();
+		spells.sizeRadii = validateIntArray(spells.sizeRadii, spellDefaults.sizeRadii,
+				"spells.sizeRadii", 0, 8);
+		spells.blinkDistances = validateIntArray(spells.blinkDistances, spellDefaults.blinkDistances,
+				"spells.blinkDistances", 1, 32);
+		spells.beamRanges = validateIntArray(spells.beamRanges, spellDefaults.beamRanges,
+				"spells.beamRanges", 1, 32);
+		spells.coneRanges = validateIntArray(spells.coneRanges, spellDefaults.coneRanges,
+				"spells.coneRanges", 1, 32);
+		spells.coneHalfAnglesDegrees = validateDoubleArray(spells.coneHalfAnglesDegrees,
+				spellDefaults.coneHalfAnglesDegrees, "spells.coneHalfAnglesDegrees", 5.0, 80.0);
+		spells.quakeFaultLineLengths = validateDoubleArray(spells.quakeFaultLineLengths,
+				spellDefaults.quakeFaultLineLengths, "spells.quakeFaultLineLengths", 1.0, 16.0);
 		spells.flickSpeed = clamp(spells.flickSpeed, 0.05, 5.0, "spells.flickSpeed");
 		spells.flickLifetimeTicks = clamp(spells.flickLifetimeTicks, 1, 400, "spells.flickLifetimeTicks");
-		for (int i = 0; i < spells.sizeRadii.length; i++) {
-			spells.sizeRadii[i] = clamp(spells.sizeRadii[i], 0, 8, "spells.sizeRadii");
-		}
-		for (int i = 0; i < spells.blinkDistances.length; i++) {
-			spells.blinkDistances[i] = clamp(spells.blinkDistances[i], 1, 32, "spells.blinkDistances");
-		}
 		spells.wardDurationTicks = clamp(spells.wardDurationTicks, 1, 1200, "spells.wardDurationTicks");
 		spells.wardAbsorptionHp = clamp(spells.wardAbsorptionHp, 0, 100, "spells.wardAbsorptionHp");
 		spells.emberDamage = clamp(spells.emberDamage, 0.0, 100.0, "spells.emberDamage");
@@ -464,6 +506,32 @@ public final class ServerConfig {
 		spells.splitChildPotency = clamp(spells.splitChildPotency, 0.0, 1.0, "spells.splitChildPotency");
 		spells.splitChildLifetimeTicks = clamp(spells.splitChildLifetimeTicks, 1, 200,
 				"spells.splitChildLifetimeTicks");
+		spells.beamHitRadius = clamp(spells.beamHitRadius, 0.0, 2.0, "spells.beamHitRadius");
+		spells.flareConeHalfAngleBonusDegrees = clamp(spells.flareConeHalfAngleBonusDegrees, 0.0, 45.0,
+				"spells.flareConeHalfAngleBonusDegrees");
+		spells.quakeDamage = clamp(spells.quakeDamage, 0.0, 100.0, "spells.quakeDamage");
+		spells.quakeBaseRadius = clamp(spells.quakeBaseRadius, 0.0, 8.0, "spells.quakeBaseRadius");
+		spells.quakeKnockbackHorizontal = clamp(spells.quakeKnockbackHorizontal, 0.0, 10.0,
+				"spells.quakeKnockbackHorizontal");
+		spells.quakeKnockbackUpward = clamp(spells.quakeKnockbackUpward, 0.0, 10.0,
+				"spells.quakeKnockbackUpward");
+		spells.quakeStaggerTicks = clamp(spells.quakeStaggerTicks, 0, 100, "spells.quakeStaggerTicks");
+		spells.quakeStaggerAmplifier = clamp(spells.quakeStaggerAmplifier, 0, 4,
+				"spells.quakeStaggerAmplifier");
+		spells.quakeAftershockDelayTicks = clamp(spells.quakeAftershockDelayTicks, 1, 100,
+				"spells.quakeAftershockDelayTicks");
+		spells.quakeAftershockPotency = clamp(spells.quakeAftershockPotency, 0.0, 2.0,
+				"spells.quakeAftershockPotency");
+		spells.quakeFaultLineWidth = clamp(spells.quakeFaultLineWidth, 0.5, 4.0,
+				"spells.quakeFaultLineWidth");
+		spells.maxAreaRadius = clamp(spells.maxAreaRadius, 1.0, HARD_MAX_AREA_RADIUS_CAP,
+				"spells.maxAreaRadius");
+		spells.chainRange = clamp(spells.chainRange, 0.0, 64.0, "spells.chainRange");
+		spells.chainMaxJumps = clamp(spells.chainMaxJumps, 0, HARD_MAX_CHAIN_JUMPS, "spells.chainMaxJumps");
+		spells.chainFalloff = clamp(spells.chainFalloff, 0.1, 1.0, "spells.chainFalloff");
+		spells.pierceFalloff = clamp(spells.pierceFalloff, 0.1, 1.0, "spells.pierceFalloff");
+		spells.detonateBonusRadius = clamp(spells.detonateBonusRadius, 0.0, 4.0,
+				"spells.detonateBonusRadius");
 		spells.damageDelayInternalCooldownTicks = clamp(spells.damageDelayInternalCooldownTicks, 0, 100,
 				"spells.damageDelayInternalCooldownTicks");
 		spells.damageDelayCapTicks = clamp(spells.damageDelayCapTicks, 0, 200, "spells.damageDelayCapTicks");
@@ -500,6 +568,28 @@ public final class ServerConfig {
 				"balance.focusDamageBonusPerPoint");
 		balance.focusControlBonusPerPoint = clamp(balance.focusControlBonusPerPoint, 0.0, 2.0,
 				"balance.focusControlBonusPerPoint");
+	}
+
+	private static int[] validateIntArray(int[] values, int[] fallback, String name, int min, int max) {
+		if (values == null || values.length != fallback.length) {
+			VoiceSorcery.LOGGER.warn("Server config {} is missing or has the wrong length; resetting to defaults", name);
+			values = fallback.clone();
+		}
+		for (int i = 0; i < values.length; i++) {
+			values[i] = clamp(values[i], min, max, name);
+		}
+		return values;
+	}
+
+	private static double[] validateDoubleArray(double[] values, double[] fallback, String name, double min, double max) {
+		if (values == null || values.length != fallback.length) {
+			VoiceSorcery.LOGGER.warn("Server config {} is missing or has the wrong length; resetting to defaults", name);
+			values = fallback.clone();
+		}
+		for (int i = 0; i < values.length; i++) {
+			values[i] = clamp(values[i], min, max, name);
+		}
+		return values;
 	}
 
 	private static double clampUnit(double value, String name) {

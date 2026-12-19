@@ -1,7 +1,6 @@
 package dev.voicesorcery.spell.effects;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -21,6 +20,7 @@ import dev.voicesorcery.spell.SpellContext;
 import dev.voicesorcery.spell.SpellFeedback;
 import dev.voicesorcery.spell.SpellTargeting;
 import dev.voicesorcery.spell.damage.DamageService;
+import dev.voicesorcery.spell.geometry.TargetChainMath;
 import dev.voicesorcery.word.WordRegistry;
 
 import net.minecraft.server.level.ServerLevel;
@@ -91,44 +91,25 @@ public final class ShockEffect implements SpellEffect {
 			Set<UUID> excluded,
 			Predicate<ChainCandidate> eligible
 	) {
-		if (candidates == null || origin == null || excluded == null || eligible == null
-				|| !Double.isFinite(range) || range < 0.0 || maxEvaluated <= 0) {
+		if (candidates == null || eligible == null) {
 			return Optional.empty();
 		}
-		List<ChainCandidate> sorted = new ArrayList<>(candidates.size());
+		List<TargetChainMath.Candidate> mapped = new ArrayList<>(candidates.size());
 		for (ChainCandidate candidate : candidates) {
-			if (candidate != null && candidate.id() != null && candidate.center() != null) {
-				sorted.add(candidate);
+			if (candidate != null) {
+				mapped.add(new TargetChainMath.Candidate(candidate.id(), candidate.center(), candidate.width()));
 			}
 		}
-		sorted.sort(Comparator
-				.comparingDouble((ChainCandidate candidate) -> candidate.center().distanceToSqr(origin))
-				.thenComparing(ChainCandidate::id));
-		double rangeSq = range * range;
-		int evaluated = 0;
-		for (ChainCandidate candidate : sorted) {
-			if (evaluated >= maxEvaluated) {
-				break;
-			}
-			evaluated++;
-			if (excluded.contains(candidate.id())) {
-				continue;
-			}
-			if (candidate.center().distanceToSqr(origin) > rangeSq) {
-				continue;
-			}
-			if (areaCenter != null && areaRadius > 0.0) {
-				double reach = areaRadius + Math.max(0.0, candidate.width()) * 0.5;
-				if (candidate.center().distanceToSqr(areaCenter) <= reach * reach) {
-					continue;
-				}
-			}
-			if (!eligible.test(candidate)) {
-				continue;
-			}
-			return Optional.of(candidate);
-		}
-		return Optional.empty();
+		Optional<TargetChainMath.Candidate> selected = TargetChainMath.selectNext(
+				mapped,
+				origin,
+				areaCenter,
+				areaRadius,
+				range,
+				maxEvaluated,
+				excluded,
+				candidate -> eligible.test(new ChainCandidate(candidate.id(), candidate.center(), candidate.width())));
+		return selected.map(candidate -> new ChainCandidate(candidate.id(), candidate.center(), candidate.width()));
 	}
 
 	@Override
@@ -200,6 +181,9 @@ public final class ShockEffect implements SpellEffect {
 					candidate -> {
 						LivingEntity candidateEntity = entities.get(candidate.id());
 						if (candidateEntity == null) {
+							return false;
+						}
+						if (context.hits().isReservedOrApplied(candidate.id())) {
 							return false;
 						}
 						if (SpellTargeting.resolve(context, candidateEntity).isEmpty()) {

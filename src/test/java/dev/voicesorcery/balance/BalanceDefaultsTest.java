@@ -17,16 +17,22 @@ class BalanceDefaultsTest {
 	@Test
 	void defaultsMatchTheInitialPlanValues() {
 		BalanceDefaults balance = BalanceDefaults.defaults();
-		assertEquals(Map.of(
-				WordRegistry.FLICK, 1,
-				WordRegistry.WARD, 2,
-				WordRegistry.BLINK, 3,
-				WordRegistry.EMBER, 2,
-				WordRegistry.GALE, 2,
-				WordRegistry.RIME, 2,
-				WordRegistry.SHOCK, 3,
-				WordRegistry.REND, 2,
-				WordRegistry.SPLIT, 2
+		assertEquals(Map.ofEntries(
+				Map.entry(WordRegistry.FLICK, 1),
+				Map.entry(WordRegistry.WARD, 2),
+				Map.entry(WordRegistry.BLINK, 3),
+				Map.entry(WordRegistry.BEAM, 3),
+				Map.entry(WordRegistry.CONE, 2),
+				Map.entry(WordRegistry.EMBER, 2),
+				Map.entry(WordRegistry.GALE, 2),
+				Map.entry(WordRegistry.RIME, 2),
+				Map.entry(WordRegistry.SHOCK, 3),
+				Map.entry(WordRegistry.REND, 2),
+				Map.entry(WordRegistry.QUAKE, 3),
+				Map.entry(WordRegistry.SPLIT, 2),
+				Map.entry(WordRegistry.CHAIN, 3),
+				Map.entry(WordRegistry.PIERCE, 2),
+				Map.entry(WordRegistry.DETONATE, 2)
 		), balance.wordWeights());
 
 		assertEquals(1, balance.mutationWeight(MutationRegistry.CINDER));
@@ -39,23 +45,28 @@ class BalanceDefaultsTest {
 		assertEquals(2, balance.mutationWeight(MutationRegistry.OVERLOAD));
 		assertEquals(2, balance.mutationWeight(MutationRegistry.DEEP_CUT));
 		assertEquals(1, balance.mutationWeight(MutationRegistry.SUNDER));
+		assertEquals(2, balance.mutationWeight(MutationRegistry.AFTERSHOCK));
+		assertEquals(1, balance.mutationWeight(MutationRegistry.FAULT_LINE));
 
 		assertEquals(20, balance.formCooldownBaseTicks(WordRegistry.FLICK));
 		assertEquals(60, balance.formCooldownBaseTicks(WordRegistry.WARD));
 		assertEquals(50, balance.formCooldownBaseTicks(WordRegistry.BLINK));
+		assertEquals(30, balance.formCooldownBaseTicks(WordRegistry.BEAM));
+		assertEquals(35, balance.formCooldownBaseTicks(WordRegistry.CONE));
 
 		assertEquals(1, balance.effectAreaFactor(WordRegistry.EMBER));
 		assertEquals(1, balance.effectAreaFactor(WordRegistry.GALE));
 		assertEquals(1, balance.effectAreaFactor(WordRegistry.RIME));
 		assertEquals(1, balance.effectAreaFactor(WordRegistry.SHOCK));
 		assertEquals(1, balance.effectAreaFactor(WordRegistry.REND));
+		assertEquals(2, balance.effectAreaFactor(WordRegistry.QUAKE));
 
 		assertEquals(1, balance.rangeSurchargePerLevel());
 		assertEquals(1, balance.sizeSurchargePerLevel());
-		assertEquals(2, balance.aetherPerWeight());
+		assertEquals(5, balance.aetherPerWeight());
 		assertEquals(10, balance.channelBaseTicks());
-		assertEquals(2, balance.channelTicksPerWeight());
-		assertEquals(4, balance.cooldownTicksPerWeight());
+		assertEquals(3, balance.channelTicksPerWeight());
+		assertEquals(5, balance.cooldownTicksPerWeight());
 		assertEquals(0, balance.cantripAetherCost());
 		assertEquals(0, balance.minRangeLevel());
 		assertEquals(2, balance.maxRangeLevel());
@@ -68,9 +79,9 @@ class BalanceDefaultsTest {
 		BalanceDefaults balance = BalanceDefaults.defaults();
 		assertEquals(new WandTier.Caps(6, 100, 3, 1), balance.caps(WandTier.APPRENTICE));
 		assertEquals(new WandTier.Caps(10, 160, 4, 1), balance.caps(WandTier.ADEPT));
-		assertEquals(new WandTier.Power(0.875, 1.00), balance.power(WandTier.APPRENTICE));
-		assertEquals(new WandTier.Power(2.00, 1.50), balance.power(WandTier.ADEPT));
-		assertEquals(0.35, balance.focusDamageBonusPerPoint(), 1.0E-9);
+		assertEquals(new WandTier.Power(1.00, 1.00), balance.power(WandTier.APPRENTICE));
+		assertEquals(new WandTier.Power(1.00, 1.50), balance.power(WandTier.ADEPT));
+		assertEquals(0.0, balance.focusDamageBonusPerPoint(), 1.0E-9);
 		assertEquals(0.10, balance.focusControlBonusPerPoint(), 1.0E-9);
 		assertEquals("apprentice", WandTier.APPRENTICE.id());
 		assertEquals("adept", WandTier.ADEPT.id());
@@ -93,15 +104,15 @@ class BalanceDefaultsTest {
 		assertEquals(4, overridden.wordWeight(WordRegistry.FLICK));
 		assertEquals(1, defaults.wordWeight(WordRegistry.FLICK));
 		assertEquals(7, overridden.aetherPerWeight());
-		assertEquals(2, defaults.aetherPerWeight());
+		assertEquals(5, defaults.aetherPerWeight());
 		assertEquals(8, overridden.caps(WandTier.APPRENTICE).weightCap());
 		assertEquals(6, defaults.caps(WandTier.APPRENTICE).weightCap());
 		assertEquals(10, overridden.caps(WandTier.ADEPT).weightCap());
 		assertEquals(new WandTier.Power(5.0, 2.0), overridden.power(WandTier.ADEPT));
-		assertEquals(new WandTier.Power(2.0, 1.5), defaults.power(WandTier.ADEPT));
+		assertEquals(new WandTier.Power(1.0, 1.5), defaults.power(WandTier.ADEPT));
 		assertEquals(0.5, overridden.focusDamageBonusPerPoint(), 1.0E-9);
 		assertEquals(0.2, overridden.focusControlBonusPerPoint(), 1.0E-9);
-		assertEquals(0.35, defaults.focusDamageBonusPerPoint(), 1.0E-9);
+		assertEquals(0.0, defaults.focusDamageBonusPerPoint(), 1.0E-9);
 	}
 
 	@Test

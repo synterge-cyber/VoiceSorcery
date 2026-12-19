@@ -87,6 +87,28 @@ public final class ParticleTrails {
 				ring(level, ParticleTypes.ELECTRIC_SPARK, center, 6, 0.22, 0.06);
 				playAt(level, ModSounds.SHOCK_IMPACT, center, 0.6f, 1.35f);
 			}
+			case "beam_cast" -> {
+				ring(level, ParticleTypes.END_ROD, center, 6, 0.16, 0.05);
+				ring(level, ParticleTypes.ENCHANT, center, 4, 0.22, 0.02);
+				playAt(level, ModSounds.FLICK_CAST, center, 0.7f, 1.25f);
+			}
+			case "cone_cast" -> {
+				ring(level, ParticleTypes.SMALL_GUST, center, 8, 0.4, 0.08);
+				playAt(level, ModSounds.GALE_BURST, center, 0.65f, 1.15f);
+			}
+			case "quake_pulse" -> {
+				ring(level, ParticleTypes.CLOUD, center, 10, 0.7, 0.08);
+				ring(level, ParticleTypes.CRIT, center, 6, 0.4, 0.05);
+				playAt(level, ModSounds.GALE_BURST, center, 0.85f, 0.7f);
+			}
+			case "modifier_chain" -> {
+				ring(level, ParticleTypes.ELECTRIC_SPARK, center, 6, 0.2, 0.08);
+				playAt(level, ModSounds.SHOCK_IMPACT, center, 0.6f, 1.35f);
+			}
+			case "modifier_detonate" -> {
+				impactBurst(level, center, effect);
+				playAt(level, impactSound(effect), center, 0.85f, 0.95f);
+			}
 			case "damage_immune" -> {
 				ring(level, ParticleTypes.SMOKE, center, 4, 0.22, 0.02);
 				playAt(level, ModSounds.WARD_BLOCK, center, 0.45f, 0.75f);
@@ -108,6 +130,7 @@ public final class ParticleTrails {
 			case "rime" -> ParticleTypes.SNOWFLAKE;
 			case "shock" -> ParticleTypes.ELECTRIC_SPARK;
 			case "rend" -> ParticleTypes.CRIT;
+			case "quake" -> ParticleTypes.CLOUD;
 			default -> ParticleTypes.ENCHANT;
 		};
 		ParticleOptions secondary = switch (effect) {
@@ -116,6 +139,7 @@ public final class ParticleTrails {
 			case "rime" -> ParticleTypes.ITEM_SNOWBALL;
 			case "shock" -> ParticleTypes.END_ROD;
 			case "rend" -> ParticleTypes.ENCHANTED_HIT;
+			case "quake" -> ParticleTypes.CRIT;
 			default -> ParticleTypes.END_ROD;
 		};
 		ring(level, primary, center, 8, 0.28, 0.05);
@@ -129,6 +153,7 @@ public final class ParticleTrails {
 			case "rime" -> ModSounds.RIME_FROST;
 			case "shock" -> ModSounds.SHOCK_IMPACT;
 			case "rend" -> ModSounds.REND_IMPACT;
+			case "quake" -> ModSounds.GALE_BURST;
 			default -> ModSounds.FLICK_IMPACT;
 		};
 	}

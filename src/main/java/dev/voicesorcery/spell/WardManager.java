@@ -8,6 +8,8 @@ import dev.voicesorcery.VoiceSorcery;
 import dev.voicesorcery.balance.SpellPower;
 import dev.voicesorcery.blueprint.Blueprint;
 import dev.voicesorcery.config.ServerConfig;
+import dev.voicesorcery.spell.modifiers.ChainModifier;
+import dev.voicesorcery.spell.modifiers.DetonateModifier;
 
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
@@ -15,6 +17,7 @@ import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * Active Ward shields. A Ward grants config-driven absorption HP (default 4)
@@ -112,11 +115,27 @@ public final class WardManager {
 				ward.pageId(),
 				ward.castId()
 		);
+		context.hits().reserve(attacker.getUUID());
 		boolean applied = EffectApplier.applyTo(context, attacker, true);
 		if (applied) {
 			dev.voicesorcery.progression.TrialService.recordEvent(
 					caster, ward.pageId(), dev.voicesorcery.progression.TrialDefinition.WARD_BLOCK);
 			SpellFeedback.send(caster.level(), caster.position(), "ward_block", ward.blueprint().effect());
+			if (dev.voicesorcery.word.WordRegistry.QUAKE.equals(ward.blueprint().effect())) {
+				Vec3 pulseDirection = attacker.getEyePosition().subtract(caster.getEyePosition());
+				if (pulseDirection.lengthSqr() < 1.0E-8) {
+					pulseDirection = caster.getLookAngle();
+				}
+				EffectApplier.triggerQuakePulse(
+						context,
+						EffectApplier.bodyCenter(attacker),
+						pulseDirection);
+			} else {
+				// Ward bursts only when Detonate (or Quake, handled above) is present;
+				// old size-radius Ward pages stay single-target.
+				DetonateModifier.applyImpactBurst(context, EffectApplier.bodyCenter(attacker), attacker, false);
+			}
+			ChainModifier.apply(context, attacker);
 			endWard(caster);
 		}
 		return applied;

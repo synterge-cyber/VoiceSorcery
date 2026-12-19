@@ -6,9 +6,11 @@ import java.util.UUID;
 import dev.voicesorcery.VoiceSorcery;
 import dev.voicesorcery.balance.BalanceDefaults;
 import dev.voicesorcery.balance.CostModel;
+import dev.voicesorcery.balance.PreviewMetrics;
 import dev.voicesorcery.balance.SpellPower;
 import dev.voicesorcery.balance.WandTier;
 import dev.voicesorcery.blueprint.Blueprint;
+import dev.voicesorcery.config.ServerConfig;
 import dev.voicesorcery.network.ForgeConfirmC2S;
 import dev.voicesorcery.network.ForgeDraftC2S;
 import dev.voicesorcery.network.ForgePreviewS2C;
@@ -173,7 +175,7 @@ public final class Phase5SelfTest {
 							&& opened.rankCap() == 1
 							&& opened.pages().isEmpty()
 							&& opened.codex().isEmpty()
-							&& opened.research().size() == 5
+							&& opened.research().size() == 11
 							&& opened.upgrade().hasRankOne() == false
 							&& opened.upgrade().canUpgrade() == false);
 
@@ -188,10 +190,15 @@ public final class Phase5SelfTest {
 							&& empty.powerTier().isEmpty()
 							&& empty.damageMultiplier() == 0.0
 							&& empty.controlMultiplier() == 0.0
-							&& empty.focusPoints() == 0);
+							&& empty.focusPoints() == 0
+							&& empty.maxTargets() == 0
+							&& empty.areaBlocks() == 0.0
+							&& empty.expectedTotalDamage() == 0.0);
 
 			Blueprint fireDart = Blueprint.forged(WordRegistry.FLICK, WordRegistry.EMBER, List.of(), 1, 0);
 			BalanceDefaults balance = VoiceSorcery.serverConfig().toBalanceDefaults();
+			PreviewMetrics expectedFireDartMetrics = PreviewMetrics.compute(
+					fireDart, VoiceSorcery.serverConfig(), WandTier.APPRENTICE);
 			CostModel.Preview expectedFireDart = new CostModel(balance).preview(fireDart);
 			SpellPower expectedApprenticePower = SpellPower.of(fireDart, WandTier.APPRENTICE, balance);
 			ForgePreviewS2C noPaper = TableRequestHandler.handleForgeDraft(caster,
@@ -209,6 +216,9 @@ public final class Phase5SelfTest {
 							&& noPaper.paperHave() == 0
 							&& !noPaper.affordable()
 							&& !noPaper.canInscribe()
+							&& noPaper.maxTargets() == expectedFireDartMetrics.maxTargets()
+							&& noPaper.areaBlocks() == expectedFireDartMetrics.areaBlocks()
+							&& noPaper.expectedTotalDamage() == expectedFireDartMetrics.expectedTotalDamage()
 							&& hasError(noPaper, "insufficient_materials"));
 
 			caster.getInventory().add(new ItemStack(Items.PAPER, 5));
@@ -225,7 +235,11 @@ public final class Phase5SelfTest {
 							&& WandTier.APPRENTICE.id().equals(ready.powerTier())
 							&& ready.damageMultiplier() == expectedApprenticePower.damage()
 							&& ready.controlMultiplier() == expectedApprenticePower.control()
-							&& ready.focusPoints() == expectedApprenticePower.focusPoints());
+							&& ready.focusPoints() == expectedApprenticePower.focusPoints()
+							&& ready.maxTargets() == 1
+							&& ready.areaBlocks() == 0.0
+							&& Math.abs(ready.expectedTotalDamage()
+									- expectedFireDartMetrics.expectedTotalDamage()) < 1.0E-9);
 
 			Blueprint focusedDraft = fireDart.withSizeLevel(2);
 			caster.setItemSlot(EquipmentSlot.MAINHAND, ModItems.adeptWand());
@@ -239,7 +253,8 @@ public final class Phase5SelfTest {
 							&& focusedPreview.damageMultiplier() == expectedAdeptPower.damage()
 							&& focusedPreview.controlMultiplier() == expectedAdeptPower.control()
 							&& focusedPreview.focusPoints() == 2
-							&& expectedAdeptPower.damage() > expectedApprenticePower.damage());
+							&& Math.abs(expectedAdeptPower.damage() - expectedApprenticePower.damage()) < 1.0E-9
+							&& expectedAdeptPower.control() > expectedApprenticePower.control());
 
 			Blueprint unlearned = Blueprint.forged(WordRegistry.FLICK, WordRegistry.RIME, List.of(), 0, 0);
 			ForgePreviewS2C unlearnedPreview = TableRequestHandler.handleForgeDraft(caster,
@@ -450,10 +465,10 @@ public final class Phase5SelfTest {
 			caster.getInventory().add(new ItemStack(Items.FLINT, 2));
 			TableSyncS2C ready = TableRequestHandler.buildSync(caster, progress, TableSyncS2C.ActionResult.none());
 			long readyCount = ready.research().stream().filter(TableSyncS2C.ResearchView::canResearch).count();
-			check("research-sync-shows-five-recipes-materials-and-readiness",
-					ready.research().size() == 5
+			check("research-sync-shows-eleven-recipes-materials-and-readiness",
+					ready.research().size() == 11
 							&& readyCount == 5
-							&& ready.research().stream().allMatch(TableSyncS2C.ResearchView::parentKnown)
+							&& ready.research().stream().filter(TableSyncS2C.ResearchView::parentKnown).count() == 9
 							&& ready.research().stream().flatMap(view -> view.materials().stream())
 									.anyMatch(material -> material.itemId().equals("minecraft:lapis_lazuli")
 											&& material.need() == 1 && material.have() == 1)
@@ -462,7 +477,10 @@ public final class Phase5SelfTest {
 											&& material.need() == 1 && material.have() == 1)
 							&& ready.research().stream().flatMap(view -> view.materials().stream())
 									.anyMatch(material -> material.itemId().equals("minecraft:flint")
-											&& material.need() == 2 && material.have() == 2));
+											&& material.need() == 2 && material.have() == 2)
+							&& ready.research().stream().flatMap(view -> view.materials().stream())
+									.anyMatch(material -> material.itemId().equals("minecraft:spyglass")
+											&& material.need() == 1 && material.have() == 0));
 
 			TableSyncS2C rime = TableRequestHandler.handleResearch(caster, new ResearchC2S(WordRegistry.RIME.toString()));
 			TableSyncS2C split = TableRequestHandler.handleResearch(caster, new ResearchC2S(WordRegistry.SPLIT.toString()));
@@ -471,21 +489,121 @@ public final class Phase5SelfTest {
 			progress.setAether(100);
 			TableSyncS2C shock = TableRequestHandler.handleResearch(caster, new ResearchC2S(WordRegistry.SHOCK.toString()));
 			TableSyncS2C rend = TableRequestHandler.handleResearch(caster, new ResearchC2S(WordRegistry.REND.toString()));
-			check("research-handler-learns-all-five-words-and-consumes-materials",
-					rime.result().success() && split.result().success() && blink.result().success()
-							&& shock.result().success() && rend.result().success()
-							&& progress.knownWords().size() == 9
-							&& progress.aether() == 50
-							&& ProgressionService.countItem(caster, Items.POWDER_SNOW_BUCKET) == 0
-							&& ProgressionService.countItem(caster, Items.LAPIS_LAZULI) == 0
-							&& ProgressionService.countItem(caster, Items.SLIME_BALL) == 0
+			boolean oldWordsCheck = rime.result().success() && split.result().success() && blink.result().success()
+					&& shock.result().success() && rend.result().success()
+					&& progress.knownWords().size() == 9
+					&& progress.aether() == 50
+					&& ProgressionService.countItem(caster, Items.POWDER_SNOW_BUCKET) == 0
+					&& ProgressionService.countItem(caster, Items.LAPIS_LAZULI) == 0
+					&& ProgressionService.countItem(caster, Items.SLIME_BALL) == 0
+					&& ProgressionService.countItem(caster, Items.AMETHYST_SHARD) == 0
+					&& ProgressionService.countItem(caster, Items.ENDER_PEARL) == 0
+					&& ProgressionService.countItem(caster, Items.PHANTOM_MEMBRANE) == 0
+					&& ProgressionService.countItem(caster, Items.LIGHTNING_ROD) == 0
+					&& ProgressionService.countItem(caster, Items.IRON_INGOT) == 0
+					&& ProgressionService.countItem(caster, Items.FLINT) == 0
+					&& rend.research().stream().filter(TableSyncS2C.ResearchView::known).count() == 5;
+			check("research-handler-learns-all-five-v013-words-and-consumes-materials", oldWordsCheck,
+					"rime=" + rime.result().reason() + " split=" + split.result().reason()
+							+ " blink=" + blink.result().reason() + " shock=" + shock.result().reason()
+							+ " rend=" + rend.result().reason()
+							+ " known=" + progress.knownWords().size() + " aether=" + progress.aether()
+							+ " powder=" + ProgressionService.countItem(caster, Items.POWDER_SNOW_BUCKET)
+							+ " lapis=" + ProgressionService.countItem(caster, Items.LAPIS_LAZULI)
+							+ " slime=" + ProgressionService.countItem(caster, Items.SLIME_BALL)
+							+ " amethyst=" + ProgressionService.countItem(caster, Items.AMETHYST_SHARD)
+							+ " pearl=" + ProgressionService.countItem(caster, Items.ENDER_PEARL)
+							+ " membrane=" + ProgressionService.countItem(caster, Items.PHANTOM_MEMBRANE)
+							+ " rod=" + ProgressionService.countItem(caster, Items.LIGHTNING_ROD)
+							+ " iron=" + ProgressionService.countItem(caster, Items.IRON_INGOT)
+							+ " flint=" + ProgressionService.countItem(caster, Items.FLINT)
+							+ " knownViews=" + rend.research().stream()
+									.filter(TableSyncS2C.ResearchView::known).count());
+
+			caster.getInventory().add(new ItemStack(Items.SPYGLASS, 1));
+			caster.getInventory().add(new ItemStack(Items.PRISMARINE_CRYSTALS, 2));
+			caster.getInventory().add(new ItemStack(Items.WIND_CHARGE, 1));
+			caster.getInventory().add(new ItemStack(Items.FEATHER, 2));
+			caster.getInventory().add(new ItemStack(Items.IRON_INGOT, 3));
+			caster.getInventory().add(new ItemStack(Items.GUNPOWDER, 4));
+			caster.getInventory().add(new ItemStack(Items.IRON_CHAIN, 1));
+			caster.getInventory().add(new ItemStack(Items.AMETHYST_SHARD, 2));
+			caster.getInventory().add(new ItemStack(Items.ARROW, 2));
+			caster.getInventory().add(new ItemStack(Items.FIRE_CHARGE, 1));
+			TableSyncS2C allReady = TableRequestHandler.buildSync(caster, progress, TableSyncS2C.ActionResult.none());
+			check("research-sync-shows-all-v014-recipes-ready-after-parents",
+					allReady.research().stream().allMatch(TableSyncS2C.ResearchView::parentKnown)
+							&& allReady.research().stream().filter(TableSyncS2C.ResearchView::canResearch).count() == 6);
+			progress.setAether(100);
+			TableSyncS2C beam = TableRequestHandler.handleResearch(caster, new ResearchC2S(WordRegistry.BEAM.toString()));
+			TableSyncS2C cone = TableRequestHandler.handleResearch(caster, new ResearchC2S(WordRegistry.CONE.toString()));
+			TableSyncS2C quake = TableRequestHandler.handleResearch(caster, new ResearchC2S(WordRegistry.QUAKE.toString()));
+			check("research-handler-learns-beam-cone-and-quake",
+					beam.result().success() && cone.result().success() && quake.result().success()
+							&& progress.knowsWord(WordRegistry.BEAM)
+							&& progress.knowsWord(WordRegistry.CONE)
+							&& progress.knowsWord(WordRegistry.QUAKE)
+							&& progress.knownWords().size() == 12
+							&& progress.aether() == 20
+							&& ProgressionService.countItem(caster, Items.SPYGLASS) == 0
+							&& ProgressionService.countItem(caster, Items.PRISMARINE_CRYSTALS) == 0
+							&& ProgressionService.countItem(caster, Items.WIND_CHARGE) == 0
+							&& ProgressionService.countItem(caster, Items.FEATHER) == 0
+							&& ProgressionService.countItem(caster, Items.GUNPOWDER) == 2
+							&& ProgressionService.countItem(caster, Items.IRON_INGOT) == 1);
+			progress.setAether(100);
+			TableSyncS2C chain = TableRequestHandler.handleResearch(caster, new ResearchC2S(WordRegistry.CHAIN.toString()));
+			TableSyncS2C pierce = TableRequestHandler.handleResearch(caster, new ResearchC2S(WordRegistry.PIERCE.toString()));
+			TableSyncS2C detonate = TableRequestHandler.handleResearch(caster, new ResearchC2S(WordRegistry.DETONATE.toString()));
+			check("research-handler-learns-chain-pierce-and-detonate",
+					chain.result().success() && pierce.result().success() && detonate.result().success()
+							&& progress.knowsWord(WordRegistry.CHAIN)
+							&& progress.knowsWord(WordRegistry.PIERCE)
+							&& progress.knowsWord(WordRegistry.DETONATE)
+							&& progress.knownWords().size() == 15
+							&& progress.aether() == 30
+							&& ProgressionService.countItem(caster, Items.IRON_CHAIN) == 0
 							&& ProgressionService.countItem(caster, Items.AMETHYST_SHARD) == 0
-							&& ProgressionService.countItem(caster, Items.ENDER_PEARL) == 0
-							&& ProgressionService.countItem(caster, Items.PHANTOM_MEMBRANE) == 0
-							&& ProgressionService.countItem(caster, Items.LIGHTNING_ROD) == 0
+							&& ProgressionService.countItem(caster, Items.ARROW) == 0
 							&& ProgressionService.countItem(caster, Items.IRON_INGOT) == 0
-							&& ProgressionService.countItem(caster, Items.FLINT) == 0
-							&& rend.research().stream().allMatch(TableSyncS2C.ResearchView::known));
+							&& ProgressionService.countItem(caster, Items.GUNPOWDER) == 0
+							&& ProgressionService.countItem(caster, Items.FIRE_CHARGE) == 0
+							&& detonate.research().stream().allMatch(TableSyncS2C.ResearchView::known));
+
+			caster.setItemSlot(EquipmentSlot.MAINHAND, ModItems.adeptWand());
+			Blueprint multiDraft = Blueprint.forged(WordRegistry.BEAM, WordRegistry.EMBER,
+					List.of(WordRegistry.PIERCE, WordRegistry.CHAIN), 0, 0);
+			ForgePreviewS2C multiPreview = TableRequestHandler.handleForgeDraft(caster,
+					new ForgeDraftC2S(91, multiDraft, "Multi Modifier"));
+			caster.setItemSlot(EquipmentSlot.MAINHAND, ModItems.apprenticeWand());
+			ServerConfig previewConfig = VoiceSorcery.serverConfig();
+			PreviewMetrics multiMetrics = PreviewMetrics.compute(
+					multiDraft, previewConfig, WandTier.ADEPT);
+			double multiEmber = previewConfig.spells.emberDamage
+					* SpellPower.of(multiDraft, WandTier.ADEPT, previewConfig.toBalanceDefaults()).damage();
+			double multiPierce = previewConfig.spells.pierceFalloff;
+			double multiChain = previewConfig.spells.chainFalloff;
+			double expectedMultiDamage = multiEmber * (1.0 + multiPierce
+					+ multiPierce * multiPierce + multiChain + multiChain * multiChain);
+			check("forge-preview-supports-selected-modifier-list-and-metric-fields",
+					multiPreview.previewAvailable()
+							&& multiPreview.maxTargets() == 5
+							&& multiPreview.maxTargets() == multiMetrics.maxTargets()
+							&& multiPreview.areaBlocks() == multiMetrics.areaBlocks()
+							&& Math.abs(multiPreview.expectedTotalDamage() - multiMetrics.expectedTotalDamage()) < 1.0E-9
+							&& Math.abs(multiPreview.expectedTotalDamage() - expectedMultiDamage) < 1.0E-6);
+			Blueprint conflictDraft = Blueprint.forged(WordRegistry.FLICK, WordRegistry.EMBER,
+					List.of(WordRegistry.SPLIT, WordRegistry.PIERCE), 0, 0);
+			Blueprint limitDraft = Blueprint.forged(WordRegistry.FLICK, WordRegistry.EMBER,
+					List.of(WordRegistry.CHAIN, WordRegistry.PIERCE, WordRegistry.DETONATE), 0, 0);
+			ForgePreviewS2C conflictPreview = TableRequestHandler.handleForgeDraft(caster,
+					new ForgeDraftC2S(92, conflictDraft, "Conflict Draft"));
+			ForgePreviewS2C limitPreview = TableRequestHandler.handleForgeDraft(caster,
+					new ForgeDraftC2S(93, limitDraft, "Limit Draft"));
+			check("forge-preview-surfaces-modifier-conflict-and-limit-errors",
+					hasError(conflictPreview, "modifier_conflict")
+							&& hasError(limitPreview, "modifier_limit_exceeded"));
+			progress.setAether(50);
 			TableSyncS2C repeat = TableRequestHandler.handleResearch(caster, new ResearchC2S(WordRegistry.RIME.toString()));
 			TableSyncS2C unknown = TableRequestHandler.handleResearch(caster, new ResearchC2S("voicesorcery:no_such_word"));
 			check("research-handler-rejects-known-and-unknown-recipes",
@@ -624,7 +742,7 @@ public final class Phase5SelfTest {
 					new ForgeConfirmC2S(ForgeConfirmC2S.Mode.FORGE, emberDart, "", "Ember Dart"));
 			GrimoirePage emberPage = findPage(progress, "Ember Dart");
 			check("forge-second-blueprint-after-research-through-handler",
-					emberForged.result().success() && emberPage != null && progress.knownWords().size() == 9);
+					emberForged.result().success() && emberPage != null && progress.knownWords().size() == 15);
 			TrialService.recordEvent(caster, emberPage.id(), emberPage.trials().get(0));
 			TrialService.recordEvent(caster, emberPage.id(), emberPage.trials().get(1));
 			TableSyncS2C mutated = TableRequestHandler.handlePageAction(caster,
@@ -843,8 +961,13 @@ public final class Phase5SelfTest {
 		}
 
 		void check(String name, boolean condition) {
+			check(name, condition, "");
+		}
+
+		void check(String name, boolean condition, String failureDetail) {
 			if (!condition) {
-				throw new IllegalStateException("check failed: " + name);
+				throw new IllegalStateException("check failed: " + name
+						+ (failureDetail == null || failureDetail.isEmpty() ? "" : " (" + failureDetail + ")"));
 			}
 			passed++;
 			VoiceSorcery.LOGGER.info("{} PASS {}", LOG_PREFIX, name);

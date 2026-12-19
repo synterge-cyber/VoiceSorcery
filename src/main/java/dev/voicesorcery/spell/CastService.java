@@ -64,6 +64,7 @@ public final class CastService {
 	private final EffectScheduler scheduler = new EffectScheduler();
 	private final WardManager wards = new WardManager();
 	private final CombatStatusService statuses = new CombatStatusService();
+	private final PendingPulseService pendingPulses = new PendingPulseService();
 	private final SpellExecutor executor = new SpellExecutor(this);
 	private final Map<UUID, CastSession> activeSessions = new HashMap<>();
 	private final Map<UUID, Integer> liveProjectiles = new HashMap<>();
@@ -87,6 +88,14 @@ public final class CastService {
 		return statuses;
 	}
 
+	public PendingPulseService pendingPulses() {
+		return pendingPulses;
+	}
+
+	public int pendingPulseCount() {
+		return pendingPulses.pendingCount();
+	}
+
 	public Stats stats() {
 		return new Stats(projectilesSpawned, splitChildrenSpawned, castsCompleted, castsCancelled, castsRejected);
 	}
@@ -96,6 +105,7 @@ public final class CastService {
 		scheduler.clear();
 		wards.clear();
 		statuses.clear();
+		pendingPulses.clear();
 		liveProjectiles.clear();
 		lastOutcomes.clear();
 		lastRegenSyncTick.clear();
@@ -128,6 +138,7 @@ public final class CastService {
 				return;
 			}
 			service.statuses.onDeath(entity);
+			service.pendingPulses.cancelOwnedBy(entity.getUUID());
 			if (entity instanceof ServerPlayer player) {
 				service.cancel(player);
 				service.wards.onDeath(player);
@@ -139,6 +150,7 @@ public final class CastService {
 				service.cancel(player);
 				service.wards.onDeath(player);
 				service.statuses.onPlayerLeave(player);
+				service.pendingPulses.cancelOwnedBy(player.getUUID());
 			}
 		});
 		ServerEntityEvents.ENTITY_LOAD.register((entity, world) -> {
@@ -151,6 +163,7 @@ public final class CastService {
 			CastService service = VoiceSorcery.castService();
 			if (service != null) {
 				service.statuses.onUnload(entity);
+				service.pendingPulses.cancelOwnedBy(entity.getUUID());
 			}
 		});
 		ServerLifecycleEvents.SERVER_STARTING.register(server -> VoiceSorcery.reloadServerConfig());
@@ -198,7 +211,7 @@ public final class CastService {
 		Blueprint blueprint = null;
 		CostModel.Preview preview = null;
 		if (rejectReason == null) {
-			BlueprintValidator validator = new BlueprintValidator(balance);
+			BlueprintValidator validator = new BlueprintValidator(balance, config.caps.maxModifiersPerBlueprint);
 			BlueprintValidator.Result result = cantrip
 					? validator.validateCantrip(page.effectiveBlueprint())
 					: validator.validate(page.effectiveBlueprint(), BlueprintValidator.ValidationContext.allWords(tier));
@@ -420,6 +433,7 @@ public final class CastService {
 		scheduler.tick(now);
 		wards.tick(now);
 		statuses.tick(server, now);
+		pendingPulses.tick(server, now);
 		ServerConfig config = VoiceSorcery.serverConfig();
 		BalanceDefaults balance = config.toBalanceDefaults();
 

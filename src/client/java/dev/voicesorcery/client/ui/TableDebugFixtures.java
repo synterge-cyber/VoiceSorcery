@@ -68,6 +68,7 @@ public final class TableDebugFixtures {
 	}
 
 	private static List<Word> buildForms() {
+		Identifier debugModifier = id("debug_extended_resonant_split_modifier_01");
 		return java.util.stream.IntStream.rangeClosed(1, 12)
 				.mapToObj(index -> (Word) new FormWord(
 						debugFormId(index),
@@ -75,7 +76,9 @@ public final class TableDebugFixtures {
 						Word.Source.RESEARCH,
 						true,
 						true,
-						false))
+						false,
+						false,
+						java.util.Set.of(debugModifier)))
 				.toList();
 	}
 
@@ -89,13 +92,11 @@ public final class TableDebugFixtures {
 	}
 
 	private static List<Word> buildModifiers() {
-		Identifier debugForm = debugFormId(1);
 		return java.util.stream.IntStream.rangeClosed(1, 12)
 				.mapToObj(index -> (Word) new ModifierWord(
 						id("debug_extended_resonant_split_modifier_" + String.format("%02d", index)),
 						1 + (index % 3),
-						Word.Source.RESEARCH,
-						java.util.Set.of(debugForm)))
+						Word.Source.RESEARCH))
 				.toList();
 	}
 }

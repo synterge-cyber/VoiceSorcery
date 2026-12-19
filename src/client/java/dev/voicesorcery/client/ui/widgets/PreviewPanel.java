@@ -37,6 +37,7 @@ public final class PreviewPanel {
 			}
 			cursorY += TableStyle.LINE_HEIGHT * 2;
 			cursorY += UiKit.wrappedHeight(font, effectComponent(preview), width, 3);
+			cursorY += UiKit.wrappedHeight(font, metricsComponent(preview), width, 2);
 			cursorY += 2;
 			cursorY += TableStyle.LINE_HEIGHT;
 			cursorY += UiKit.wrappedHeight(font, costComponent(preview), width, 2);
@@ -162,6 +163,14 @@ public final class PreviewPanel {
 						UiKit.COLOR_INFO);
 			}
 			cursorY += summaryLines * TableStyle.LINE_HEIGHT;
+			Component metrics = metricsComponent(preview);
+			int metricLines = Math.min(2, UiKit.wrappedLineCount(font, metrics, maxWidth));
+			if (fits(cursorY, bottom) && metricLines > 0) {
+				int available = Math.min(bottom - cursorY, 2 * TableStyle.LINE_HEIGHT);
+				UiKit.drawWrappedBounded(graphics, font, metrics, cursorX, cursorY, maxWidth, available,
+						UiKit.COLOR_INFO);
+			}
+			cursorY += metricLines * TableStyle.LINE_HEIGHT;
 			cursorY += 2;
 			Component kind = preview.knownSignature()
 					? Component.translatable("voicesorcery.table.preview.known_blueprint")
@@ -257,5 +266,12 @@ public final class PreviewPanel {
 	private static Component costComponent(ForgePreviewS2C preview) {
 		return Component.translatable("voicesorcery.table.preview.inscription_cost",
 				preview.paperCost(), preview.inscriptionAetherCost(), preview.paperHave(), preview.aetherHave());
+	}
+
+	private static Component metricsComponent(ForgePreviewS2C preview) {
+		String area = String.format(Locale.ROOT, "%.1f", preview.areaBlocks());
+		String damage = String.format(Locale.ROOT, "%.1f", preview.expectedTotalDamage());
+		return Component.translatable("voicesorcery.table.preview.metrics",
+				preview.maxTargets(), area, damage);
 	}
 }

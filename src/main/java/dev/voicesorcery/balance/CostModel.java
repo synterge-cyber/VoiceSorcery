@@ -125,6 +125,12 @@ public final class CostModel {
 			ModifierWord modifier = WordRegistry.modifier(modifierId).orElseThrow();
 			if (modifierId.equals(WordRegistry.SPLIT)) {
 				summary.append(" Split: spawns two child projectiles on impact at 60% effect potency.");
+			} else if (modifierId.equals(WordRegistry.CHAIN)) {
+				summary.append(" Chain: jumps deterministically to nearby targets with per-hop falloff.");
+			} else if (modifierId.equals(WordRegistry.PIERCE)) {
+				summary.append(" Pierce: passes through additional targets with falloff.");
+			} else if (modifierId.equals(WordRegistry.DETONATE)) {
+				summary.append(" Detonate: adds an impact area burst within the radius cap.");
 			} else {
 				summary.append(' ').append(capitalize(displayName(modifier.id()))).append('.');
 			}
@@ -132,7 +138,7 @@ public final class CostModel {
 		if (blueprint.mutation() != null) {
 			MutationRegistry.Definition mutation = MutationRegistry.get(blueprint.mutation())
 					.orElseThrow(() -> new IllegalArgumentException("Unknown mutation: " + blueprint.mutation()));
-			summary.append(" Mutation ").append(capitalize(displayName(mutation.id())))
+			summary.append(" Mutation ").append(titleCase(mutation.id()))
 					.append(" (+").append(balance.mutationWeight(mutation.id())).append(" Weight): ")
 					.append(mutationDescription(mutation.id()))
 					.append('.');
@@ -160,6 +166,12 @@ public final class CostModel {
 		if (formId.equals(WordRegistry.BLINK)) {
 			return "Blink teleport";
 		}
+		if (formId.equals(WordRegistry.BEAM)) {
+			return "Beam line";
+		}
+		if (formId.equals(WordRegistry.CONE)) {
+			return "Cone blast";
+		}
 		return capitalize(displayName(formId));
 	}
 
@@ -170,6 +182,12 @@ public final class CostModel {
 		}
 		if (formId.equals(WordRegistry.BLINK)) {
 			return "applies " + effect + " in a burst on arrival";
+		}
+		if (formId.equals(WordRegistry.BEAM)) {
+			return "applies " + effect + " along a bounded line";
+		}
+		if (formId.equals(WordRegistry.CONE)) {
+			return "applies " + effect + " in a forward cone";
 		}
 		return "applies " + effect + " on impact";
 	}
@@ -192,6 +210,10 @@ public final class CostModel {
 		if (effectId.equals(WordRegistry.REND)) {
 			return "Rend impact damage plus stacking bleed"
 					+ " (Deep Cut strengthens bleed, Sunder breaks armor)";
+		}
+		if (effectId.equals(WordRegistry.QUAKE)) {
+			return "Quake physical area impact with heavy knockback and stagger"
+					+ " (Aftershock adds a delayed pulse, Fault Line focuses the pulse into a line)";
 		}
 		return capitalize(displayName(effectId));
 	}
@@ -216,7 +238,7 @@ public final class CostModel {
 			return "+3 cold damage to already slowed or frozen targets";
 		}
 		if (mutationId.equals(MutationRegistry.SHOCK_CHAIN)) {
-			return "Chain jumps to nearby targets with 65% falloff per jump, up to 2 jumps";
+			return "Shock Chain jumps to nearby targets with 65% falloff per jump, up to 2 jumps";
 		}
 		if (mutationId.equals(MutationRegistry.OVERLOAD)) {
 			return "Overload multiplies the primary Shock hit by 1.6; no chain";
@@ -226,6 +248,12 @@ public final class CostModel {
 		}
 		if (mutationId.equals(MutationRegistry.SUNDER)) {
 			return "Sunder breaks 25% of armor for 6 seconds";
+		}
+		if (mutationId.equals(MutationRegistry.AFTERSHOCK)) {
+			return "Aftershock leaves a delayed second Quake pulse at 60% potency";
+		}
+		if (mutationId.equals(MutationRegistry.FAULT_LINE)) {
+			return "Fault Line directs the Quake pulse along a bounded line";
 		}
 		return capitalize(displayName(mutationId));
 	}
@@ -242,6 +270,22 @@ public final class CostModel {
 				builder.append(' ');
 			}
 			builder.append(part);
+		}
+		return builder.toString();
+	}
+
+	private static String titleCase(Identifier id) {
+		String name = displayName(id);
+		String[] words = name.split(" ");
+		StringBuilder builder = new StringBuilder();
+		for (String word : words) {
+			if (word.isEmpty()) {
+				continue;
+			}
+			if (!builder.isEmpty()) {
+				builder.append(' ');
+			}
+			builder.append(capitalize(word));
 		}
 		return builder.toString();
 	}

@@ -108,7 +108,7 @@ public final class MutationService {
 			return new Result(false, "invalid_mutation", page, mutationId, false);
 		}
 		Blueprint evolved = page.blueprint().withMutation(mutationId).canonical();
-		BlueprintValidator validator = new BlueprintValidator(balance);
+		BlueprintValidator validator = new BlueprintValidator(balance, config.caps.maxModifiersPerBlueprint);
 		BlueprintValidator.Result validation = validator.validate(
 				evolved,
 				BlueprintValidator.ValidationContext.forPlayer(progress.knownWords(), heldTier)

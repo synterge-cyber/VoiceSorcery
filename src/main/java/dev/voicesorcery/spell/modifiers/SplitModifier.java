@@ -8,7 +8,12 @@ import java.util.Objects;
 import java.util.UUID;
 
 import dev.voicesorcery.spell.FlickProjectile;
+import dev.voicesorcery.word.FormWord;
+import dev.voicesorcery.word.WordRegistry;
 
+import java.util.List;
+
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec3;
@@ -16,12 +21,38 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * Split modifier: spawns at most two short-lived child Flick projectiles at
- * 60% child power. Children never split again.
+ * 60% child power. Children never split again. Compatibility comes from
+ * {@link FormWord#isProjectileProducing()} and
+ * {@link FormWord#supportsModifier(Identifier)} metadata rather than a
+ * hard-coded Form check, so future projectile-producing Forms can opt in.
  */
 public final class SplitModifier {
 	public static final int HARD_MAX_CHILDREN = 2;
 
 	private SplitModifier() {
+	}
+
+	/** Metadata gate: only projectile-producing Forms declaring Split opt in. */
+	public static boolean supportsSplit(@Nullable FormWord form) {
+		return form != null
+				&& form.isProjectileProducing()
+				&& form.supportsModifier(WordRegistry.SPLIT);
+	}
+
+	/** Pure metadata path used by runtime and tests for future projectile Forms. */
+	public static boolean shouldSplit(@Nullable FormWord form, @Nullable List<Identifier> modifiers) {
+		return supportsSplit(form)
+				&& modifiers != null
+				&& modifiers.contains(WordRegistry.SPLIT);
+	}
+
+	/** Runtime gate for a forged Blueprint. */
+	public static boolean shouldSplit(@Nullable Blueprint blueprint) {
+		if (blueprint == null) {
+			return false;
+		}
+		FormWord form = WordRegistry.form(blueprint.form()).orElse(null);
+		return shouldSplit(form, blueprint.modifiers());
 	}
 
 	public static int spawnChildren(

@@ -74,6 +74,60 @@ public record ResearchRecipe(
 								new ItemCost(Items.FLINT, 2)
 						),
 						25
+				),
+				new ResearchRecipe(
+						WordRegistry.BEAM,
+						WordRegistry.FLICK,
+						List.of(
+								new ItemCost(Items.SPYGLASS, 1),
+								new ItemCost(Items.PRISMARINE_CRYSTALS, 2)
+						),
+						25
+				),
+				new ResearchRecipe(
+						WordRegistry.CONE,
+						WordRegistry.GALE,
+						List.of(
+								new ItemCost(Items.WIND_CHARGE, 1),
+								new ItemCost(Items.FEATHER, 2)
+						),
+						25
+				),
+				new ResearchRecipe(
+						WordRegistry.QUAKE,
+						WordRegistry.REND,
+						List.of(
+								new ItemCost(Items.IRON_INGOT, 2),
+								new ItemCost(Items.GUNPOWDER, 2)
+						),
+						30
+				),
+				new ResearchRecipe(
+						WordRegistry.CHAIN,
+						WordRegistry.SHOCK,
+						List.of(
+								new ItemCost(Items.IRON_CHAIN, 1),
+								new ItemCost(Items.AMETHYST_SHARD, 2)
+						),
+						25
+				),
+				new ResearchRecipe(
+						WordRegistry.PIERCE,
+						WordRegistry.FLICK,
+						List.of(
+								new ItemCost(Items.ARROW, 2),
+								new ItemCost(Items.IRON_INGOT, 1)
+						),
+						20
+				),
+				new ResearchRecipe(
+						WordRegistry.DETONATE,
+						WordRegistry.EMBER,
+						List.of(
+								new ItemCost(Items.GUNPOWDER, 2),
+								new ItemCost(Items.FIRE_CHARGE, 1)
+						),
+						25
 				)
 		);
 	}

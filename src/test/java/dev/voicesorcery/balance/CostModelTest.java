@@ -25,8 +25,8 @@ class CostModelTest {
 		CostModel.Preview preview = costModel.preview(Blueprint.cantrip());
 		assertEquals(1, preview.weight());
 		assertEquals(0, preview.aetherCost());
-		assertEquals(12, preview.channelTicks());
-		assertEquals(24, preview.cooldownTicks());
+		assertEquals(13, preview.channelTicks());
+		assertEquals(25, preview.cooldownTicks());
 		assertTrue(preview.effectSummary().contains("cantrip"));
 	}
 
@@ -35,9 +35,9 @@ class CostModelTest {
 		Blueprint fireDart = Blueprint.forged(WordRegistry.FLICK, WordRegistry.EMBER, List.of(), 1, 0);
 		CostModel.Preview preview = costModel.preview(fireDart);
 		assertEquals(4, preview.weight());
-		assertEquals(8, preview.aetherCost());
-		assertEquals(18, preview.channelTicks());
-		assertEquals(36, preview.cooldownTicks());
+		assertEquals(20, preview.aetherCost());
+		assertEquals(22, preview.channelTicks());
+		assertEquals(40, preview.cooldownTicks());
 		assertTrue(preview.effectSummary().contains("Flick"));
 		assertTrue(preview.effectSummary().contains("Ember"));
 		assertTrue(preview.effectSummary().contains("range 1"));
@@ -48,9 +48,9 @@ class CostModelTest {
 		Blueprint split = Blueprint.forged(WordRegistry.FLICK, WordRegistry.EMBER, List.of(WordRegistry.SPLIT), 0, 0);
 		CostModel.Preview preview = costModel.preview(split);
 		assertEquals(5, preview.weight());
-		assertEquals(10, preview.aetherCost());
-		assertEquals(20, preview.channelTicks());
-		assertEquals(40, preview.cooldownTicks());
+		assertEquals(25, preview.aetherCost());
+		assertEquals(25, preview.channelTicks());
+		assertEquals(45, preview.cooldownTicks());
 		assertTrue(preview.effectSummary().contains("Split"));
 	}
 
@@ -59,9 +59,9 @@ class CostModelTest {
 		Blueprint frostbolt = Blueprint.forged(WordRegistry.FLICK, WordRegistry.RIME, List.of(), 1, 0);
 		CostModel.Preview preview = costModel.preview(frostbolt);
 		assertEquals(4, preview.weight());
-		assertEquals(8, preview.aetherCost());
-		assertEquals(18, preview.channelTicks());
-		assertEquals(36, preview.cooldownTicks());
+		assertEquals(20, preview.aetherCost());
+		assertEquals(22, preview.channelTicks());
+		assertEquals(40, preview.cooldownTicks());
 	}
 
 	@Test
@@ -69,9 +69,9 @@ class CostModelTest {
 		Blueprint emberWard = Blueprint.forged(WordRegistry.WARD, WordRegistry.EMBER, List.of(), 0, 0);
 		CostModel.Preview preview = costModel.preview(emberWard);
 		assertEquals(4, preview.weight());
-		assertEquals(8, preview.aetherCost());
-		assertEquals(18, preview.channelTicks());
-		assertEquals(76, preview.cooldownTicks());
+		assertEquals(20, preview.aetherCost());
+		assertEquals(22, preview.channelTicks());
+		assertEquals(80, preview.cooldownTicks());
 		assertTrue(preview.effectSummary().contains("range disabled"));
 	}
 
@@ -80,9 +80,9 @@ class CostModelTest {
 		Blueprint galeBlink = Blueprint.forged(WordRegistry.BLINK, WordRegistry.GALE, List.of(), 1, 0);
 		CostModel.Preview preview = costModel.preview(galeBlink);
 		assertEquals(6, preview.weight());
-		assertEquals(12, preview.aetherCost());
-		assertEquals(22, preview.channelTicks());
-		assertEquals(74, preview.cooldownTicks());
+		assertEquals(30, preview.aetherCost());
+		assertEquals(28, preview.channelTicks());
+		assertEquals(80, preview.cooldownTicks());
 		assertTrue(preview.effectSummary().contains("arrival"));
 	}
 
@@ -93,9 +93,9 @@ class CostModelTest {
 
 		CostModel.Preview preview = costModel.preview(blink);
 		assertEquals(3, preview.weight());
-		assertEquals(6, preview.aetherCost());
-		assertEquals(16, preview.channelTicks());
-		assertEquals(62, preview.cooldownTicks());
+		assertEquals(15, preview.aetherCost());
+		assertEquals(19, preview.channelTicks());
+		assertEquals(65, preview.cooldownTicks());
 		assertTrue(preview.effectSummary().contains("Blink teleport"));
 		assertTrue(preview.effectSummary().contains("range 0"));
 		assertTrue(preview.effectSummary().contains("size disabled"));
@@ -105,9 +105,9 @@ class CostModelTest {
 		assertEquals(5, costModel.weight(rangeTwo));
 		CostModel.Preview rangedPreview = costModel.preview(rangeTwo);
 		assertEquals(5, rangedPreview.weight());
-		assertEquals(10, rangedPreview.aetherCost());
-		assertEquals(20, rangedPreview.channelTicks());
-		assertEquals(70, rangedPreview.cooldownTicks());
+		assertEquals(25, rangedPreview.aetherCost());
+		assertEquals(25, rangedPreview.channelTicks());
+		assertEquals(75, rangedPreview.cooldownTicks());
 		assertTrue(rangedPreview.effectSummary().contains("range 2"));
 		assertTrue(rangedPreview.effectSummary().contains("size disabled"));
 	}
@@ -138,9 +138,9 @@ class CostModelTest {
 		CostModel.Preview shockPreview = costModel.preview(shock);
 		CostModel.Preview emberPreview = costModel.preview(ember);
 		assertEquals(4, shockPreview.weight(), "Flick 1 + Shock 3");
-		assertEquals(8, shockPreview.aetherCost());
-		assertEquals(18, shockPreview.channelTicks());
-		assertEquals(36, shockPreview.cooldownTicks());
+		assertEquals(20, shockPreview.aetherCost());
+		assertEquals(22, shockPreview.channelTicks());
+		assertEquals(40, shockPreview.cooldownTicks());
 		assertTrue(shockPreview.weight() > emberPreview.weight());
 		assertTrue(shockPreview.aetherCost() > emberPreview.aetherCost());
 		assertTrue(shockPreview.cooldownTicks() > emberPreview.cooldownTicks());
@@ -162,7 +162,7 @@ class CostModelTest {
 		Blueprint rend = Blueprint.forged(WordRegistry.FLICK, WordRegistry.REND);
 		CostModel.Preview rendPreview = costModel.preview(rend);
 		assertEquals(3, rendPreview.weight(), "Flick 1 + Rend 2");
-		assertEquals(6, rendPreview.aetherCost());
+		assertEquals(15, rendPreview.aetherCost());
 		assertTrue(rendPreview.effectSummary().contains("Rend"));
 		assertTrue(rendPreview.effectSummary().contains("bleed"));
 		assertTrue(rendPreview.effectSummary().contains("Deep Cut"));
@@ -194,22 +194,22 @@ class CostModelTest {
 		Blueprint ward = Blueprint.forged(WordRegistry.WARD, WordRegistry.EMBER, List.of(), 0, 2);
 		CostModel.Preview wardPreview = costModel.preview(ward);
 		assertEquals(6, wardPreview.weight());
-		assertEquals(12, wardPreview.aetherCost());
-		assertEquals(22, wardPreview.channelTicks());
-		assertEquals(84, wardPreview.cooldownTicks());
+		assertEquals(30, wardPreview.aetherCost());
+		assertEquals(28, wardPreview.channelTicks());
+		assertEquals(90, wardPreview.cooldownTicks());
 
 		Blueprint blink = Blueprint.forged(WordRegistry.BLINK, WordRegistry.GALE, List.of(), 2, 0);
 		assertEquals(7, costModel.weight(blink));
-		assertEquals(50 + 4 * 7, costModel.preview(blink).cooldownTicks());
+		assertEquals(50 + 5 * 7, costModel.preview(blink).cooldownTicks());
 
 		// Flick(1) + Ember(2) + Split(2) = 5; Cinder adds 1 -> 6.
 		Blueprint mutated = Blueprint.forged(WordRegistry.FLICK, WordRegistry.EMBER,
 				List.of(WordRegistry.SPLIT), 0, 0).withMutation(MutationRegistry.CINDER);
 		CostModel.Preview mutatedPreview = costModel.preview(mutated);
 		assertEquals(6, mutatedPreview.weight());
-		assertEquals(12, mutatedPreview.aetherCost());
-		assertEquals(22, mutatedPreview.channelTicks());
-		assertEquals(44, mutatedPreview.cooldownTicks());
+		assertEquals(30, mutatedPreview.aetherCost());
+		assertEquals(28, mutatedPreview.channelTicks());
+		assertEquals(50, mutatedPreview.cooldownTicks());
 		assertTrue(mutatedPreview.effectSummary().contains("Cinder"));
 		assertTrue(mutatedPreview.effectSummary().contains("+1 Weight"));
 	}
@@ -252,6 +252,71 @@ class CostModelTest {
 		assertFalse(customValidator.validate(noDials.withRangeLevel(1).withSizeLevel(1), ctx).valid());
 		assertTrue(customValidator.validate(noDials.withRangeLevel(1).withSizeLevel(1), ctx)
 				.has(BlueprintError.WEIGHT_CAP_EXCEEDED));
+	}
+
+	@Test
+	void v014WordsModifiersAndMutationsSummarizeAndPriceCorrectly() {
+		Blueprint beam = Blueprint.forged(WordRegistry.BEAM, WordRegistry.EMBER);
+		CostModel.Preview beamPreview = costModel.preview(beam);
+		assertEquals(5, beamPreview.weight(), "Beam 3 + Ember 2");
+		assertEquals(25, beamPreview.aetherCost());
+		assertEquals(25, beamPreview.channelTicks(), "10 + 3 * 5");
+		assertEquals(55, beamPreview.cooldownTicks(), "Beam base 30 + 5 * 5");
+		assertTrue(beamPreview.effectSummary().contains("Beam line"));
+		assertTrue(beamPreview.effectSummary().contains("along a bounded line"));
+		assertTrue(beamPreview.effectSummary().contains("Ember"));
+
+		Blueprint cone = Blueprint.forged(WordRegistry.CONE, WordRegistry.GALE);
+		CostModel.Preview conePreview = costModel.preview(cone);
+		assertEquals(4, conePreview.weight(), "Cone 2 + Gale 2");
+		assertEquals(55, conePreview.cooldownTicks(), "Cone base 35 + 5 * 4");
+		assertTrue(conePreview.effectSummary().contains("Cone blast"));
+		assertTrue(conePreview.effectSummary().contains("forward cone"));
+		assertTrue(conePreview.effectSummary().contains("Gale"));
+
+		Blueprint quake = Blueprint.forged(WordRegistry.FLICK, WordRegistry.QUAKE);
+		CostModel.Preview quakePreview = costModel.preview(quake);
+		assertEquals(4, quakePreview.weight(), "Flick 1 + Quake 3");
+		assertEquals(40, quakePreview.cooldownTicks());
+		assertTrue(quakePreview.effectSummary().contains("Quake"));
+		assertTrue(quakePreview.effectSummary().contains("physical area impact"));
+		assertTrue(quakePreview.effectSummary().contains("stagger"));
+		// Quake's area factor 2 doubles size surcharge: Flick 1 + Quake 3 + 1*1*2 = 6.
+		assertEquals(6, costModel.weight(quake.withSizeLevel(1)));
+		assertEquals(6, costModel.weight(beam.withSizeLevel(1)),
+				"Beam 3 + Ember 2 + size 1 * Ember area factor 1");
+
+		Blueprint aftershock = quake.withMutation(MutationRegistry.AFTERSHOCK);
+		CostModel.Preview aftershockPreview = costModel.preview(aftershock);
+		assertEquals(6, aftershockPreview.weight());
+		assertTrue(aftershockPreview.effectSummary().contains("Mutation Aftershock"));
+		assertTrue(aftershockPreview.effectSummary().contains("delayed second Quake pulse"));
+		Blueprint faultLine = quake.withMutation(MutationRegistry.FAULT_LINE);
+		CostModel.Preview faultPreview = costModel.preview(faultLine);
+		assertEquals(5, faultPreview.weight());
+		assertTrue(faultPreview.effectSummary().contains("Mutation Fault Line"));
+		assertTrue(faultPreview.effectSummary().contains("bounded line"));
+
+		Blueprint chain = Blueprint.forged(WordRegistry.FLICK, WordRegistry.EMBER,
+				List.of(WordRegistry.CHAIN), 0, 0);
+		CostModel.Preview chainPreview = costModel.preview(chain);
+		assertEquals(6, chainPreview.weight(), "Flick 1 + Ember 2 + Chain 3");
+		assertTrue(chainPreview.effectSummary().contains("Chain: jumps deterministically"));
+		Blueprint pierce = Blueprint.forged(WordRegistry.FLICK, WordRegistry.EMBER,
+				List.of(WordRegistry.PIERCE), 0, 0);
+		assertEquals(5, costModel.weight(pierce));
+		assertTrue(costModel.preview(pierce).effectSummary().contains("Pierce: passes through"));
+		Blueprint detonate = Blueprint.forged(WordRegistry.FLICK, WordRegistry.EMBER,
+				List.of(WordRegistry.DETONATE), 0, 0);
+		assertEquals(5, costModel.weight(detonate));
+		assertTrue(costModel.preview(detonate).effectSummary().contains("Detonate: adds an impact area burst"));
+
+		Blueprint shockChainMutation = Blueprint.forged(WordRegistry.FLICK, WordRegistry.SHOCK)
+				.withMutation(MutationRegistry.SHOCK_CHAIN);
+		String mutationSummary = costModel.preview(shockChainMutation).effectSummary();
+		assertTrue(mutationSummary.contains("Mutation Shock Chain"),
+				"mutation must be distinguished from the general Chain Modifier");
+		assertTrue(!mutationSummary.contains("Chain:"), "Shock Chain mutation is not the Chain Modifier");
 	}
 
 	@Test

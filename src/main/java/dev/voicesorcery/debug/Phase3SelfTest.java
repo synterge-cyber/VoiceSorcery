@@ -30,6 +30,7 @@ import dev.voicesorcery.spell.SpellTargeting;
 import dev.voicesorcery.spell.WardManager;
 import dev.voicesorcery.spell.damage.DamageService;
 import dev.voicesorcery.spell.effects.EmberEffect;
+import dev.voicesorcery.spell.effects.QuakeEffect;
 import dev.voicesorcery.spell.effects.RendEffect;
 import dev.voicesorcery.spell.effects.RimeEffect;
 import dev.voicesorcery.spell.effects.ShockEffect;
@@ -107,16 +108,16 @@ public final class Phase3SelfTest {
 		runner.add(new CompletionAndCooldownStep());
 		runner.add(new DamageDelayStep());
 		for (var effect : List.of(WordRegistry.EMBER, WordRegistry.GALE, WordRegistry.RIME,
-				WordRegistry.SHOCK, WordRegistry.REND)) {
+				WordRegistry.SHOCK, WordRegistry.REND, WordRegistry.QUAKE)) {
 			runner.add(new FlickScenarioStep(effect, false));
 		}
 		runner.add(new FlickScenarioStep(WordRegistry.EMBER, true));
 		for (var effect : List.of(WordRegistry.EMBER, WordRegistry.GALE, WordRegistry.RIME,
-				WordRegistry.SHOCK, WordRegistry.REND)) {
+				WordRegistry.SHOCK, WordRegistry.REND, WordRegistry.QUAKE)) {
 			runner.add(new WardScenarioStep(effect));
 		}
 		for (var effect : List.of(WordRegistry.EMBER, WordRegistry.GALE, WordRegistry.RIME,
-				WordRegistry.SHOCK, WordRegistry.REND)) {
+				WordRegistry.SHOCK, WordRegistry.REND, WordRegistry.QUAKE)) {
 			runner.add(new BlinkScenarioStep(effect));
 		}
 		runner.add(new BlinkRangeTwoStep());
@@ -891,10 +892,14 @@ public final class Phase3SelfTest {
 					double rendDirect = WordRegistry.REND.equals(effect)
 							? RendEffect.directDamage(config.spells, power, PVE)
 							: 0.0;
+					double quakeDirect = WordRegistry.QUAKE.equals(effect)
+							? QuakeEffect.directDamage(config.spells, power, PVE)
+							: 0.0;
 					if (checkDamage && !WordRegistry.GALE.equals(effect)) {
 						double expectedDirect = ember != null ? ember.directDamage()
 								: rime != null ? rime.damage()
-								: shock != null ? shock.damage() : rendDirect;
+								: shock != null ? shock.damage()
+								: WordRegistry.QUAKE.equals(effect) ? quakeDirect : rendDirect;
 						float maxHealth = Math.max(0.0f, 20.0f - (float) expectedDirect) + 0.05f;
 						if (target.getHealth() > maxHealth || target.getHealth() >= 20.0f) {
 							return false;
@@ -1203,8 +1208,9 @@ public final class Phase3SelfTest {
 		public void start(Runner runner) {
 			runningCastersNoActive(runner);
 			runner.resetCaster();
-			if (WordRegistry.SHOCK.equals(effect)) {
-				// Blink 3 + Shock 3 + size 1 = 7 Weight, which needs the Adept cap.
+			if (WordRegistry.SHOCK.equals(effect) || WordRegistry.QUAKE.equals(effect)) {
+				// Blink 3 + Shock 3 (or Quake 3 + size area factor 2) + size 1 exceeds
+				// the Apprentice cap, so these scenarios use the Adept wand.
 				runner.caster.setItemSlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND, ModItems.adeptWand());
 			}
 			casterStart = runner.caster.position();
@@ -1704,7 +1710,7 @@ public final class Phase3SelfTest {
 
 		@Override
 		public String name() {
-			return "tier-and-focus-ember-scaling";
+			return "tier-and-focus-ember-flat-damage-control";
 		}
 
 		@Override
@@ -1820,14 +1826,17 @@ public final class Phase3SelfTest {
 				throw new IllegalStateException("tier/focus Ember did not ignite target");
 			}
 			observedDamage[index] = dealt;
-			if (index == 1 && !(expectedPower.damage() > SpellPower.of(
+			SpellPower apprenticeBasic = SpellPower.of(
 					basicPage.effectiveBlueprint(), WandTier.APPRENTICE,
-					VoiceSorcery.serverConfig().toBalanceDefaults()).damage())) {
-				throw new IllegalStateException("Adept same-page power did not exceed Apprentice");
+					VoiceSorcery.serverConfig().toBalanceDefaults());
+			if (index == 1 && !(Math.abs(expectedPower.damage() - apprenticeBasic.damage()) < 1.0E-9
+					&& expectedPower.control() > apprenticeBasic.control())) {
+				throw new IllegalStateException("Adept same-page cast should keep flat damage and raise control");
 			}
-			if (index == 2 && observedDamage[2] <= observedDamage[0]) {
-				throw new IllegalStateException("focused mutation Ember did not beat basic Apprentice cast: "
-						+ observedDamage[2] + " vs " + observedDamage[0]);
+			if (index == 2 && !(Math.abs(observedDamage[2] - observedDamage[0]) <= 0.05
+					&& expectedPower.control() > apprenticeBasic.control())) {
+				throw new IllegalStateException("focused mutation Ember should keep flat direct damage "
+						+ "while raising control: " + observedDamage[2] + " vs " + observedDamage[0]);
 			}
 			int next = index + 1;
 			if (next >= 3) {

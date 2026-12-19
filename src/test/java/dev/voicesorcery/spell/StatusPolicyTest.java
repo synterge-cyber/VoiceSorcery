@@ -49,6 +49,18 @@ final class StatusPolicyTest {
 				}
 			}
 		}
-		assertTrue(scanned > 10, "policy scan should cover the production spell/status sources");
+		assertTrue(scanned > 20, "policy scan should cover the production spell/status sources");
+
+		// Dedicated-server entrypoints must not reference client-only classes.
+		Pattern clientImports = Pattern.compile(
+				"\\b(?:dev\\.voicesorcery\\.client|net\\.minecraft\\.client)\\b");
+		Path mainRoot = Path.of("src/main/java/dev/voicesorcery");
+		try (Stream<Path> files = Files.walk(mainRoot)) {
+			for (Path file : files.filter(path -> path.toString().endsWith(".java")).toList()) {
+				String source = Files.readString(file);
+				assertFalse(clientImports.matcher(source).find(),
+						"dedicated-server main source must not reference client classes: " + file);
+			}
+		}
 	}
 }

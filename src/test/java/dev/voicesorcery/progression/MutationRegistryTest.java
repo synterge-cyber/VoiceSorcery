@@ -11,8 +11,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class MutationRegistryTest {
 	@Test
-	void definesTheTenFixedRankOneOptions() {
-		assertEquals(10, MutationRegistry.all().size());
+	void definesTheTwelveFixedRankOneOptions() {
+		assertEquals(12, MutationRegistry.all().size());
 		assertEquals(1, MutationRegistry.get(MutationRegistry.CINDER).orElseThrow().defaultWeightDelta());
 		assertEquals(2, MutationRegistry.get(MutationRegistry.FLARE).orElseThrow().defaultWeightDelta());
 		assertEquals(1, MutationRegistry.get(MutationRegistry.GUST).orElseThrow().defaultWeightDelta());
@@ -23,6 +23,8 @@ class MutationRegistryTest {
 		assertEquals(2, MutationRegistry.get(MutationRegistry.OVERLOAD).orElseThrow().defaultWeightDelta());
 		assertEquals(2, MutationRegistry.get(MutationRegistry.DEEP_CUT).orElseThrow().defaultWeightDelta());
 		assertEquals(1, MutationRegistry.get(MutationRegistry.SUNDER).orElseThrow().defaultWeightDelta());
+		assertEquals(2, MutationRegistry.get(MutationRegistry.AFTERSHOCK).orElseThrow().defaultWeightDelta());
+		assertEquals(1, MutationRegistry.get(MutationRegistry.FAULT_LINE).orElseThrow().defaultWeightDelta());
 	}
 
 	@Test
@@ -32,6 +34,7 @@ class MutationRegistryTest {
 		assertEquals(List.of(MutationRegistry.DEEP_CHILL, MutationRegistry.FROSTBITE), optionIds(WordRegistry.RIME));
 		assertEquals(List.of(MutationRegistry.SHOCK_CHAIN, MutationRegistry.OVERLOAD), optionIds(WordRegistry.SHOCK));
 		assertEquals(List.of(MutationRegistry.DEEP_CUT, MutationRegistry.SUNDER), optionIds(WordRegistry.REND));
+		assertEquals(List.of(MutationRegistry.AFTERSHOCK, MutationRegistry.FAULT_LINE), optionIds(WordRegistry.QUAKE));
 		assertEquals(List.of(), MutationRegistry.optionsFor(WordRegistry.FLICK));
 		assertEquals(List.of(), MutationRegistry.optionsFor(null));
 	}
@@ -45,6 +48,12 @@ class MutationRegistryTest {
 				MutationRegistry.get(MutationRegistry.SHOCK_CHAIN).orElseThrow().translationKey());
 		assertEquals("voicesorcery:shock_chain", MutationRegistry.SHOCK_CHAIN.toString());
 		assertEquals("voicesorcery:deep_cut", MutationRegistry.DEEP_CUT.toString());
+		assertEquals("voicesorcery:aftershock", MutationRegistry.AFTERSHOCK.toString());
+		assertEquals("voicesorcery:fault_line", MutationRegistry.FAULT_LINE.toString());
+		assertEquals("voicesorcery.mutation.aftershock",
+				MutationRegistry.get(MutationRegistry.AFTERSHOCK).orElseThrow().translationKey());
+		assertEquals("voicesorcery.mutation.fault_line",
+				MutationRegistry.get(MutationRegistry.FAULT_LINE).orElseThrow().translationKey());
 	}
 
 	private static List<net.minecraft.resources.Identifier> optionIds(net.minecraft.resources.Identifier effect) {

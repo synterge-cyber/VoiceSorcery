@@ -1,7 +1,9 @@
 package dev.voicesorcery.client.ui;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -44,7 +46,7 @@ public final class ForgeTab extends TableTab {
 	private final Set<Identifier> known = new HashSet<>();
 	private @Nullable Identifier selectedForm;
 	private @Nullable Identifier selectedEffect;
-	private boolean splitSelected;
+	private final LinkedHashSet<Identifier> selectedModifiers = new LinkedHashSet<>();
 	private int rangeLevel;
 	private int sizeLevel;
 	private String draftName = "";
@@ -91,7 +93,7 @@ public final class ForgeTab extends TableTab {
 	void clearDraft() {
 		selectedForm = null;
 		selectedEffect = null;
-		splitSelected = false;
+		selectedModifiers.clear();
 		rangeLevel = 0;
 		sizeLevel = 0;
 		draftName = "";
@@ -117,9 +119,7 @@ public final class ForgeTab extends TableTab {
 		if (selectedEffect != null && !known.contains(selectedEffect)) {
 			selectedEffect = null;
 		}
-		if (splitSelected && !known.contains(WordRegistry.SPLIT)) {
-			splitSelected = false;
-		}
+		selectedModifiers.removeIf(id -> !known.contains(id) || WordRegistry.modifier(id).isEmpty());
 		normaliseDials(sync);
 		preview = null;
 		pendingRequestId = -1;
@@ -325,7 +325,7 @@ public final class ForgeTab extends TableTab {
 					boolean selected = switch (category) {
 						case FORM -> word.id().equals(selectedForm);
 						case EFFECT -> word.id().equals(selectedEffect);
-						case MODIFIER -> WordRegistry.SPLIT.equals(word.id()) && splitSelected;
+						case MODIFIER -> selectedModifiers.contains(word.id());
 					};
 					WordChip chip = new WordChip(0, 0, Math.max(0, plan.cellWidth()), TableStyle.CHIP_HEIGHT,
 							word, weightOf(word), selected, () -> toggleWord(category, word));
@@ -353,7 +353,7 @@ public final class ForgeTab extends TableTab {
 		return switch (category) {
 			case FORM -> selectedForm;
 			case EFFECT -> selectedEffect;
-			case MODIFIER -> splitSelected ? WordRegistry.SPLIT : null;
+			case MODIFIER -> selectedModifiers.stream().min(Comparator.naturalOrder()).orElse(null);
 		};
 	}
 
@@ -416,10 +416,8 @@ public final class ForgeTab extends TableTab {
 			case EFFECT -> selectedEffect = selectedEffect != null && selectedEffect.equals(word.id()) ? null
 					: word.id();
 			case MODIFIER -> {
-				if (WordRegistry.SPLIT.equals(word.id())) {
-					splitSelected = !splitSelected;
-				} else {
-					return;
+				if (!selectedModifiers.remove(word.id())) {
+					selectedModifiers.add(word.id());
 				}
 			}
 		}
@@ -438,7 +436,7 @@ public final class ForgeTab extends TableTab {
 			chip.setSelected(chip.wordId().equals(selectedEffect));
 		}
 		for (WordChip chip : modifierChips) {
-			chip.setSelected(WordRegistry.SPLIT.equals(chip.wordId()) && splitSelected);
+			chip.setSelected(selectedModifiers.contains(chip.wordId()));
 		}
 	}
 
@@ -547,7 +545,7 @@ public final class ForgeTab extends TableTab {
 	}
 
 	private Blueprint buildDraft() {
-		List<Identifier> modifiers = splitSelected ? List.of(WordRegistry.SPLIT) : List.of();
+		List<Identifier> modifiers = selectedModifiers.stream().sorted(Comparator.naturalOrder()).toList();
 		return Blueprint.forged(selectedForm, selectedEffect, modifiers, rangeLevel, sizeLevel);
 	}
 

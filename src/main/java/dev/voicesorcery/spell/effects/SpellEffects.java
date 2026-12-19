@@ -18,6 +18,7 @@ public final class SpellEffects {
 		EFFECTS.put(WordRegistry.RIME, new RimeEffect());
 		EFFECTS.put(WordRegistry.SHOCK, new ShockEffect());
 		EFFECTS.put(WordRegistry.REND, new RendEffect());
+		EFFECTS.put(WordRegistry.QUAKE, new QuakeEffect());
 	}
 
 	private SpellEffects() {

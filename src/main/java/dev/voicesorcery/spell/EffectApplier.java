@@ -5,10 +5,15 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 
+import dev.voicesorcery.VoiceSorcery;
+import dev.voicesorcery.balance.SpellPower;
+import dev.voicesorcery.blueprint.Blueprint;
+import dev.voicesorcery.config.ServerConfig;
 import dev.voicesorcery.progression.MutationRegistry;
 import dev.voicesorcery.spell.effects.SpellEffect;
-
 import dev.voicesorcery.spell.effects.SpellEffects;
+import dev.voicesorcery.spell.geometry.QuakePulse;
+import dev.voicesorcery.word.WordRegistry;
 
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -18,11 +23,14 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 
 /**
- * Central Effect dispatch. Every direct hit, area burst, Ward retaliation, and
- * Blink arrival goes through {@link SpellTargeting} here first, so friendly
- * fire and PvP scaling cannot be bypassed by a particular Form.
+ * Central Effect dispatch. Every direct hit, area burst, Ward retaliation,
+ * Blink arrival, Beam/Cone hit, and Quake pulse goes through
+ * {@link SpellTargeting} here first, so friendly fire and PvP scaling cannot be
+ * bypassed by a particular Form. Applied UUIDs are recorded in the per-cast
+ * {@link CastHits} guard so later delivery steps never double-hit a target.
  */
 public final class EffectApplier {
 	private EffectApplier() {
@@ -38,11 +46,13 @@ public final class EffectApplier {
 
 	/**
 	 * Applies the Blueprint's Effect to one target if target rules allow it.
-	 * {@code primary} is true only for a direct Flick projectile hit or Ward
-	 * melee retaliation; area bursts and Blink arrival pass false.
+	 * {@code primary} is true only for a single direct primary target per cast
+	 * delivery (Flick direct hit, Ward attacker, Beam first target, Cone nearest
+	 * target, or a Split child's direct hit); secondary/pulse/chain targets pass
+	 * false.
 	 */
 	public static boolean applyTo(SpellContext context, LivingEntity target, boolean primary) {
-		if (context.effectId() == null) {
+		if (context == null || context.effectId() == null || target == null) {
 			return false;
 		}
 		Optional<SpellTargeting.Scaling> scaling = SpellTargeting.resolve(context, target);
@@ -51,6 +61,10 @@ public final class EffectApplier {
 		}
 		Optional<SpellEffect> effect = SpellEffects.get(context.effectId());
 		if (effect.isEmpty()) {
+			return false;
+		}
+		if (!context.hits().markApplied(target.getUUID())) {
+			// The bounded per-cast guard is full; fail closed rather than apply uncapped work.
 			return false;
 		}
 		if (primary) {
@@ -62,24 +76,56 @@ public final class EffectApplier {
 		return true;
 	}
 
-	/** Radius from the size dial (0/2/3), plus Flare's bonus block for Ember. */
+	/** Convenience scaled-power call: applies the Effect with an overridden power. */
+	public static boolean applyTo(
+			SpellContext context,
+			LivingEntity target,
+			boolean primary,
+			@Nullable SpellPower power
+	) {
+		return applyTo(power == null ? context : context.withPower(power), target, primary);
+	}
+
+	/**
+	 * Shared area-radius formula: size dial radius + Flare bonus when present
+	 * + Detonate bonus when present + Quake base radius when the Effect is
+	 * Quake, capped by {@code spells.maxAreaRadius}.
+	 */
 	public static double areaRadius(SpellContext context) {
-		if (context.effectId() == null) {
+		if (context == null) {
 			return 0.0;
 		}
-		int sizeLevel = context.blueprint().sizeLevel();
-		int[] radii = context.config().spells.sizeRadii;
-		int index = Math.max(0, Math.min(radii.length - 1, sizeLevel));
-		int radius = radii[index];
-		if (MutationRegistry.FLARE.equals(context.blueprint().mutation())) {
-			radius += context.config().spells.flareBonusRadius;
+		return areaRadius(context.blueprint(), context.config());
+	}
+
+	/** Pure area-radius calculation shared by runtime and preview helpers. */
+	public static double areaRadius(Blueprint blueprint, ServerConfig config) {
+		if (blueprint == null || config == null || blueprint.effect() == null) {
+			return 0.0;
 		}
-		return radius;
+		ServerConfig.Spells spells = config.spells;
+		int[] radii = spells.sizeRadii;
+		int index = Math.max(0, Math.min(radii.length - 1, blueprint.sizeLevel()));
+		double radius = radii[index];
+		if (MutationRegistry.FLARE.equals(blueprint.mutation())) {
+			radius += spells.flareBonusRadius;
+		}
+		if (blueprint.modifiers().contains(WordRegistry.DETONATE)) {
+			radius += spells.detonateBonusRadius;
+		}
+		if (WordRegistry.QUAKE.equals(blueprint.effect())) {
+			radius += spells.quakeBaseRadius;
+		}
+		double cap = Double.isFinite(spells.maxAreaRadius) && spells.maxAreaRadius > 0.0
+				? Math.min(ServerConfig.HARD_MAX_AREA_RADIUS_CAP, spells.maxAreaRadius)
+				: 8.0;
+		return Math.max(0.0, Math.min(cap, radius));
 	}
 
 	/**
 	 * Area burst centered on an impact point. Bounded radius, bounded candidate
-	 * count, and a block line-of-sight check so bursts never hit through walls.
+	 * count, deterministic (distanceSquared, UUID) order, CastHits exclusion,
+	 * and a block line-of-sight check so bursts never hit through walls.
 	 */
 	public static int applyArea(
 			SpellContext context,
@@ -88,7 +134,22 @@ public final class EffectApplier {
 			LivingEntity directHit,
 			boolean requireLineOfSight
 	) {
-		if (context.effectId() == null || radius <= 0.0) {
+		return applyArea(context, center, radius, directHit, requireLineOfSight, 0);
+	}
+
+	/**
+	 * Bounded area burst with an optional target cap ({@code maxTargets <= 0}
+	 * keeps the legacy candidate-only cap used by old size-radius bursts).
+	 */
+	public static int applyArea(
+			SpellContext context,
+			Vec3 center,
+			double radius,
+			LivingEntity directHit,
+			boolean requireLineOfSight,
+			int maxTargets
+	) {
+		if (context == null || context.effectId() == null || radius <= 0.0 || center == null) {
 			return 0;
 		}
 		ServerLevel level = context.level();
@@ -109,9 +170,18 @@ public final class EffectApplier {
 				candidates.add(living);
 			}
 		}
-		candidates.sort(Comparator.comparingDouble(target -> target.position().distanceToSqr(center)));
+		candidates.sort(Comparator
+				.comparingDouble((LivingEntity target) -> target.position().distanceToSqr(center))
+				.thenComparing(Entity::getUUID));
 		int applied = 0;
+		int limit = maxTargets > 0 ? maxTargets : Integer.MAX_VALUE;
 		for (LivingEntity target : candidates) {
+			if (applied >= limit) {
+				break;
+			}
+			if (context.hits().isReservedOrApplied(target.getUUID())) {
+				continue;
+			}
 			if (applyTo(context, target, false)) {
 				applied++;
 			}
@@ -130,12 +200,19 @@ public final class EffectApplier {
 		if (target == directHit) {
 			return false;
 		}
+		if (context.hits().isReservedOrApplied(target.getUUID())) {
+			return false;
+		}
+		if (target.isRemoved() || !target.isAlive() || target.isSpectator()) {
+			return false;
+		}
 		Optional<SpellTargeting.Scaling> scaling = SpellTargeting.resolve(context, target);
 		if (scaling.isEmpty()) {
 			return false;
 		}
-		Vec3 targetCenter = target.position().add(0.0, target.getBbHeight() * 0.5, 0.0);
-		if (targetCenter.distanceToSqr(center) > (radius + target.getBbWidth() * 0.5) * (radius + target.getBbWidth() * 0.5)) {
+		Vec3 targetCenter = bodyCenter(target);
+		double reach = radius + target.getBbWidth() * 0.5;
+		if (targetCenter.distanceToSqr(center) > reach * reach) {
 			return false;
 		}
 		if (requireLineOfSight && !hasLineOfSight(context, center, target)) {
@@ -144,10 +221,23 @@ public final class EffectApplier {
 		return true;
 	}
 
-	/** Burst around the caster's arrival point for Blink. Radius 0 hits overlapping entities. */
+	/** Result of a Blink arrival burst: applied count and nearest target origin. */
+	public record BlinkArrivalResult(int applied, @Nullable LivingEntity nearest) {
+	}
+
+	/** Arrival burst around the caster's arrival point. Radius 0 hits overlapping entities. */
 	public static int applyBlinkArrival(SpellContext arrivalContext, double radius) {
-		if (arrivalContext.effectId() == null) {
-			return 0;
+		return applyBlinkArrivalWithResult(arrivalContext, radius).applied();
+	}
+
+	/**
+	 * Arrival burst with the nearest arrival target reported for the general
+	 * Chain Modifier. Detonate pages use the detonation target cap; old pages
+	 * keep their candidate-only behavior.
+	 */
+	public static BlinkArrivalResult applyBlinkArrivalWithResult(SpellContext arrivalContext, double radius) {
+		if (arrivalContext == null || arrivalContext.effectId() == null) {
+			return new BlinkArrivalResult(0, null);
 		}
 		ServerLevel level = arrivalContext.level();
 		AABB box = arrivalContext.caster().getBoundingBox().inflate(radius, radius, radius);
@@ -162,18 +252,154 @@ public final class EffectApplier {
 			if (!(entity instanceof LivingEntity living)) {
 				return false;
 			}
+			if (arrivalContext.hits().isReservedOrApplied(living.getUUID())) {
+				return false;
+			}
+			if (living.isRemoved() || !living.isAlive() || living.isSpectator()) {
+				return false;
+			}
 			if (SpellTargeting.resolve(arrivalContext, living).isEmpty()) {
 				return false;
 			}
 			return hasLineOfSight(arrivalContext, origin, living);
 		});
-		int applied = 0;
+		List<LivingEntity> candidates = new ArrayList<>();
 		for (Entity entity : found) {
-			if (entity instanceof LivingEntity living && applyTo(arrivalContext, living, false)) {
+			if (entity instanceof LivingEntity living) {
+				candidates.add(living);
+			}
+		}
+		Vec3 center = bodyCenter(arrivalContext.caster());
+		candidates.sort(Comparator
+				.comparingDouble((LivingEntity target) -> bodyCenter(target).distanceToSqr(center))
+				.thenComparing(Entity::getUUID));
+		boolean detonate = arrivalContext.hasModifier(WordRegistry.DETONATE);
+		int targetCap = detonate
+				? dev.voicesorcery.spell.modifiers.DetonateModifier.maxTargets(arrivalContext.config())
+				: 0;
+		int limit = targetCap > 0 ? Math.min(targetCap, candidates.size()) : candidates.size();
+		for (int i = 0; i < limit; i++) {
+			arrivalContext.hits().reserve(candidates.get(i).getUUID());
+		}
+		int applied = 0;
+		for (int i = 0; i < limit; i++) {
+			LivingEntity target = candidates.get(i);
+			if (applyTo(arrivalContext, target, false)) {
 				applied++;
 			}
 		}
-		return applied;
+		if (detonate && !WordRegistry.QUAKE.equals(arrivalContext.effectId())) {
+			SpellFeedback.send(level, center, "modifier_detonate", arrivalContext.effectId());
+		}
+		LivingEntity nearest = limit > 0 ? candidates.get(0) : null;
+		return new BlinkArrivalResult(applied, nearest);
+	}
+
+	/**
+	 * Executes the Form-level Quake pulse at the Form's impact point/direction,
+	 * then schedules exactly one bounded Aftershock pulse when that mutation is
+	 * selected. Never called from Chain/Detonate/pulse recursion.
+	 */
+	public record PulseResult(int applied, @Nullable LivingEntity nearest) {
+	}
+
+	public static int triggerQuakePulse(SpellContext context, Vec3 impactCenter, Vec3 impactDirection) {
+		return triggerQuakePulseWithResult(context, impactCenter, impactDirection).applied();
+	}
+
+	public static PulseResult triggerQuakePulseWithResult(
+			SpellContext context,
+			Vec3 impactCenter,
+			Vec3 impactDirection
+	) {
+		if (context == null || !WordRegistry.QUAKE.equals(context.effectId())
+				|| impactCenter == null || impactDirection == null) {
+			return new PulseResult(0, null);
+		}
+		QuakePulse.Pulse pulse = QuakePulse.of(context, impactCenter, impactDirection);
+		PulseResult result = applyQuakePulseWithResult(context, pulse, true);
+		if (MutationRegistry.AFTERSHOCK.equals(context.blueprint().mutation())) {
+			CastService service = VoiceSorcery.castService();
+			if (service != null) {
+				service.pendingPulses().schedule(
+						context,
+						pulse,
+						context.config().spells.quakeAftershockPotency,
+						context.config().spells.quakeAftershockDelayTicks);
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * Applies one bounded Quake pulse. Immediate pulses exclude targets already
+	 * reserved/applied by the initial delivery; delayed Aftershock pulses pass
+	 * {@code excludeCastHits=false} on a fresh CastHits guard so they may hit
+	 * the same targets again while still respecting every cap and LOS check.
+	 */
+	public static int applyQuakePulse(SpellContext context, QuakePulse.Pulse pulse, boolean excludeCastHits) {
+		return applyQuakePulseWithResult(context, pulse, excludeCastHits).applied();
+	}
+
+	public static PulseResult applyQuakePulseWithResult(
+			SpellContext context,
+			QuakePulse.Pulse pulse,
+			boolean excludeCastHits
+	) {
+		if (context == null || context.effectId() == null || pulse == null) {
+			return new PulseResult(0, null);
+		}
+		ServerLevel level = context.level();
+		AABB query = pulse.queryBox();
+		int candidateCap = Math.max(1, context.config().caps.maxCandidateEntitiesPerHit);
+		int[] evaluated = { 0 };
+		List<Entity> found = level.getEntities(context.caster(), query, entity -> {
+			if (evaluated[0] >= candidateCap) {
+				return false;
+			}
+			evaluated[0]++;
+			if (!(entity instanceof LivingEntity living)) {
+				return false;
+			}
+			if (living.isRemoved() || !living.isAlive() || living.isSpectator()) {
+				return false;
+			}
+			if (excludeCastHits && context.hits().isReservedOrApplied(living.getUUID())) {
+				return false;
+			}
+			if (SpellTargeting.resolve(context, living).isEmpty()) {
+				return false;
+			}
+			if (!pulse.contains(bodyCenter(living), living.getBbWidth(), living.getBoundingBox())) {
+				return false;
+			}
+			return hasLineOfSight(context, pulse.center(), living);
+		});
+		List<LivingEntity> candidates = new ArrayList<>();
+		for (Entity entity : found) {
+			if (entity instanceof LivingEntity living) {
+				candidates.add(living);
+			}
+		}
+		Vec3 center = pulse.center();
+		candidates.sort(Comparator
+				.comparingDouble((LivingEntity target) -> bodyCenter(target).distanceToSqr(center))
+				.thenComparing(Entity::getUUID));
+		int targetCap = dev.voicesorcery.spell.modifiers.DetonateModifier.maxTargets(context.config());
+		int selectedCount = Math.min(targetCap, candidates.size());
+		for (int i = 0; i < selectedCount; i++) {
+			context.hits().reserve(candidates.get(i).getUUID());
+		}
+		int applied = 0;
+		for (int i = 0; i < selectedCount; i++) {
+			LivingEntity target = candidates.get(i);
+			if (applyTo(context, target, false)) {
+				applied++;
+			}
+		}
+		SpellFeedback.send(level, center, "quake_pulse", WordRegistry.QUAKE);
+		LivingEntity nearest = selectedCount > 0 ? candidates.get(0) : null;
+		return new PulseResult(applied, nearest);
 	}
 
 	public static boolean hasLineOfSight(SpellContext context, Vec3 from, LivingEntity target) {
@@ -187,5 +413,10 @@ public final class EffectApplier {
 				context.caster()
 		));
 		return hit.getType() == HitResult.Type.MISS || hit.getLocation().distanceToSqr(to) <= 0.25;
+	}
+
+	/** Entity body center used consistently by deterministic target ordering. */
+	public static Vec3 bodyCenter(LivingEntity entity) {
+		return entity.position().add(0.0, entity.getBbHeight() * 0.5, 0.0);
 	}
 }

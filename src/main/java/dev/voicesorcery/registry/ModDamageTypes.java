@@ -23,6 +23,8 @@ public final class ModDamageTypes {
 			VoiceSorcery.id("rend"));
 	public static final ResourceKey<DamageType> IMPACT = ResourceKey.create(Registries.DAMAGE_TYPE,
 			VoiceSorcery.id("impact"));
+	public static final ResourceKey<DamageType> QUAKE = ResourceKey.create(Registries.DAMAGE_TYPE,
+			VoiceSorcery.id("quake"));
 
 	private ModDamageTypes() {
 	}
@@ -56,5 +58,9 @@ public final class ModDamageTypes {
 
 	public static DamageSource impact(ServerLevel level, @Nullable Entity causingEntity) {
 		return source(level, IMPACT, causingEntity);
+	}
+
+	public static DamageSource quake(ServerLevel level, @Nullable Entity causingEntity) {
+		return source(level, QUAKE, causingEntity);
 	}
 }

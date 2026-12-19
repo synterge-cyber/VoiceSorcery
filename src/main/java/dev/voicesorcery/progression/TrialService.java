@@ -172,7 +172,7 @@ public final class TrialService {
 			if (WordRegistry.RIME.equals(effect) && target.hasEffect(net.minecraft.world.effect.MobEffects.SLOWNESS)) {
 				recordEvent(caster, pageId, TrialDefinition.SLOW_HOSTILE);
 			}
-			if (WordRegistry.GALE.equals(effect)) {
+			if (WordRegistry.GALE.equals(effect) || WordRegistry.QUAKE.equals(effect)) {
 				recordEvent(caster, pageId, TrialDefinition.KNOCKBACK_HOSTILE);
 			}
 			if (WordRegistry.SHOCK.equals(effect)) {
@@ -180,6 +180,15 @@ public final class TrialService {
 			}
 			if (WordRegistry.REND.equals(effect)) {
 				recordEvent(caster, pageId, TrialDefinition.BLEED_HOSTILE);
+			}
+			if (WordRegistry.QUAKE.equals(effect)) {
+				recordEvent(caster, pageId, TrialDefinition.QUAKE_HOSTILE);
+			}
+			if (WordRegistry.BEAM.equals(context.blueprint().form())) {
+				recordEvent(caster, pageId, TrialDefinition.BEAM_HOSTILE);
+			}
+			if (WordRegistry.CONE.equals(context.blueprint().form())) {
+				recordEvent(caster, pageId, TrialDefinition.CONE_HOSTILE);
 			}
 			if (caster.distanceTo(target) >= 10.0) {
 				recordEvent(caster, pageId, TrialDefinition.LONG_RANGE_AFFECT);

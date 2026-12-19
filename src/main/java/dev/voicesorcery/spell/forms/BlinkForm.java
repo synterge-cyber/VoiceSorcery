@@ -7,6 +7,7 @@ import dev.voicesorcery.config.ServerConfig;
 import dev.voicesorcery.spell.EffectApplier;
 import dev.voicesorcery.spell.SpellContext;
 import dev.voicesorcery.spell.SpellFeedback;
+import dev.voicesorcery.spell.modifiers.ChainModifier;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -66,21 +67,26 @@ public final class BlinkForm {
 		if (context.effectId() == null) {
 			return;
 		}
-		SpellContext arrivalContext = new SpellContext(
-				level,
-				caster,
-				context.blueprint(),
-				context.balance(),
-				config,
-				caster.getEyePosition(),
-				caster.getLookAngle(),
-				context.power()
-		);
+		SpellContext arrivalContext = context.withOriginAndDirection(caster.getEyePosition(), caster.getLookAngle());
 		double radius = EffectApplier.areaRadius(arrivalContext);
 		long dueTick = level.getGameTime() + 1L;
 		VoiceSorcery.castService().scheduler().schedule(dueTick, () -> {
 			if (!caster.isRemoved() && caster.isAlive() && !caster.isSpectator()) {
-				EffectApplier.applyBlinkArrival(arrivalContext, radius);
+				if (dev.voicesorcery.word.WordRegistry.QUAKE.equals(arrivalContext.effectId())) {
+					Vec3 look = arrivalContext.direction();
+					if (look.lengthSqr() < 1.0E-8) {
+						look = caster.getLookAngle();
+					}
+					EffectApplier.PulseResult pulse = EffectApplier.triggerQuakePulseWithResult(
+							arrivalContext,
+							EffectApplier.bodyCenter(caster),
+							look);
+					ChainModifier.apply(arrivalContext, pulse.nearest());
+				} else {
+					EffectApplier.BlinkArrivalResult arrival =
+							EffectApplier.applyBlinkArrivalWithResult(arrivalContext, radius);
+					ChainModifier.apply(arrivalContext, arrival.nearest());
+				}
 			}
 		});
 	}

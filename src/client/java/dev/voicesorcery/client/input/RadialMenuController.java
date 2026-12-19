@@ -26,6 +26,14 @@ public final class RadialMenuController {
 			keyWasDown = down;
 			return;
 		}
+		// Screens own their input, including text fields that may contain the
+		// radial key character. Do not replace an Arcane Table, chat, or other
+		// screen with the radial wheel; keep tracking the physical state so a
+		// key held across screen close does not open the wheel until re-pressed.
+		if (client.screen != null) {
+			keyWasDown = down;
+			return;
+		}
 		if (down && !keyWasDown) {
 			keyWasDown = true;
 			if (controller.hasActiveCast() || controller.isListening()) {

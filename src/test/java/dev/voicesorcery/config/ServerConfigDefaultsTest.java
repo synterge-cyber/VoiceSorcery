@@ -40,8 +40,20 @@ final class ServerConfigDefaultsTest {
 		assertEquals(16, config.caps.maxCandidateEntitiesPerHit);
 		assertEquals(5, config.caps.maxBleedStacksPerTarget);
 		assertEquals(256, config.caps.maxActiveStatuses);
+		assertEquals(2, config.caps.maxModifiersPerBlueprint);
+		assertEquals(6, config.caps.maxConeTargets);
+		assertEquals(3, config.caps.maxPierceTargets);
+		assertEquals(8, config.caps.maxDetonateTargets);
+		assertEquals(128, config.caps.maxPendingAftershocks);
 		assertEquals(8, ServerConfig.HARD_MAX_BLEED_STACKS_PER_TARGET);
 		assertEquals(512, ServerConfig.HARD_MAX_ACTIVE_STATUSES);
+		assertEquals(2, ServerConfig.HARD_MAX_MODIFIERS_PER_BLUEPRINT);
+		assertEquals(16, ServerConfig.HARD_MAX_CONE_TARGETS);
+		assertEquals(5, ServerConfig.HARD_MAX_PIERCE_TARGETS);
+		assertEquals(16, ServerConfig.HARD_MAX_DETONATE_TARGETS);
+		assertEquals(4, ServerConfig.HARD_MAX_CHAIN_JUMPS);
+		assertEquals(256, ServerConfig.HARD_MAX_PENDING_AFTERSHOCKS);
+		assertEquals(16.0, ServerConfig.HARD_MAX_AREA_RADIUS_CAP);
 		assertEquals(6, config.balance.wandCaps.get(WandTier.APPRENTICE.id()).weightCap);
 		assertEquals(100, config.balance.wandCaps.get(WandTier.APPRENTICE.id()).maxAether);
 		assertEquals(10, config.balance.wandCaps.get(WandTier.ADEPT.id()).weightCap);
@@ -62,7 +74,7 @@ final class ServerConfigDefaultsTest {
 	@Test
 	void baseSpellAndEconomyDefaultsMatchBalancePass() {
 		ServerConfig config = new ServerConfig();
-		assertEquals(8.0, config.spells.emberDamage);
+		assertEquals(5.0, config.spells.emberDamage);
 		assertEquals(80, config.spells.emberFireTicks);
 		assertEquals(240, config.spells.emberMaxFireTicks);
 		assertEquals(40, config.spells.cinderBonusFireTicks);
@@ -71,7 +83,7 @@ final class ServerConfigDefaultsTest {
 		assertEquals(0.35, config.spells.galeUpward);
 		assertEquals(1.35, config.spells.gustMultiplier);
 		assertEquals(0.45, config.spells.updraftBonusLift);
-		assertEquals(2.0, config.spells.rimeDamage);
+		assertEquals(4.0, config.spells.rimeDamage);
 		assertEquals(80, config.spells.rimeSlowTicks);
 		assertEquals(60, config.spells.rimeFreezeTicks);
 		assertEquals(0, config.spells.rimeSlowAmplifier);
@@ -93,17 +105,43 @@ final class ServerConfigDefaultsTest {
 		assertEquals(0.25, config.spells.sunderArmorReduction);
 		assertEquals(120, config.spells.sunderDurationTicks);
 		assertEquals(4, ServerConfig.HARD_MAX_SHOCK_CHAIN_JUMPS);
-		assertEquals(6.0, config.spells.aetherRegenPerSecond);
-		assertEquals(20, config.spells.aetherRegenDelayTicks);
-		assertEquals(2, config.balance.aetherPerWeight);
+		assertEquals(4.0, config.spells.aetherRegenPerSecond);
+		assertEquals(40, config.spells.aetherRegenDelayTicks);
+		assertEquals(5, config.balance.aetherPerWeight);
 		assertEquals(10, config.balance.channelBaseTicks);
-		assertEquals(2, config.balance.channelTicksPerWeight);
-		assertEquals(4, config.balance.cooldownTicksPerWeight);
-		assertEquals(0.35, config.balance.focusDamageBonusPerPoint, 1.0E-9);
+		assertEquals(3, config.balance.channelTicksPerWeight);
+		assertEquals(5, config.balance.cooldownTicksPerWeight);
+		assertEquals(0.0, config.balance.focusDamageBonusPerPoint, 1.0E-9);
 		assertEquals(0.10, config.balance.focusControlBonusPerPoint, 1.0E-9);
-		assertEquals(0.875, config.balance.wandPower.get(WandTier.APPRENTICE.id()).damageMultiplier, 1.0E-9);
+		assertEquals(1.00, config.balance.wandPower.get(WandTier.APPRENTICE.id()).damageMultiplier, 1.0E-9);
 		assertEquals(1.00, config.balance.wandPower.get(WandTier.APPRENTICE.id()).controlMultiplier, 1.0E-9);
-		assertEquals(2.00, config.balance.wandPower.get(WandTier.ADEPT.id()).damageMultiplier, 1.0E-9);
+		assertEquals(1.00, config.balance.wandPower.get(WandTier.ADEPT.id()).damageMultiplier, 1.0E-9);
 		assertEquals(1.50, config.balance.wandPower.get(WandTier.ADEPT.id()).controlMultiplier, 1.0E-9);
+	}
+
+	@Test
+	void deliveryGeometryModifierAndQuakeDefaultsMatchPlan() {
+		ServerConfig.Spells spells = new ServerConfig().spells;
+		assertArrayEquals(new int[] { 12, 16, 20 }, spells.beamRanges);
+		assertEquals(0.35, spells.beamHitRadius);
+		assertArrayEquals(new int[] { 4, 6, 8 }, spells.coneRanges);
+		assertArrayEquals(new double[] { 30.0, 40.0, 50.0 }, spells.coneHalfAnglesDegrees);
+		assertEquals(10.0, spells.flareConeHalfAngleBonusDegrees);
+		assertEquals(6.0, spells.quakeDamage);
+		assertEquals(2.0, spells.quakeBaseRadius);
+		assertEquals(3.0, spells.quakeKnockbackHorizontal);
+		assertEquals(0.4, spells.quakeKnockbackUpward);
+		assertEquals(30, spells.quakeStaggerTicks);
+		assertEquals(0, spells.quakeStaggerAmplifier);
+		assertEquals(20, spells.quakeAftershockDelayTicks);
+		assertEquals(0.6, spells.quakeAftershockPotency);
+		assertArrayEquals(new double[] { 4.0, 6.0, 8.0 }, spells.quakeFaultLineLengths);
+		assertEquals(1.5, spells.quakeFaultLineWidth);
+		assertEquals(8.0, spells.maxAreaRadius);
+		assertEquals(6.0, spells.chainRange);
+		assertEquals(2, spells.chainMaxJumps);
+		assertEquals(0.65, spells.chainFalloff);
+		assertEquals(0.7, spells.pierceFalloff);
+		assertEquals(1.0, spells.detonateBonusRadius);
 	}
 }

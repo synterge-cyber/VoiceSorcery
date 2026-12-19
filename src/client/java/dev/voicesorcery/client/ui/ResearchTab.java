@@ -72,7 +72,7 @@ public final class ResearchTab extends TableTab {
 		Component title = Component.translatable("voicesorcery.table.research.known_title");
 		int bodyWidth = TableCardRow.bodyWidth(rowWidth, 0, false);
 		TableTextBlock body = new TableTextBlock(font, bodyWidth);
-		body.line(title, UiKit.COLOR_ACCENT);
+		body.wrapped(title, UiKit.COLOR_ACCENT);
 		body.wrapped(knownWordsComponent(sync), UiKit.COLOR_TEXT);
 		int height = Math.max(TableStyle.LINE_HEIGHT, body.height()) + 2 * TableStyle.CARD_PAD;
 		return TableCardRow.create(0, 0, rowWidth, height, 0, title, body::render, List.of());
@@ -103,13 +103,13 @@ public final class ResearchTab extends TableTab {
 		String path = wordId == null ? recipe.wordId() : wordId.getPath();
 		Component title = Component.translatableWithFallback("voicesorcery.research." + path,
 				UiKit.wordName(wordId).getString());
-		body.line(title, UiKit.COLOR_ACCENT);
+		body.wrapped(title, UiKit.COLOR_ACCENT);
 		Component parentLine = Component.translatable("voicesorcery.table.research.parent",
 				UiKit.wordName(parentId),
 				Component.translatable(recipe.parentKnown()
 						? "voicesorcery.table.research.parent_known"
 						: "voicesorcery.table.research.parent_missing"));
-		body.line(parentLine, recipe.parentKnown() ? UiKit.COLOR_GOOD : UiKit.COLOR_BAD);
+		body.wrapped(parentLine, recipe.parentKnown() ? UiKit.COLOR_GOOD : UiKit.COLOR_BAD);
 
 		StringBuilder materials = new StringBuilder();
 		boolean allMaterials = true;
@@ -123,10 +123,10 @@ public final class ResearchTab extends TableTab {
 			}
 		}
 		body.wrapped(Component.translatable("voicesorcery.table.research.materials", materials.toString()),
-				allMaterials ? UiKit.COLOR_TEXT : UiKit.COLOR_BAD, 2);
+				allMaterials ? UiKit.COLOR_TEXT : UiKit.COLOR_BAD);
 		Component aetherLine = Component.translatable("voicesorcery.table.research.aether_line",
 				recipe.aetherCost(), recipe.aetherHave());
-		body.line(aetherLine, recipe.aetherHave() >= recipe.aetherCost() ? UiKit.COLOR_TEXT : UiKit.COLOR_BAD);
+		body.wrapped(aetherLine, recipe.aetherHave() >= recipe.aetherCost() ? UiKit.COLOR_TEXT : UiKit.COLOR_BAD);
 		Component status;
 		int statusColor;
 		if (recipe.known()) {
@@ -139,7 +139,7 @@ public final class ResearchTab extends TableTab {
 			status = Component.translatable("voicesorcery.table.research.status_missing");
 			statusColor = UiKit.COLOR_BAD;
 		}
-		body.line(status, statusColor);
+		body.wrapped(status, statusColor);
 
 		Button research = Button.builder(Component.translatable("voicesorcery.table.research.research"), button ->
 				screen.sendResearch(new ResearchC2S(recipe.wordId())))

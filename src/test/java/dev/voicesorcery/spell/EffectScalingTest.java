@@ -31,19 +31,19 @@ final class EffectScalingTest {
 		Blueprint basic = Blueprint.forged(WordRegistry.FLICK, WordRegistry.EMBER);
 		SpellPower apprentice = SpellPower.of(basic, WandTier.APPRENTICE, balance);
 		EmberEffect.ScaledOutput apprenticeHit = EmberEffect.scaled(spells, apprentice, PVE, false);
-		assertEquals(8.0 * 0.875, apprenticeHit.directDamage(), EPSILON);
+		assertEquals(5.0, apprenticeHit.directDamage(), EPSILON);
 		assertEquals(80, apprenticeHit.fireTicks());
 
 		SpellPower adept = SpellPower.of(basic, WandTier.ADEPT, balance);
 		EmberEffect.ScaledOutput adeptHit = EmberEffect.scaled(spells, adept, PVE, false);
-		assertEquals(8.0 * 2.00, adeptHit.directDamage(), EPSILON);
+		assertEquals(5.0, adeptHit.directDamage(), EPSILON);
 		assertEquals(120, adeptHit.fireTicks());
 
 		Blueprint cinder = basic.withSizeLevel(2).withMutation(MutationRegistry.CINDER);
 		SpellPower focused = SpellPower.of(cinder, WandTier.APPRENTICE, balance);
 		assertEquals(3, focused.focusPoints());
 		EmberEffect.ScaledOutput cinderHit = EmberEffect.scaled(spells, focused, PVE, true);
-		assertEquals(8.0 * 1.79375, cinderHit.directDamage(), EPSILON);
+		assertEquals(5.0, cinderHit.directDamage(), EPSILON);
 		assertEquals(156, cinderHit.fireTicks(), "(80 + 40 Cinder) * 1.30 control");
 
 		EmberEffect.ScaledOutput noCinderHit = EmberEffect.scaled(spells, focused, PVE, false);
@@ -57,14 +57,14 @@ final class EffectScalingTest {
 		SpellPower childPower = parentPower.scale(config.spells.splitChildPotency);
 		EmberEffect.ScaledOutput parentHit = EmberEffect.scaled(spells, parentPower, PVE, false);
 		EmberEffect.ScaledOutput childHit = EmberEffect.scaled(spells, childPower, PVE, false);
-		assertEquals(38.4, parentHit.directDamage(), EPSILON);
+		assertEquals(5.0, parentHit.directDamage(), EPSILON);
 		assertEquals(168, parentHit.fireTicks());
-		assertEquals(23.04, childHit.directDamage(), EPSILON);
+		assertEquals(3.0, childHit.directDamage(), EPSILON);
 		assertEquals(101, childHit.fireTicks());
 
 		// PvP control/damage scaling is applied by SpellTargeting, not SpellPower.
 		EmberEffect.ScaledOutput pvpHit = EmberEffect.scaled(spells, adept, PVP, false);
-		assertEquals(8.0, pvpHit.directDamage(), EPSILON);
+		assertEquals(2.5, pvpHit.directDamage(), EPSILON);
 		assertEquals(60, pvpHit.fireTicks());
 	}
 
@@ -147,12 +147,12 @@ final class EffectScalingTest {
 		SpellPower adept = SpellPower.of(rime, WandTier.ADEPT, balance);
 
 		RimeEffect.Scaled baseApprentice = RimeEffect.scaled(spells, apprentice, PVE, false, false, false);
-		assertEquals(2.0 * 0.875, baseApprentice.damage(), EPSILON);
+		assertEquals(4.0, baseApprentice.damage(), EPSILON);
 		assertEquals(80, baseApprentice.slowTicks());
 		assertEquals(60, baseApprentice.freezeTicks());
 
 		RimeEffect.Scaled baseAdept = RimeEffect.scaled(spells, adept, PVE, false, false, false);
-		assertEquals(2.0 * 2.0, baseAdept.damage(), EPSILON);
+		assertEquals(4.0, baseAdept.damage(), EPSILON);
 		assertEquals(120, baseAdept.slowTicks(), "80 * 1.50 control");
 		assertEquals(90, baseAdept.freezeTicks(), "60 * 1.50 control");
 
@@ -162,13 +162,13 @@ final class EffectScalingTest {
 		assertEquals(135, deepChill.freezeTicks(), "(60 + 30 Deep Chill) * 1.50");
 
 		RimeEffect.Scaled frostbiteUncontrolled = RimeEffect.scaled(spells, adept, PVE, false, true, false);
-		assertEquals(2.0 * 2.0, frostbiteUncontrolled.damage(), EPSILON,
+		assertEquals(4.0, frostbiteUncontrolled.damage(), EPSILON,
 				"Frostbite does not add damage to an uncontrolled target");
 		assertEquals(baseAdept.slowTicks(), frostbiteUncontrolled.slowTicks());
 		assertEquals(baseAdept.freezeTicks(), frostbiteUncontrolled.freezeTicks());
 
 		RimeEffect.Scaled frostbiteControlled = RimeEffect.scaled(spells, adept, PVE, false, true, true);
-		assertEquals((2.0 + 3.0) * 2.0, frostbiteControlled.damage(), EPSILON,
+		assertEquals(4.0 + 3.0, frostbiteControlled.damage(), EPSILON,
 				"Frostbite shatter bonus applies to already slowed/frozen targets");
 		assertEquals(baseAdept.slowTicks(), frostbiteControlled.slowTicks());
 		assertEquals(baseAdept.freezeTicks(), frostbiteControlled.freezeTicks());
@@ -179,7 +179,7 @@ final class EffectScalingTest {
 		SpellPower focused = SpellPower.of(focusedBlueprint, WandTier.ADEPT, balance);
 		assertEquals(3, focused.focusPoints());
 		RimeEffect.Scaled focusedBoth = RimeEffect.scaled(spells, focused, PVE, true, true, true);
-		assertEquals((2.0 + 3.0) * 4.1, focusedBoth.damage(), EPSILON);
+		assertEquals(4.0 + 3.0, focusedBoth.damage(), EPSILON);
 		assertEquals(234, focusedBoth.slowTicks(), "(80 + 40) * 1.95 control");
 		assertEquals(176, focusedBoth.freezeTicks(), "(60 + 30) * 1.95 control, rounded");
 		assertTrue(focusedBoth.damage() > baseAdept.damage());
@@ -223,14 +223,32 @@ final class EffectScalingTest {
 		assertEquals(1200, WardManager.scaledDurationTicks(1200, focused.control()));
 		assertEquals(1, WardManager.scaledDurationTicks(1, 0.1), "scaled duration never becomes zero");
 
-		// Retaliation runs through the stored SpellPower, so its damage/control
-		// scale with the cast's tier/focus exactly like a direct Effect hit.
+		// Retaliation runs through the stored SpellPower: damage stays flat at
+		// 1.0x while control (and therefore slow/freeze) scales with tier/focus.
 		RimeEffect.Scaled retaliation = RimeEffect.scaled(spells, focused, PVE, true, false, false);
-		assertEquals(2.0 * focused.damage(), retaliation.damage(), EPSILON);
+		assertEquals(4.0, retaliation.damage(), EPSILON);
 		assertEquals(234, retaliation.slowTicks());
 		RimeEffect.Scaled apprenticeRetaliation = RimeEffect.scaled(spells, apprentice, PVE, true, false, false);
-		assertTrue(retaliation.damage() > apprenticeRetaliation.damage());
+		assertEquals(retaliation.damage(), apprenticeRetaliation.damage(), EPSILON);
 		assertTrue(retaliation.slowTicks() > apprenticeRetaliation.slowTicks());
+	}
+
+	@Test
+	void quakeScalesDirectDamageAndControlThroughTheSharedEffectSeam() {
+		ServerConfig config = new ServerConfig();
+		ServerConfig.Spells spells = config.spells;
+		BalanceDefaults balance = config.toBalanceDefaults();
+		Blueprint quake = Blueprint.forged(WordRegistry.BEAM, WordRegistry.QUAKE);
+		SpellPower apprentice = SpellPower.of(quake, WandTier.APPRENTICE, balance);
+		SpellPower adept = SpellPower.of(quake, WandTier.ADEPT, balance);
+		var base = dev.voicesorcery.spell.effects.QuakeEffect.scaled(spells, apprentice, PVE);
+		var focused = dev.voicesorcery.spell.effects.QuakeEffect.scaled(spells, adept, PVE);
+		assertEquals(6.0, base.damage(), EPSILON);
+		assertEquals(6.0, focused.damage(), EPSILON);
+		assertEquals(3.0, base.horizontalKnockback(), EPSILON);
+		assertEquals(4.5, focused.horizontalKnockback(), EPSILON);
+		assertEquals(30, base.staggerTicks());
+		assertEquals(45, focused.staggerTicks());
 	}
 
 	@Test
@@ -242,7 +260,8 @@ final class EffectScalingTest {
 				Blueprint.forged(WordRegistry.FLICK, WordRegistry.EMBER),
 				Blueprint.forged(WordRegistry.FLICK, WordRegistry.GALE),
 				Blueprint.forged(WordRegistry.FLICK, WordRegistry.RIME),
-				Blueprint.forged(WordRegistry.WARD, WordRegistry.RIME)
+				Blueprint.forged(WordRegistry.WARD, WordRegistry.RIME),
+				Blueprint.forged(WordRegistry.BEAM, WordRegistry.QUAKE)
 		};
 		for (Blueprint base : baseBlueprints) {
 			Blueprint ranged = base.withRangeLevel(2);
@@ -271,6 +290,11 @@ final class EffectScalingTest {
 						WardManager.scaledAbsorption(4.0, rangedPower.control()), EPSILON);
 				assertEquals(WardManager.scaledDurationTicks(100, basePower.control()),
 						WardManager.scaledDurationTicks(100, rangedPower.control()));
+				var baseQuake = dev.voicesorcery.spell.effects.QuakeEffect.scaled(spells, basePower, PVE);
+				var rangedQuake = dev.voicesorcery.spell.effects.QuakeEffect.scaled(spells, rangedPower, PVE);
+				assertEquals(baseQuake.damage(), rangedQuake.damage(), EPSILON);
+				assertEquals(baseQuake.horizontalKnockback(), rangedQuake.horizontalKnockback(), EPSILON);
+				assertEquals(baseQuake.staggerTicks(), rangedQuake.staggerTicks());
 			}
 		}
 	}

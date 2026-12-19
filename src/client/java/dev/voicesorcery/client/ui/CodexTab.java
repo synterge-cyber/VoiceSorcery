@@ -84,15 +84,15 @@ public final class CodexTab extends TableTab {
 		int actionWidth = Math.min(ACTION_WIDTH, Math.max(0, rowWidth - 2 * TableStyle.CARD_PAD));
 		int bodyWidth = TableCardRow.bodyWidth(rowWidth, actionWidth, true);
 		TableTextBlock body = new TableTextBlock(font, bodyWidth);
-		body.line(UiKit.blueprintTitle(entry.blueprint()), UiKit.COLOR_ACCENT);
+		body.wrapped(UiKit.blueprintTitle(entry.blueprint()), UiKit.COLOR_ACCENT);
 		Component stats = Component.translatable("voicesorcery.table.card.stats",
 				entry.weight(), entry.castAetherCost(), entry.channelTicks(), UiKit.seconds(entry.channelTicks()),
 				entry.cooldownTicks(), UiKit.seconds(entry.cooldownTicks()));
-		body.line(stats, UiKit.COLOR_MUTED);
-		body.wrapped(Component.literal(entry.effectSummary()), UiKit.COLOR_INFO, 2);
+		body.wrapped(stats, UiKit.COLOR_MUTED);
+		body.wrapped(Component.literal(entry.effectSummary()), UiKit.COLOR_INFO);
 		Component source = Component.translatable("voicesorcery.table.codex.source_line",
 				entry.pageCount(), entry.inscriptionCount());
-		body.line(source, UiKit.COLOR_MUTED);
+		body.wrapped(source, UiKit.COLOR_MUTED);
 		Component costLine;
 		int costColor;
 		if (entry.canReinscribe()) {
@@ -103,11 +103,11 @@ public final class CodexTab extends TableTab {
 					UiKit.reasonText(entry.reinscribeError(), false, ""));
 			costColor = UiKit.COLOR_BAD;
 		}
-		body.line(costLine, costColor);
+		body.wrapped(costLine, costColor);
 		if (!entry.forgetAllowed()) {
-			body.line(Component.translatable("voicesorcery.table.codex.forget_blocked"), UiKit.COLOR_WARNING);
+			body.wrapped(Component.translatable("voicesorcery.table.codex.forget_blocked"), UiKit.COLOR_WARNING);
 		} else {
-			body.line(Component.translatable("voicesorcery.table.codex.forget_available"), UiKit.COLOR_MUTED);
+			body.wrapped(Component.translatable("voicesorcery.table.codex.forget_available"), UiKit.COLOR_MUTED);
 		}
 
 		Button reinscribe = Button.builder(Component.translatable("voicesorcery.table.codex.reinscribe"), button -> {

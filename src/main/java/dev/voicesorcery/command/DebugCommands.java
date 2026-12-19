@@ -392,6 +392,10 @@ public final class DebugCommands {
 									.executes(context -> dev.voicesorcery.debug.Phase8SelfTest.start(context.getSource()))
 									.then(Commands.literal("status").executes(context ->
 											dev.voicesorcery.debug.Phase8SelfTest.status(context.getSource()))))
+							.then(Commands.literal("phase9selftest")
+									.executes(context -> dev.voicesorcery.debug.Phase9SelfTest.start(context.getSource()))
+									.then(Commands.literal("status").executes(context ->
+											dev.voicesorcery.debug.Phase9SelfTest.status(context.getSource()))))
 							.then(stressCommand())));
 		});
 	}
@@ -457,12 +461,23 @@ public final class DebugCommands {
 				new ItemStack(Items.POWDER_SNOW_BUCKET, 1),
 				new ItemStack(Items.LAPIS_LAZULI, 4),
 				new ItemStack(Items.SLIME_BALL, 2),
-				new ItemStack(Items.AMETHYST_SHARD, 4),
+				new ItemStack(Items.AMETHYST_SHARD, 5),
 				new ItemStack(Items.ENDER_PEARL, 2),
 				new ItemStack(Items.PHANTOM_MEMBRANE, 2),
+				new ItemStack(Items.LIGHTNING_ROD, 1),
+				new ItemStack(Items.FLINT, 2),
 				new ItemStack(Items.GOLD_INGOT, 2),
 				new ItemStack(Items.LAPIS_BLOCK, 1),
-				new ItemStack(Items.AMETHYST_CLUSTER, 1)
+				new ItemStack(Items.AMETHYST_CLUSTER, 1),
+				new ItemStack(Items.SPYGLASS, 1),
+				new ItemStack(Items.PRISMARINE_CRYSTALS, 2),
+				new ItemStack(Items.WIND_CHARGE, 1),
+				new ItemStack(Items.FEATHER, 2),
+				new ItemStack(Items.IRON_INGOT, 4),
+				new ItemStack(Items.GUNPOWDER, 4),
+				new ItemStack(Items.IRON_CHAIN, 1),
+				new ItemStack(Items.ARROW, 2),
+				new ItemStack(Items.FIRE_CHARGE, 1)
 		);
 		for (ItemStack stack : stacks) {
 			if (!player.getInventory().add(stack)) {
@@ -474,7 +489,7 @@ public final class DebugCommands {
 	private static int createPage(CommandSourceStack source, ServerPlayer player, Blueprint blueprint, boolean cantrip) {
 		ServerConfig config = VoiceSorcery.serverConfig();
 		BalanceDefaults balance = config.toBalanceDefaults();
-		BlueprintValidator validator = new BlueprintValidator(balance);
+		BlueprintValidator validator = new BlueprintValidator(balance, config.caps.maxModifiersPerBlueprint);
 		BlueprintValidator.Result result = cantrip
 				? validator.validateCantrip(blueprint)
 				: validator.validate(blueprint, BlueprintValidator.ValidationContext.allWords(null));

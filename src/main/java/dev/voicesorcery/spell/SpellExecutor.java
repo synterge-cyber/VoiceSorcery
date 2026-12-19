@@ -6,7 +6,9 @@ import dev.voicesorcery.balance.SpellPower;
 import dev.voicesorcery.balance.WandTier;
 import dev.voicesorcery.blueprint.Blueprint;
 import dev.voicesorcery.config.ServerConfig;
+import dev.voicesorcery.spell.forms.BeamForm;
 import dev.voicesorcery.spell.forms.BlinkForm;
+import dev.voicesorcery.spell.forms.ConeForm;
 import dev.voicesorcery.spell.forms.FlickForm;
 import dev.voicesorcery.spell.forms.WardForm;
 import dev.voicesorcery.word.WordRegistry;
@@ -21,6 +23,8 @@ public final class SpellExecutor {
 	private final FlickForm flickForm = new FlickForm();
 	private final WardForm wardForm = new WardForm();
 	private final BlinkForm blinkForm = new BlinkForm();
+	private final BeamForm beamForm = new BeamForm();
+	private final ConeForm coneForm = new ConeForm();
 
 	public SpellExecutor(CastService service) {
 	}
@@ -51,7 +55,8 @@ public final class SpellExecutor {
 				caster.getLookAngle(),
 				power,
 				pageId,
-				castId
+				castId,
+				new CastHits()
 		);
 		execute(context);
 	}
@@ -64,6 +69,10 @@ public final class SpellExecutor {
 			wardForm.cast(context);
 		} else if (WordRegistry.BLINK.equals(blueprint.form())) {
 			blinkForm.cast(context);
+		} else if (WordRegistry.BEAM.equals(blueprint.form())) {
+			beamForm.cast(context);
+		} else if (WordRegistry.CONE.equals(blueprint.form())) {
+			coneForm.cast(context);
 		} else {
 			VoiceSorcery.LOGGER.warn("Cannot execute unknown Form {}", blueprint.form());
 		}

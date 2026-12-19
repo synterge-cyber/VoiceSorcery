@@ -18,7 +18,8 @@ import org.jetbrains.annotations.Nullable;
 /**
  * Everything a Form or Effect needs at the moment it resolves. {@code power}
  * is resolved once at cast start and carried unchanged (Split children carry
- * their already-scaled copy).
+ * their already-scaled copy). {@code hits} is the optional per-cast hit guard;
+ * existing constructors create a fresh one so old callers keep working.
  */
 public record SpellContext(
 		ServerLevel level,
@@ -30,7 +31,8 @@ public record SpellContext(
 		Vec3 direction,
 		SpellPower power,
 		@Nullable UUID pageId,
-		@Nullable UUID castId
+		@Nullable UUID castId,
+		CastHits hits
 ) {
 	public SpellContext {
 		Objects.requireNonNull(level, "level");
@@ -41,6 +43,9 @@ public record SpellContext(
 		Objects.requireNonNull(origin, "origin");
 		Objects.requireNonNull(direction, "direction");
 		Objects.requireNonNull(power, "power");
+		if (hits == null) {
+			hits = new CastHits();
+		}
 	}
 
 	/** Compatibility constructor for callers without cast/trial attribution. */
@@ -54,7 +59,23 @@ public record SpellContext(
 			Vec3 direction,
 			SpellPower power
 	) {
-		this(level, caster, blueprint, balance, config, origin, direction, power, null, null);
+		this(level, caster, blueprint, balance, config, origin, direction, power, null, null, new CastHits());
+	}
+
+	/** Compatibility constructor for callers with cast/trial attribution and a fresh guard. */
+	public SpellContext(
+			ServerLevel level,
+			ServerPlayer caster,
+			Blueprint blueprint,
+			BalanceDefaults balance,
+			ServerConfig config,
+			Vec3 origin,
+			Vec3 direction,
+			SpellPower power,
+			@Nullable UUID pageId,
+			@Nullable UUID castId
+	) {
+		this(level, caster, blueprint, balance, config, origin, direction, power, pageId, castId, new CastHits());
 	}
 
 	public Identifier effectId() {
@@ -74,10 +95,12 @@ public record SpellContext(
 	}
 
 	public SpellContext withOriginAndDirection(Vec3 newOrigin, Vec3 newDirection) {
-		return new SpellContext(level, caster, blueprint, balance, config, newOrigin, newDirection, power, pageId, castId);
+		return new SpellContext(level, caster, blueprint, balance, config, newOrigin, newDirection, power,
+				pageId, castId, hits);
 	}
 
 	public SpellContext withPower(SpellPower newPower) {
-		return new SpellContext(level, caster, blueprint, balance, config, origin, direction, newPower, pageId, castId);
+		return new SpellContext(level, caster, blueprint, balance, config, origin, direction, newPower,
+				pageId, castId, hits);
 	}
 }

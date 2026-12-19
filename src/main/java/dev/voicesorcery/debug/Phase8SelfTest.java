@@ -383,6 +383,30 @@ public final class Phase8SelfTest {
 					armoredImpact == DamageService.DamageOutcome.RESISTED
 							&& boss.getHealth() < 80.0f && boss.getHealth() > 76.0f);
 			clearMobs();
+
+			// v0.1.4 Quake profile: physical damage hurts fire-immune targets and is armor-respectful.
+			TestFireImmuneZombie quakeTarget = fireImmuneAt(HIT_POS);
+			setMaxHealth(quakeTarget, 100.0);
+			quakeTarget.setHealth(100.0f);
+			SpellContext quakeContext = context(Blueprint.forged(WordRegistry.BEAM, WordRegistry.QUAKE),
+					WandTier.APPRENTICE);
+			applyEffect(quakeContext, quakeTarget, true);
+			check("fire-immune-takes-quake-physical-damage",
+					Math.abs((100.0f - quakeTarget.getHealth())
+							- (float) dev.voicesorcery.spell.effects.QuakeEffect.directDamage(
+									config.spells, quakeContext.power(), PVE)) < 0.05f,
+					"health=" + quakeTarget.getHealth());
+			Zombie quakeBoss = zombieAt(HIT_POS);
+			setMaxHealth(quakeBoss, 80.0);
+			setArmor(quakeBoss, 6.0);
+			quakeBoss.setHealth(80.0f);
+			float beforeQuakeBoss = quakeBoss.getHealth();
+			applyEffect(quakeContext, quakeBoss, true);
+			float quakeBossDamage = beforeQuakeBoss - quakeBoss.getHealth();
+			check("armored-boss-quake-resisted-with-positive-damage",
+					quakeBossDamage > 0.0f && quakeBossDamage < 6.0f,
+					"damage=" + quakeBossDamage);
+			clearMobs();
 		}
 
 		void rimeDeepChillAndFrostbite() {

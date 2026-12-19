@@ -119,6 +119,71 @@ class BlueprintValidatorTest {
 	}
 
 	@Test
+	void perFormModifierMetadataAndNewWordsValidate() {
+		assertTrue(validator.validate(Blueprint.forged(WordRegistry.BEAM, WordRegistry.EMBER)).valid());
+		assertTrue(validator.validate(Blueprint.forged(WordRegistry.CONE, WordRegistry.QUAKE)).valid());
+		assertTrue(validator.validate(Blueprint.forged(WordRegistry.BEAM, WordRegistry.GALE,
+				List.of(WordRegistry.PIERCE), 1, 0)).valid());
+		assertTrue(validator.validate(Blueprint.forged(WordRegistry.BEAM, WordRegistry.RIME,
+				List.of(WordRegistry.CHAIN, WordRegistry.DETONATE), 0, 1)).valid());
+		assertTrue(validator.validate(Blueprint.forged(WordRegistry.FLICK, WordRegistry.EMBER,
+				List.of(WordRegistry.PIERCE, WordRegistry.CHAIN), 0, 0)).valid());
+		assertTrue(validator.validate(Blueprint.forged(WordRegistry.WARD, WordRegistry.QUAKE,
+				List.of(WordRegistry.CHAIN, WordRegistry.DETONATE), 0, 0)).valid());
+		assertTrue(validator.validate(Blueprint.forged(WordRegistry.FLICK, WordRegistry.QUAKE)
+				.withMutation(MutationRegistry.AFTERSHOCK)).valid());
+		assertTrue(validator.validate(Blueprint.forged(WordRegistry.FLICK, WordRegistry.QUAKE)
+				.withMutation(MutationRegistry.FAULT_LINE)).valid());
+
+		assertError(BlueprintError.INCOMPATIBLE_MODIFIER,
+				Blueprint.forged(WordRegistry.BEAM, WordRegistry.EMBER, List.of(WordRegistry.SPLIT), 0, 0));
+		assertError(BlueprintError.INCOMPATIBLE_MODIFIER,
+				Blueprint.forged(WordRegistry.CONE, WordRegistry.EMBER, List.of(WordRegistry.PIERCE), 0, 0));
+		assertError(BlueprintError.INCOMPATIBLE_MODIFIER,
+				Blueprint.forged(WordRegistry.CONE, WordRegistry.EMBER, List.of(WordRegistry.DETONATE), 0, 0));
+		assertError(BlueprintError.INCOMPATIBLE_MODIFIER,
+				Blueprint.forged(WordRegistry.WARD, WordRegistry.EMBER, List.of(WordRegistry.PIERCE), 0, 0));
+	}
+
+	@Test
+	void modifierLimitConflictsAndShockChainMutationConflictAreExplicit() {
+		BlueprintValidator capped = new BlueprintValidator(BalanceDefaults.defaults(), 1);
+		Blueprint one = Blueprint.forged(WordRegistry.FLICK, WordRegistry.EMBER, List.of(WordRegistry.PIERCE), 0, 0);
+		assertTrue(capped.validate(one).valid());
+		Blueprint two = Blueprint.forged(WordRegistry.BEAM, WordRegistry.EMBER,
+				List.of(WordRegistry.PIERCE, WordRegistry.CHAIN), 0, 0);
+		assertTrue(validator.validate(two).valid());
+		assertTrue(capped.validate(two).has(BlueprintError.MODIFIER_LIMIT_EXCEEDED));
+		Blueprint three = Blueprint.forged(WordRegistry.FLICK, WordRegistry.EMBER,
+				List.of(WordRegistry.CHAIN, WordRegistry.PIERCE, WordRegistry.DETONATE), 0, 0);
+		assertError(BlueprintError.MODIFIER_LIMIT_EXCEEDED, three);
+
+		for (Identifier conflict : List.of(WordRegistry.PIERCE, WordRegistry.CHAIN, WordRegistry.DETONATE)) {
+			Blueprint draft = Blueprint.forged(WordRegistry.FLICK, WordRegistry.EMBER,
+					List.of(WordRegistry.SPLIT, conflict), 0, 0);
+			BlueprintValidator.Result result = validator.validate(draft);
+			assertTrue(result.has(BlueprintError.MODIFIER_CONFLICT), "Split must conflict with " + conflict);
+			assertTrue(result.errors().stream().anyMatch(error -> error.error() == BlueprintError.MODIFIER_CONFLICT
+					&& error.detail().contains("voicesorcery:split")
+					&& error.detail().contains(conflict.toString())));
+		}
+
+		Blueprint shockChainModifier = Blueprint.forged(WordRegistry.FLICK, WordRegistry.SHOCK,
+				List.of(WordRegistry.CHAIN), 0, 0).withMutation(MutationRegistry.SHOCK_CHAIN);
+		BlueprintValidator.Result result = validator.validate(shockChainModifier);
+		assertTrue(result.has(BlueprintError.MODIFIER_CONFLICT));
+		assertTrue(result.errors().stream().anyMatch(error -> error.error() == BlueprintError.MODIFIER_CONFLICT
+				&& error.detail().contains("voicesorcery:shock_chain")
+				&& error.detail().contains("voicesorcery:chain")));
+
+		// Overload + Chain modifier and Flare + Detonate are allowed.
+		assertTrue(validator.validate(Blueprint.forged(WordRegistry.FLICK, WordRegistry.SHOCK,
+				List.of(WordRegistry.CHAIN), 0, 0).withMutation(MutationRegistry.OVERLOAD)).valid());
+		assertTrue(validator.validate(Blueprint.forged(WordRegistry.FLICK, WordRegistry.EMBER,
+				List.of(WordRegistry.DETONATE), 0, 0).withMutation(MutationRegistry.FLARE)).valid());
+	}
+
+	@Test
 	void duplicateModifiersAreRejected() {
 		Blueprint draft = Blueprint.forged(WordRegistry.FLICK, WordRegistry.EMBER,
 				List.of(WordRegistry.SPLIT, WordRegistry.SPLIT), 0, 0);

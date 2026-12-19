@@ -42,23 +42,23 @@ final class ShockEffectTest {
 				WandTier.ADEPT, balance);
 
 		ShockEffect.Scaled baseApprentice = ShockEffect.scaled(spells, apprentice, PVE, false);
-		assertEquals(10.0 * 0.875, baseApprentice.baseDamage(), EPSILON);
+		assertEquals(10.0, baseApprentice.baseDamage(), EPSILON);
 		assertEquals(baseApprentice.baseDamage(), baseApprentice.damage(), EPSILON);
 
 		ShockEffect.Scaled overloadApprentice = ShockEffect.scaled(spells, apprentice, PVE, true);
-		assertEquals(10.0 * 0.875, overloadApprentice.baseDamage(), EPSILON);
-		assertEquals(10.0 * 0.875 * 1.6, overloadApprentice.damage(), EPSILON);
+		assertEquals(10.0, overloadApprentice.baseDamage(), EPSILON);
+		assertEquals(10.0 * 1.6, overloadApprentice.damage(), EPSILON);
 
-		// Overload's mutation adds a focus point, so the focused primary hit is
-		// compared against the same cast's base (area/secondary) damage.
+		// Default damage scaling is flat 1.0x across tiers and focus; Overload's
+		// mutation only boosts the primary hit relative to the same cast's base.
 		ShockEffect.Scaled overloadAdept = ShockEffect.scaled(spells, adept, PVE, true);
 		ShockEffect.Scaled areaAdept = ShockEffect.scaled(spells, adept, PVE, false);
-		assertEquals(10.0 * adept.damage(), areaAdept.damage(), EPSILON);
+		assertEquals(10.0, areaAdept.damage(), EPSILON);
 		assertEquals(areaAdept.baseDamage() * 1.6, overloadAdept.damage(), EPSILON);
 
 		ShockEffect.Scaled pvp = ShockEffect.scaled(spells, apprentice, PVP, false);
-		assertEquals(10.0 * 0.875 * 0.5, pvp.damage(), EPSILON);
-		assertEquals(10.0 * 0.875 * 0.5 * 1.6,
+		assertEquals(10.0 * 0.5, pvp.damage(), EPSILON);
+		assertEquals(10.0 * 0.5 * 1.6,
 				ShockEffect.scaled(spells, apprentice, PVP, true).damage(), EPSILON);
 	}
 
@@ -172,6 +172,34 @@ final class ShockEffectTest {
 			origin = chosen.center();
 		}
 		assertEquals(List.of(new UUID(0L, 2L), new UUID(0L, 3L), new UUID(0L, 4L), new UUID(0L, 5L)), hops);
+	}
+
+	@Test
+	void legacyShockChainConfigAndFormulaStaySeparateFromGeneralChainModifier() {
+		ServerConfig config = new ServerConfig();
+		ServerConfig.Spells spells = config.spells;
+		SpellPower power = SpellPower.of(Blueprint.forged(WordRegistry.FLICK, WordRegistry.SHOCK),
+				WandTier.APPRENTICE, config.toBalanceDefaults());
+		double oldHop = ShockEffect.chainHopDamage(spells, power, PVE, 1);
+		assertEquals(10.0 * 0.65, oldHop, EPSILON);
+
+		// Changing the general Chain Modifier knobs must not alter the old mutation.
+		spells.chainRange = 0.0;
+		spells.chainMaxJumps = 0;
+		spells.chainFalloff = 0.1;
+		assertEquals(0, dev.voicesorcery.spell.modifiers.ChainModifier.maxJumps(config));
+		assertEquals(0.1, dev.voicesorcery.spell.modifiers.ChainModifier.potency(config, 1), EPSILON);
+		assertEquals(oldHop, ShockEffect.chainHopDamage(spells, power, PVE, 1), EPSILON);
+
+		// Changing the old Shock Chain knobs must not alter the general Chain Modifier.
+		spells.chainMaxJumps = 2;
+		spells.chainFalloff = 0.65;
+		spells.shockChainRange = 0.0;
+		spells.shockChainMaxJumps = 0;
+		spells.shockChainFalloff = 0.2;
+		assertEquals(2, dev.voicesorcery.spell.modifiers.ChainModifier.maxJumps(config));
+		assertEquals(0.65, dev.voicesorcery.spell.modifiers.ChainModifier.potency(config, 1), EPSILON);
+		assertEquals(10.0 * 0.2, ShockEffect.chainHopDamage(spells, power, PVE, 1), EPSILON);
 	}
 
 	@Test

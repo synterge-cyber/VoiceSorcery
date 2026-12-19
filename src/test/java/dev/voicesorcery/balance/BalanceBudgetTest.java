@@ -29,7 +29,9 @@ import dev.voicesorcery.word.WordRegistry;
 import net.minecraft.resources.Identifier;
 
 /**
- * Deterministic PvE balance benchmarks for v0.1.2.
+ * Deterministic PvE balance benchmarks for the default flat 1.0x damage profile
+ * and original plan cost/time formulas (5 Aether per Weight, 4/s regeneration
+ * after 40 ticks, channel 10 + 3/Weight, cooldown base + 5/Weight).
  *
  * <p>Each 30-second simulation advances game ticks with the real cast cadence
  * (channel then cooldown), spends Aether at cast completion, credits direct
@@ -82,6 +84,37 @@ class BalanceBudgetTest {
 	}
 
 	@Test
+	void v014QuakeAndDeliveryProfilesStayBoundedAndDeterministic() {
+		ServerConfig config = new ServerConfig();
+		BalanceDefaults balance = config.toBalanceDefaults();
+		Blueprint quake = Blueprint.forged(WordRegistry.BEAM, WordRegistry.QUAKE);
+		SpellPower quakePower = SpellPower.of(quake, WandTier.APPRENTICE, balance);
+		double quakeHit = dev.voicesorcery.spell.effects.QuakeEffect.directDamage(
+				config.spells, quakePower, PVE_SCALING);
+		assertEquals(6.0, quakeHit, EPSILON);
+		PreviewMetrics quakeMetrics = PreviewMetrics.compute(quake, config, WandTier.APPRENTICE);
+		assertEquals(1 + 8, quakeMetrics.maxTargets());
+		assertEquals(Math.PI * 4.0, quakeMetrics.areaBlocks(), EPSILON);
+		assertEquals(quakeHit + 8 * quakeHit, quakeMetrics.expectedTotalDamage(), 1.0E-6);
+		assertEquals(quakeMetrics, PreviewMetrics.compute(quake, config, WandTier.APPRENTICE),
+				"metrics are deterministic");
+
+		Blueprint beamShock = Blueprint.forged(WordRegistry.BEAM, WordRegistry.SHOCK,
+				List.of(WordRegistry.PIERCE), 0, 0);
+		PreviewMetrics beamMetrics = PreviewMetrics.compute(beamShock, config, WandTier.APPRENTICE);
+		assertEquals(3, beamMetrics.maxTargets());
+		assertEquals(0.0, beamMetrics.areaBlocks(), EPSILON);
+		assertEquals(10.0 * (1.0 + 0.7 + 0.49), beamMetrics.expectedTotalDamage(), 1.0E-6);
+
+		Blueprint coneShock = Blueprint.forged(WordRegistry.CONE, WordRegistry.SHOCK)
+				.withMutation(MutationRegistry.OVERLOAD);
+		PreviewMetrics coneMetrics = PreviewMetrics.compute(coneShock, config, WandTier.APPRENTICE);
+		assertEquals(6, coneMetrics.maxTargets());
+		assertEquals(10.0 * 1.6 + 5.0 * 10.0, coneMetrics.expectedTotalDamage(), 1.0E-6);
+		assertTrue(Double.isFinite(coneMetrics.areaBlocks()) && coneMetrics.areaBlocks() > 0.0);
+	}
+
+	@Test
 	void swordReferenceConstantsMatchFullChargeBaseline() {
 		assertEquals(6.4, WOODEN_SWORD_DPS, EPSILON);
 		assertEquals(8.0, STONE_SWORD_DPS, EPSILON);
@@ -92,47 +125,47 @@ class BalanceBudgetTest {
 	}
 
 	@Test
-	void benchmarkMatrixMeetsTargetBandsAndCostConsistency() {
+	void benchmarkMatrixMeetsCostAndFlatDamageConsistency() {
 		ServerConfig config = new ServerConfig();
 		Blueprint fireDart = Blueprint.forged(WordRegistry.FLICK, WordRegistry.EMBER);
 
 		assertBenchmarkCase(config,
 				"Apprentice Flick+Ember",
 				fireDart, WandTier.APPRENTICE,
-				3, 0, 0.875, 1.00,
-				7.0, 80, 48, 13,
-				3.6, 4.8);
+				3, 0, 1.00, 1.00,
+				5.0, 80, 54, 9,
+				2.42, 2.58);
 		assertBenchmarkCase(config,
 				"Apprentice Cinder+size2",
 				fireDart.withSizeLevel(2).withMutation(MutationRegistry.CINDER), WandTier.APPRENTICE,
-				6, 3, 1.79375, 1.30,
-				14.35, 156, 66, 9,
-				4.8, 6.2);
+				6, 3, 1.00, 1.30,
+				5.0, 156, 78, 5,
+				1.75, 1.92);
 		assertBenchmarkCase(config,
 				"Adept Flick+Ember",
 				fireDart, WandTier.ADEPT,
-				3, 0, 2.00, 1.50,
-				16.0, 120, 48, 13,
-				7.2, 9.2);
+				3, 0, 1.00, 1.50,
+				5.0, 120, 54, 11,
+				2.85, 3.02);
 		assertBenchmarkCase(config,
 				"Adept Flare+size2",
 				fireDart.withSizeLevel(2).withMutation(MutationRegistry.FLARE), WandTier.ADEPT,
-				7, 3, 4.10, 1.95,
-				32.8, 156, 72, 8,
-				8.8, 11.0);
+				7, 3, 1.00, 1.95,
+				5.0, 156, 86, 6,
+				1.92, 2.08);
 		assertBenchmarkCase(config,
 				"Adept Flare+Split+size2 (parent only)",
 				fireDart.withSizeLevel(2)
 						.withMutation(MutationRegistry.FLARE)
 						.withAddedModifier(WordRegistry.SPLIT),
 				WandTier.ADEPT,
-				9, 4, 4.80, 2.10,
-				38.4, 168, 84, 7,
-				8.8, 11.5);
+				9, 4, 1.00, 2.10,
+				5.0, 168, 102, 5,
+				1.72, 1.88);
 	}
 
 	@Test
-	void relativeOrderingHoldsForTierFocusAndSwordReferences() {
+	void defaultDamageStaysFlatWhileTierAndFocusRaiseControlCostAndCapacity() {
 		ServerConfig config = new ServerConfig();
 		Blueprint basic = Blueprint.forged(WordRegistry.FLICK, WordRegistry.EMBER);
 		Blueprint focused = basic.withSizeLevel(2).withMutation(MutationRegistry.CINDER);
@@ -144,34 +177,39 @@ class BalanceBudgetTest {
 		SimulationResult adeptFocusedSamePage = simulate(config, focused, WandTier.ADEPT);
 		SimulationResult adeptInvested = simulate(config, invested, WandTier.ADEPT);
 
-		assertTrue(apprenticeBasic.dps() > WOODEN_SWORD_DPS * 0.5,
-				"Apprentice basic should beat half the wooden reference: " + apprenticeBasic.dps());
-		assertTrue(apprenticeBasic.dps() < STONE_SWORD_DPS,
-				"Apprentice basic should stay near wooden/stone: " + apprenticeBasic.dps());
-		assertTrue(apprenticeFocused.dps() > IRON_SWORD_DPS * 0.5,
-				"Apprentice focus should beat half the iron reference: " + apprenticeFocused.dps());
-		assertTrue(apprenticeFocused.dps() < DIAMOND_SWORD_DPS,
-				"Apprentice focus should stay near iron/diamond: " + apprenticeFocused.dps());
-		assertTrue(adeptBasic.dps() > NETHERITE_SWORD_DPS * 0.5,
-				"Adept basic should beat half the netherite reference: " + adeptBasic.dps());
-		assertTrue(adeptInvested.dps() > NETHERITE_SHARPNESS_V_DPS * 0.5,
-				"Adept invested should beat half the netherite Sharpness V reference: " + adeptInvested.dps());
+		// Direct damage stays flat at 1.0x across tiers and focus points.
+		for (SimulationResult result : List.of(apprenticeBasic, apprenticeFocused,
+				adeptBasic, adeptFocusedSamePage, adeptInvested)) {
+			assertEquals(1.00, result.power().damage(), EPSILON);
+			assertEquals(5.0, result.directPerHit(), EPSILON);
+		}
 
-		// Adept > Apprentice for the same page, both basic and focused.
+		// Adept's advantage is control, capacity, and sustained casting, not a
+		// 2x direct-damage spike.
 		assertTrue(adeptBasic.dps() > apprenticeBasic.dps());
-		assertTrue(adeptBasic.directPerHit() > apprenticeBasic.directPerHit());
+		assertEquals(apprenticeBasic.directPerHit(), adeptBasic.directPerHit(), EPSILON);
+		assertTrue(adeptBasic.power().control() > apprenticeBasic.power().control());
 		assertTrue(adeptBasic.burnTicksPerHit() > apprenticeBasic.burnTicksPerHit());
-		assertTrue(adeptFocusedSamePage.dps() > apprenticeFocused.dps());
-		assertTrue(adeptFocusedSamePage.directPerHit() > apprenticeFocused.directPerHit());
-		assertTrue(adeptFocusedSamePage.burnTicksPerHit() > apprenticeFocused.burnTicksPerHit());
+		assertTrue(config.toBalanceDefaults().caps(WandTier.ADEPT).maxAether()
+				> config.toBalanceDefaults().caps(WandTier.APPRENTICE).maxAether());
 
-		// Focus raises per-cast output within the same tier.
+		// Focus points raise control, burn duration, weight, and Aether cost,
+		// but never multiply direct damage.
 		assertTrue(apprenticeFocused.power().focusPoints() > apprenticeBasic.power().focusPoints());
-		assertTrue(apprenticeFocused.directPerHit() > apprenticeBasic.directPerHit());
+		assertEquals(apprenticeBasic.directPerHit(), apprenticeFocused.directPerHit(), EPSILON);
 		assertTrue(apprenticeFocused.burnTicksPerHit() > apprenticeBasic.burnTicksPerHit());
+		assertTrue(apprenticeFocused.preview().aetherCost() > apprenticeBasic.preview().aetherCost());
+		assertTrue(apprenticeFocused.preview().weight() > apprenticeBasic.preview().weight());
+
+		assertTrue(adeptFocusedSamePage.power().focusPoints() > 0);
+		assertEquals(adeptBasic.directPerHit(), adeptFocusedSamePage.directPerHit(), EPSILON);
+		assertTrue(adeptFocusedSamePage.power().control() > adeptBasic.power().control());
+		assertTrue(adeptFocusedSamePage.burnTicksPerHit() > adeptBasic.burnTicksPerHit());
+
 		assertTrue(adeptInvested.power().focusPoints() > adeptBasic.power().focusPoints());
-		assertTrue(adeptInvested.directPerHit() > adeptBasic.directPerHit());
+		assertEquals(adeptBasic.directPerHit(), adeptInvested.directPerHit(), EPSILON);
 		assertTrue(adeptInvested.burnTicksPerHit() > adeptBasic.burnTicksPerHit());
+		assertTrue(adeptInvested.preview().aetherCost() > adeptBasic.preview().aetherCost());
 	}
 
 	@Test
@@ -185,11 +223,12 @@ class BalanceBudgetTest {
 
 		SimulationResult parent = simulate(config, splitBlueprint, WandTier.ADEPT);
 		assertEquals(4, parent.power().focusPoints());
-		assertTrue(parent.dps() >= 8.8 && parent.dps() <= 11.5,
-				"parent-only Split benchmark should stay in 8.8-11.5 band: " + parent.dps());
+		assertTrue(parent.dps() >= 1.72 && parent.dps() <= 1.88,
+				"parent-only Split benchmark should stay in 1.72-1.88 band: " + parent.dps());
 
 		SpellPower parentPower = parent.power();
 		SpellPower childPower = parentPower.scale(config.spells.splitChildPotency);
+		assertEquals(1.00, parentPower.damage(), EPSILON);
 		assertEquals(parentPower.damage() * 0.6, childPower.damage(), EPSILON);
 		assertEquals(parentPower.control() * 0.6, childPower.control(), EPSILON);
 		assertTrue(Math.abs(childPower.damage() - parentPower.damage() * 0.36) > 1.0E-6,
@@ -200,9 +239,9 @@ class BalanceBudgetTest {
 				config.spells, parentPower, PVE_SCALING, false);
 		EmberEffect.ScaledOutput childHit = EmberEffect.scaled(
 				config.spells, childPower, PVE_SCALING, false);
-		assertEquals(38.4, parentHit.directDamage(), EPSILON);
+		assertEquals(5.0, parentHit.directDamage(), EPSILON);
 		assertEquals(168, parentHit.fireTicks());
-		assertEquals(23.04, childHit.directDamage(), EPSILON);
+		assertEquals(3.0, childHit.directDamage(), EPSILON);
 		assertEquals(101, childHit.fireTicks(), "Split-scaled child burn ticks");
 		assertTrue(childHit.directDamage() < parentHit.directDamage());
 		assertTrue(childHit.fireTicks() < parentHit.fireTicks());
@@ -291,7 +330,9 @@ class BalanceBudgetTest {
 
 		DiversityResult shockImmune = simulateDiversity(config, shock, WandTier.APPRENTICE, TargetProfile.FIRE_IMMUNE);
 		DiversityResult rendImmune = simulateDiversity(config, rend, WandTier.APPRENTICE, TargetProfile.FIRE_IMMUNE);
-		DiversityResult rimeImmune = simulateDiversity(config, rime, WandTier.APPRENTICE, TargetProfile.FIRE_IMMUNE);
+		// Basic Apprentice Rime is control-first and cannot sustain enough casts
+		// under plan costs to finish 20 HP inside 30 s; Adept capacity does.
+		DiversityResult rimeImmune = simulateDiversity(config, rime, WandTier.ADEPT, TargetProfile.FIRE_IMMUNE);
 		for (DiversityResult result : List.of(shockImmune, rendImmune, rimeImmune)) {
 			assertTrue(result.totalDamage() > 0.0, "non-fire effects must deal damage to fire-immune targets");
 			assertTrue(result.killTick() >= 0 && result.killTick() < SIMULATION_TICKS,
@@ -321,11 +362,12 @@ class BalanceBudgetTest {
 		assertEquals(normalShock.killTick(), armoredShock.killTick(),
 				"Shock bypasses armor so armored and normal kill timing match");
 
-		DiversityResult normalRime = simulateDiversity(config, rime, WandTier.APPRENTICE, TargetProfile.NORMAL);
-		DiversityResult armoredRime = simulateDiversity(config, rime, WandTier.APPRENTICE, TargetProfile.ARMORED);
+		DiversityResult normalRime = simulateDiversity(config, rime, WandTier.ADEPT, TargetProfile.NORMAL);
+		DiversityResult armoredRime = simulateDiversity(config, rime, WandTier.ADEPT, TargetProfile.ARMORED);
 		assertTrue(normalRime.killTick() >= 0);
-		assertEquals(-1, armoredRime.killTick(), "armor cuts basic Rime direct cold damage");
-		assertTrue(armoredRime.totalDamage() < normalRime.totalDamage());
+		assertTrue(armoredRime.killTick() > normalRime.killTick(),
+				"armor halves Rime direct cold damage and delays the kill");
+		assertTrue(armoredRime.casts() > normalRime.casts(), "armored Rime needs more casts under flat damage");
 
 		DiversityResult armoredEmber = simulateDiversity(config, ember, WandTier.APPRENTICE, TargetProfile.ARMORED);
 		assertTrue(armoredEmber.totalDamage() > 0.0);
@@ -340,12 +382,12 @@ class BalanceBudgetTest {
 		assertTrue(armoredFactorWhileSundered > 0.5,
 				"Sunder increases later physical Rend impact damage against armored targets");
 
-		DiversityResult bossShock = simulateDiversity(config, shock, WandTier.APPRENTICE, TargetProfile.BOSS);
+		DiversityResult bossShock = simulateDiversity(config, shock, WandTier.ADEPT, TargetProfile.BOSS);
 		DiversityResult bossRend = simulateDiversity(config, rend, WandTier.APPRENTICE, TargetProfile.BOSS);
 		DiversityResult bossRime = simulateDiversity(config, rime, WandTier.APPRENTICE, TargetProfile.BOSS);
 		DiversityResult bossEmber = simulateDiversity(config, ember, WandTier.APPRENTICE, TargetProfile.BOSS);
 		assertTrue(bossShock.killTick() >= 0 && bossShock.killTick() < SIMULATION_TICKS,
-				"Shock should burst a high-health boss profile within 30 s");
+				"Adept Shock should burst a high-health boss profile within 30 s");
 		for (DiversityResult result : List.of(bossRend, bossRime, bossEmber)) {
 			assertTrue(result.totalDamage() > 0.0, "boss profile should take positive damage");
 		}
@@ -587,11 +629,13 @@ class BalanceBudgetTest {
 
 		assertTrue(preview.weight() <= balance.caps(tier).weightCap(), label + " fits tier weight cap");
 		assertTrue(preview.aetherCost() <= balance.caps(tier).maxAether(), label + " fits Aether pool");
-		assertTrue(result.minAether() > 0, label + " Aether pool must not hit 0, min=" + result.minAether());
+		int maxAether = balance.caps(tier).maxAether();
+		assertTrue(result.minAether() < maxAether / 2,
+				label + " repeated casting should meaningfully drain Aether, min=" + result.minAether());
 		double regenPerCycle = config.spells.aetherRegenPerSecond
 				* (expectedCycleTicks / (double) TICKS_PER_SECOND);
-		assertTrue(regenPerCycle > preview.aetherCost(),
-				label + " regen per cycle " + regenPerCycle + " should exceed cost " + preview.aetherCost());
+		assertTrue(regenPerCycle < preview.aetherCost(),
+				label + " regen per cycle " + regenPerCycle + " must stay below cost " + preview.aetherCost());
 	}
 
 	private static SimulationResult simulate(ServerConfig config, Blueprint blueprint, WandTier tier) {

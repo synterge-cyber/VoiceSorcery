@@ -153,6 +153,25 @@ class TableLayoutTest {
 	}
 
 	@Test
+	void v014CatalogueCountsAndSyntheticFixturesFitForgeGrids() {
+		assertEquals(5, dev.voicesorcery.word.WordRegistry.forms().size());
+		assertEquals(6, dev.voicesorcery.word.WordRegistry.effects().size());
+		assertEquals(4, dev.voicesorcery.word.WordRegistry.modifiers().size());
+		assertEquals(15, dev.voicesorcery.word.WordRegistry.all().size());
+		for (int count : new int[]{ 4, 5, 6, 12, 15 }) {
+			TableLayout.GridPlan plan = TableLayout.grid(300, TableStyle.WORD_CELL_MIN_WIDTH, count,
+					TableStyle.GAP);
+			assertTrue(plan.columns() >= 1, "columns for " + count);
+			assertTrue(plan.totalHeight() > 0, "height for " + count);
+		}
+		dev.voicesorcery.word.FormWord debugForm = (dev.voicesorcery.word.FormWord)
+				TableDebugFixtures.syntheticWords(WordCategory.FORM).get(0);
+		assertFalse(debugForm.isProjectileProducing());
+		assertTrue(debugForm.compatibleModifiers().stream()
+				.anyMatch(id -> id.getPath().contains("split")));
+	}
+
+	@Test
 	void debugFixtureGateIsDevelopmentAndPropertyOnly() {
 		assertTrue(TableDebugFixtures.isEnabled(true, true));
 		assertFalse(TableDebugFixtures.isEnabled(true, false));

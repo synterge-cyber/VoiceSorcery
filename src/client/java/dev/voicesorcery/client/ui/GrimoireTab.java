@@ -92,7 +92,7 @@ public final class GrimoireTab extends TableTab {
 		int actionWidth = Math.min(ACTION_WIDTH, Math.max(0, rowWidth - 2 * TableStyle.CARD_PAD));
 		int bodyWidth = TableCardRow.bodyWidth(rowWidth, actionWidth, true);
 		TableTextBlock body = new TableTextBlock(font, bodyWidth);
-		body.line(Component.literal(page.displayName()), UiKit.COLOR_ACCENT);
+		body.wrapped(Component.literal(page.displayName()), UiKit.COLOR_ACCENT);
 
 		Component status = switch (statusKey(page)) {
 			case "active" -> Component.translatable("voicesorcery.table.grimoire.status.active");
@@ -100,7 +100,7 @@ public final class GrimoireTab extends TableTab {
 			default -> Component.translatable("voicesorcery.table.grimoire.status.unattuned");
 		};
 		Component rankStatus = Component.translatable("voicesorcery.table.grimoire.rank_status", page.rank(), status);
-		body.line(rankStatus, page.attuned() && page.activeAttuned() ? UiKit.COLOR_GOOD
+		body.wrapped(rankStatus, page.attuned() && page.activeAttuned() ? UiKit.COLOR_GOOD
 				: page.attuned() ? UiKit.COLOR_WARNING : UiKit.COLOR_MUTED);
 
 		CastInputController controller = CastInputController.instance();
@@ -116,13 +116,13 @@ public final class GrimoireTab extends TableTab {
 						: "voicesorcery.table.card.stats",
 				page.weight(), page.castAetherCost(), channel, UiKit.seconds(channel),
 				cooldown, UiKit.seconds(cooldown));
-		body.line(stats, UiKit.COLOR_MUTED);
-		body.line(Component.literal(page.effectSummary()), UiKit.COLOR_INFO);
+		body.wrapped(stats, UiKit.COLOR_MUTED);
+		body.wrapped(Component.literal(page.effectSummary()), UiKit.COLOR_INFO);
 
 		int done = page.completedTrials().size();
 		Component trialHeader = Component.translatable("voicesorcery.table.grimoire.trials_header", done,
 				page.trials().size());
-		body.line(trialHeader, UiKit.COLOR_ACCENT);
+		body.wrapped(trialHeader, UiKit.COLOR_ACCENT);
 		for (String trialId : page.trials()) {
 			boolean completed = page.completedTrials().contains(trialId);
 			Component line = Component.translatable("voicesorcery.table.grimoire.trial_line",
@@ -130,7 +130,7 @@ public final class GrimoireTab extends TableTab {
 					Component.translatable(completed
 							? "voicesorcery.table.grimoire.trial_done"
 							: "voicesorcery.table.grimoire.trial_not_done"));
-			body.line(line, completed ? UiKit.COLOR_GOOD : UiKit.COLOR_MUTED);
+			body.wrapped(line, completed ? UiKit.COLOR_GOOD : UiKit.COLOR_MUTED);
 		}
 
 		List<AbstractWidget> actions = new ArrayList<>();
@@ -178,12 +178,12 @@ public final class GrimoireTab extends TableTab {
 		if (!page.mutation().isEmpty()) {
 			Component mutationLine = Component.translatable("voicesorcery.table.grimoire.mutation_line",
 					UiKit.mutationName(page.mutation()), UiKit.mutationDescription(page.mutation()));
-			body.line(mutationLine, UiKit.COLOR_INFO);
+			body.wrapped(mutationLine, UiKit.COLOR_INFO);
 		} else if (showOptions) {
 			if (!page.trialsComplete()) {
-				body.line(Component.translatable("voicesorcery.table.grimoire.mutation_locked"), UiKit.COLOR_MUTED);
+				body.wrapped(Component.translatable("voicesorcery.table.grimoire.mutation_locked"), UiKit.COLOR_MUTED);
 			} else {
-				body.line(Component.translatable("voicesorcery.table.grimoire.mutation_ready"), UiKit.COLOR_ACCENT);
+				body.wrapped(Component.translatable("voicesorcery.table.grimoire.mutation_ready"), UiKit.COLOR_ACCENT);
 				boolean bothBlocked = page.mutationOptions().stream()
 						.noneMatch(TableSyncS2C.MutationOptionView::fitsCurrentWand);
 				for (TableSyncS2C.MutationOptionView option : page.mutationOptions()) {
@@ -194,7 +194,7 @@ public final class GrimoireTab extends TableTab {
 					if (!option.fitsCurrentWand()) {
 						text = Component.translatable("voicesorcery.table.grimoire.mutation_requires_adept", text);
 					}
-					body.line(text, option.fitsCurrentWand() ? UiKit.COLOR_TEXT : UiKit.COLOR_BAD);
+					body.wrapped(text, option.fitsCurrentWand() ? UiKit.COLOR_TEXT : UiKit.COLOR_BAD);
 					Button choose = Button.builder(
 							Component.translatable("voicesorcery.table.grimoire.mutation_choose",
 									UiKit.mutationName(mutationId)),
@@ -206,7 +206,7 @@ public final class GrimoireTab extends TableTab {
 					actions.add(choose);
 				}
 				if (bothBlocked) {
-					body.line(Component.translatable("voicesorcery.table.grimoire.mutation_both_blocked"),
+					body.wrapped(Component.translatable("voicesorcery.table.grimoire.mutation_both_blocked"),
 							UiKit.COLOR_WARNING);
 				}
 			}
