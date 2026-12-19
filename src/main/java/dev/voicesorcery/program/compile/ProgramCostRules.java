@@ -75,7 +75,7 @@ public final class ProgramCostRules {
 		return switch (kind) {
 			case PROJECTILE -> 1;
 			case CONE -> 2;
-			case BEAM, SKYFALL, ZONE, AURA, TELEPORT -> 3;
+			case BEAM, SKYFALL, ZONE, AURA, TELEPORT, SIGIL -> 3;
 		};
 	}
 
@@ -146,7 +146,7 @@ public final class ProgramCostRules {
 			case BEAM -> safeCooldownBase(WordRegistry.BEAM, balance);
 			case CONE -> safeCooldownBase(WordRegistry.CONE, balance);
 			case TELEPORT -> safeCooldownBase(WordRegistry.BLINK, balance);
-			case SKYFALL, ZONE, AURA -> 0;
+			case SKYFALL, ZONE, AURA, SIGIL -> 0;
 		};
 	}
 

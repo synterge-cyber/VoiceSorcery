@@ -211,6 +211,13 @@ public final class ProgramValidator {
 				if (shape.directionMode() == null || shape.directionMode().isBlank()) {
 					add(errors, ProgramError.MALFORMED_PARAMETER, "directionMode blank", shape.id());
 				}
+				if (shape.kind() == ShapeKind.SEEK) {
+					if (!Double.isFinite(shape.range()) || shape.range() <= 0.0
+							|| shape.range() > config.caps.maxSeekRange) {
+						add(errors, ProgramError.PARAMETER_OUT_OF_RANGE,
+								"seek range=" + shape.range() + ",cap=" + config.caps.maxSeekRange, shape.id());
+					}
+				}
 			} else if (node instanceof TimingNode timing) {
 				validateTiming(timing, config, errors);
 				if (timing.kind() == TimingKind.PERSIST) {
@@ -369,6 +376,10 @@ public final class ProgramValidator {
 					if (child instanceof ShapeNode shape && !ProgramCapabilities.emitterSupportsShape(emitter.kind(), shape.kind())) {
 						add(errors, ProgramError.INCOMPATIBLE_NODE_COMBINATION,
 								"emitter " + emitter.kind() + " cannot use shape " + shape.kind(), emitter.id());
+						if (shape.kind() == ShapeKind.SEEK) {
+							add(errors, ProgramError.SEEK_INCOMPATIBLE_TARGET,
+									"emitter " + emitter.kind() + " cannot lock a seek target", emitter.id());
+						}
 					}
 					if (child instanceof TimingNode timing && edge.port() == ProgramPort.TIMING
 							&& !ProgramCapabilities.emitterSupportsTiming(emitter.kind(), timing.kind())) {
@@ -395,6 +406,36 @@ public final class ProgramValidator {
 			}
 			if (node instanceof TriggerNode trigger) {
 				validateTrigger(trigger, parentEdge, byId, outgoing, config, errors);
+			}
+			if (node instanceof EmitterNode emitter && emitter.kind() == EmitterKind.SIGIL) {
+				boolean hasPersist = false;
+				boolean hasArm = false;
+				for (ProgramEdge edge : edges) {
+					ProgramNode child = byId.get(edge.to());
+					if (child instanceof TimingNode timing) {
+						hasPersist |= timing.kind() == TimingKind.PERSIST;
+						hasArm |= timing.kind() == TimingKind.DELAY;
+					}
+				}
+				if (!hasPersist) {
+					add(errors, ProgramError.MISSING_REQUIRED_CHILD,
+							"sigil requires a PERSIST expiry timing", emitter.id());
+					add(errors, ProgramError.INCOMPATIBLE_NODE_COMBINATION,
+							"sigil missing expiry composition", emitter.id());
+				}
+				boolean hasEntryOrExit = false;
+				for (CompiledTriggerScan scan : scanDirectTriggers(emitter.id(), edges, byId)) {
+					if (scan.kind() == TriggerKind.ON_ENTER || scan.kind() == TriggerKind.ON_EXIT) {
+						hasEntryOrExit = true;
+					}
+				}
+				if (!hasEntryOrExit) {
+					add(errors, ProgramError.MISSING_REQUIRED_CHILD,
+							"sigil requires an ON_ENTER or ON_EXIT trigger", emitter.id());
+				}
+				if (!hasArm && hasPersist) {
+					// Arm delay is optional in authored graphs (immediate arming); legacy migration adds one.
+				}
 			}
 		}
 
@@ -464,6 +505,42 @@ public final class ProgramValidator {
 			}
 		}
 		return new Result(valid, errors, canonical);
+	}
+
+	private record CompiledTriggerScan(TriggerKind kind) {
+	}
+
+	private static List<CompiledTriggerScan> scanDirectTriggers(String emitterId, List<ProgramEdge> edges,
+			Map<String, ProgramNode> byId) {
+		List<CompiledTriggerScan> found = new java.util.ArrayList<>();
+		for (ProgramEdge edge : edges) {
+			if (!edge.from().equals(emitterId) || edge.port() != ProgramPort.TRIGGER) {
+				continue;
+			}
+			ProgramNode child = byId.get(edge.to());
+			if (child instanceof TriggerNode trigger) {
+				found.add(new CompiledTriggerScan(trigger.kind()));
+			}
+		}
+		// Triggers attached to a shape child of the emitter are also source-bound.
+		for (ProgramEdge shapeEdge : edges) {
+			if (!shapeEdge.from().equals(emitterId) || shapeEdge.port() != ProgramPort.SHAPE) {
+				continue;
+			}
+			ProgramNode shape = byId.get(shapeEdge.to());
+			if (shape == null) {
+				continue;
+			}
+			for (ProgramEdge triggerEdge : edges) {
+				if (triggerEdge.from().equals(shape.id()) && triggerEdge.port() == ProgramPort.TRIGGER) {
+					ProgramNode child = byId.get(triggerEdge.to());
+					if (child instanceof TriggerNode trigger) {
+						found.add(new CompiledTriggerScan(trigger.kind()));
+					}
+				}
+			}
+		}
+		return found;
 	}
 
 	private static void validateTiming(TimingNode timing, ServerConfig config, List<ProgramValidationError> errors) {
@@ -547,7 +624,8 @@ public final class ProgramValidator {
 			case ON_IMPACT -> {
 				boolean possible;
 				if (source instanceof EmitterNode emitter) {
-					possible = emitter.kind() != EmitterKind.AURA && emitter.kind() != EmitterKind.TELEPORT;
+					possible = emitter.kind() != EmitterKind.AURA && emitter.kind() != EmitterKind.TELEPORT
+							&& emitter.kind() != EmitterKind.SIGIL;
 					if (emitter.kind() == EmitterKind.PROJECTILE && emitter.cantrip()) {
 						possible = false;
 					}
@@ -577,7 +655,7 @@ public final class ProgramValidator {
 							|| timing.kind() == TimingKind.CHARGE || timing.kind() == TimingKind.REPEAT;
 				} else if (source instanceof EmitterNode emitter) {
 					possible = emitter.kind() == EmitterKind.ZONE || emitter.kind() == EmitterKind.AURA
-							|| emitter.kind() == EmitterKind.SKYFALL;
+							|| emitter.kind() == EmitterKind.SKYFALL || emitter.kind() == EmitterKind.SIGIL;
 				} else if (source instanceof ShapeNode shape) {
 					possible = shape.kind() == ShapeKind.ZONE;
 				} else {
@@ -591,11 +669,21 @@ public final class ProgramValidator {
 				}
 			}
 			case ON_ENTER -> {
-				boolean possible = (source instanceof EmitterNode emitter && emitter.kind() == EmitterKind.ZONE)
+				boolean possible = (source instanceof EmitterNode emitter
+						&& (emitter.kind() == EmitterKind.ZONE || emitter.kind() == EmitterKind.SIGIL))
 						|| (source instanceof ShapeNode shape && shape.kind() == ShapeKind.ZONE);
 				if (!possible) {
 					add(errors, ProgramError.IMPOSSIBLE_TRIGGER,
-							"ON_ENTER requires an anchored ZONE source", trigger.id());
+							"ON_ENTER requires an anchored ZONE or SIGIL source", trigger.id());
+				}
+			}
+			case ON_EXIT -> {
+				boolean possible = (source instanceof EmitterNode emitter
+						&& (emitter.kind() == EmitterKind.ZONE || emitter.kind() == EmitterKind.SIGIL))
+						|| (source instanceof ShapeNode shape && shape.kind() == ShapeKind.ZONE);
+				if (!possible) {
+					add(errors, ProgramError.IMPOSSIBLE_TRIGGER,
+							"ON_EXIT requires an anchored ZONE or SIGIL source", trigger.id());
 				}
 			}
 			case EACH_TICK -> {
@@ -603,7 +691,8 @@ public final class ProgramValidator {
 				if (source instanceof TimingNode timing) {
 					possible = timing.kind() == TimingKind.PERSIST || timing.kind() == TimingKind.REPEAT;
 				} else if (source instanceof EmitterNode emitter) {
-					possible = emitter.kind() == EmitterKind.ZONE || emitter.kind() == EmitterKind.AURA;
+					possible = emitter.kind() == EmitterKind.ZONE || emitter.kind() == EmitterKind.AURA
+							|| emitter.kind() == EmitterKind.SIGIL;
 				} else if (source instanceof ShapeNode shape) {
 					possible = shape.kind() == ShapeKind.ZONE || shape.kind() == ShapeKind.SELF;
 				} else {
@@ -687,7 +776,8 @@ public final class ProgramValidator {
 		// Re-emitting an ancestor event kind via a nested emitter is also a loop.
 		if (node instanceof EmitterNode emitter && !ancestorTriggers.isEmpty()) {
 			if (ancestorTriggers.contains(TriggerKind.ON_ENTER)
-					&& (emitter.kind() == EmitterKind.ZONE || emitter.kind() == EmitterKind.AURA)) {
+					&& (emitter.kind() == EmitterKind.ZONE || emitter.kind() == EmitterKind.AURA
+							|| emitter.kind() == EmitterKind.SIGIL)) {
 				add(errors, ProgramError.TRIGGER_LOOP_DETECTED, "trigger action re-emits anchored area", emitter.id());
 			}
 			if (ancestorTriggers.contains(TriggerKind.ON_IMPACT)
@@ -744,7 +834,7 @@ public final class ProgramValidator {
 				case BEAM -> 3;
 				case CONE -> 2;
 				case SKYFALL -> 3;
-				case ZONE, AURA, TELEPORT -> 3;
+				case ZONE, AURA, TELEPORT, SIGIL -> 3;
 			};
 		}
 		if (node instanceof ShapeNode shape) {

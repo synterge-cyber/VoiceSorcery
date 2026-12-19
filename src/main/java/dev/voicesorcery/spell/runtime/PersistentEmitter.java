@@ -28,6 +28,7 @@ public final class PersistentEmitter {
 	private final int intervalTicks;
 	private final long expiryTick;
 	private final @Nullable Vec3 fixedCenter;
+	private final long armedUntilTick;
 	private long nextPulseTick;
 	private boolean active = true;
 
@@ -46,6 +47,26 @@ public final class PersistentEmitter {
 			@Nullable Vec3 fixedCenter,
 			long nextPulseTick
 	) {
+		this(anchorId, castId, ownerId, dimension, kind, sourceOp, shapeOp, actionOps, triggerStates,
+				intervalTicks, expiryTick, fixedCenter, nextPulseTick, 0L);
+	}
+
+	public PersistentEmitter(
+			long anchorId,
+			UUID castId,
+			UUID ownerId,
+			ResourceKey<Level> dimension,
+			EmitterKind kind,
+			CompiledOp sourceOp,
+			@Nullable CompiledOp.ShapeOp shapeOp,
+			List<CompiledOp> actionOps,
+			Map<String, TriggerState> triggerStates,
+			int intervalTicks,
+			long expiryTick,
+			@Nullable Vec3 fixedCenter,
+			long nextPulseTick,
+			long armedUntilTick
+	) {
 		this.anchorId = anchorId;
 		this.castId = Objects.requireNonNull(castId, "castId");
 		this.ownerId = Objects.requireNonNull(ownerId, "ownerId");
@@ -59,6 +80,15 @@ public final class PersistentEmitter {
 		this.expiryTick = expiryTick;
 		this.fixedCenter = fixedCenter;
 		this.nextPulseTick = nextPulseTick;
+		this.armedUntilTick = armedUntilTick;
+	}
+
+	public long armedUntilTick() {
+		return armedUntilTick;
+	}
+
+	public boolean isArmed(long now) {
+		return now >= armedUntilTick;
 	}
 
 	public long anchorId() {

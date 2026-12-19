@@ -8,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -33,13 +34,16 @@ import dev.voicesorcery.program.model.TimingNode;
 import dev.voicesorcery.program.model.TriggerKind;
 import dev.voicesorcery.program.model.TriggerNode;
 import dev.voicesorcery.progression.MutationRegistry;
+import dev.voicesorcery.progression.TrialService;
 import dev.voicesorcery.spell.CastHits;
 import dev.voicesorcery.spell.CastService;
 import dev.voicesorcery.spell.EffectApplier;
 import dev.voicesorcery.spell.FlickProjectile;
+import dev.voicesorcery.spell.SeekTargeting;
 import dev.voicesorcery.spell.SpellContext;
 import dev.voicesorcery.spell.SpellFeedback;
 import dev.voicesorcery.spell.SpellTargeting;
+import dev.voicesorcery.spell.geometry.VortexMath;
 import dev.voicesorcery.spell.forms.BeamForm;
 import dev.voicesorcery.spell.forms.BlinkForm;
 import dev.voicesorcery.spell.forms.ConeForm;
@@ -218,6 +222,12 @@ public final class CastInstanceService {
 			return;
 		}
 		Blueprint canonical = blueprint.canonical();
+		if (WordRegistry.AURA.equals(canonical.form()) || WordRegistry.ZONE.equals(canonical.form())
+				|| WordRegistry.SIGIL.equals(canonical.form()) || WordRegistry.SKYFALL.equals(canonical.form())) {
+			CompiledOpExecutor.execute(this, context, compiled.entryOp());
+			completeIfIdle(instance);
+			return;
+		}
 		SpellContext spellContext = new SpellContext(
 				context.level(), context.caster(), canonical, context.balance(), context.config(),
 				context.origin(), context.direction(), context.power(), instance.pageId(), instance.castId(),
@@ -322,12 +332,15 @@ public final class CastInstanceService {
 				cancelInstance(instance.castId(), CastInstance.State.CANCELLED, false);
 				continue;
 			}
-			if (anchor.kind() == EmitterKind.ZONE) {
+			if (anchor.kind() == EmitterKind.ZONE || anchor.kind() == EmitterKind.SIGIL) {
 				Vec3 fixed = anchor.fixedCenter();
 				if (fixed == null || !level.hasChunkAt(BlockPos.containing(fixed))) {
 					removeAnchor(anchor, false);
 					continue;
 				}
+			}
+			if (anchor.kind() == EmitterKind.SIGIL && !anchor.isArmed(now)) {
+				continue;
 			}
 			if (now >= anchor.expiryTick()) {
 				fireAnchorExpiry(server, instance, owner, anchor, level, now, config);
@@ -337,6 +350,10 @@ public final class CastInstanceService {
 			}
 			if (now >= anchor.nextPulseTick()) {
 				runAnchorPulse(server, instance, owner, anchor, level, now, config);
+				if (!anchor.active()) {
+					completeIfIdle(instance);
+					continue;
+				}
 				long next = anchor.nextPulseTick() + anchor.intervalTicks();
 				if (next <= now) {
 					next = now + anchor.intervalTicks();
@@ -490,6 +507,22 @@ public final class CastInstanceService {
 		ShapeNode effectiveShape = shape != null ? shape : defaultShapeFor(emitter);
 		Vec3 center = anchorCenter != null ? anchorCenter : ctx.origin();
 		int effectiveTargetCap = Math.max(1, targetCap <= 1 ? emitter.maxTargets() : targetCap);
+		Vec3 seekAim = null;
+		if (effectiveShape.kind() == ShapeKind.SEEK) {
+			Blueprint seekTemplate = new Blueprint(1, WordRegistry.FLICK, null, List.of(), 0, 0, null);
+			SpellContext seekContext = new SpellContext(ctx.level(), ctx.caster(), seekTemplate, ctx.balance(),
+					ctx.config(), ctx.origin(), ctx.direction(), ctx.power(), ctx.instance().pageId(),
+					ctx.instance().castId(), new CastHits());
+			Optional<SeekTargeting.Lock> lock = SeekTargeting.selectLock(seekContext, ctx.origin(), effectiveShape.range());
+			if (lock.isEmpty()) {
+				return;
+			}
+			seekAim = lock.get().point();
+			Vec3 toward = seekAim.subtract(ctx.origin());
+			if (toward.lengthSqr() > 1.0E-8) {
+				ctx = ctx.withOriginDirection(ctx.origin(), toward.normalize());
+			}
+		}
 		switch (emitter.kind()) {
 			case PROJECTILE -> {
 				CompiledOp.TimingOp persist = findPersistTiming(emitterOp);
@@ -512,11 +545,11 @@ public final class CastInstanceService {
 				}
 				fireImpactTriggers(ctx, emitterOp, shapeChild, effectiveShape, center, null);
 			}
-			case ZONE, AURA -> {
+			case ZONE, AURA, SIGIL -> {
 				CompiledOp.TimingOp persist = findPersistTiming(emitterOp);
 				createAnchor(ctx, emitterOp, shapeChild, persist, null, effectiveShape, effectiveTargetCap);
 			}
-			case SKYFALL -> executeSkyfall(ctx, emitterOp, shapeChild, effectiveShape, effectiveTargetCap);
+			case SKYFALL -> executeSkyfall(ctx, emitterOp, shapeChild, effectiveShape, effectiveTargetCap, seekAim);
 			case TELEPORT -> executeTeleport(ctx, emitterOp, shapeChild, effectiveTargetCap);
 		}
 	}
@@ -537,6 +570,8 @@ public final class CastInstanceService {
 					emitter.radius() > 0.0 ? emitter.radius() : 3.0, 0.0, 0.0, 0.0, 0.0, "self");
 			case TELEPORT -> new ShapeNode("shape", ShapeKind.SELF, emitter.radius(), 0.0, 0.0, 0.0, 0.0, "self");
 			case PROJECTILE -> new ShapeNode("shape", ShapeKind.POINT, emitter.radius(), 0.0, 0.0, 0.0, 0.0, "aim");
+			case SIGIL -> new ShapeNode("shape", ShapeKind.ZONE,
+					emitter.radius() > 0.0 ? emitter.radius() : 2.5, emitter.range(), 0.0, 0.0, 0.0, "aim");
 		};
 	}
 
@@ -611,10 +646,10 @@ public final class CastInstanceService {
 	}
 
 	private void executeSkyfall(ProgramRuntimeContext ctx, CompiledOp.EmitterOp emitterOp,
-			@Nullable CompiledOp.ShapeOp shapeChild, ShapeNode shape, int targetCap) {
+			@Nullable CompiledOp.ShapeOp shapeChild, ShapeNode shape, int targetCap, @Nullable Vec3 overrideAim) {
 		EmitterNode emitter = emitterOp.node();
 		int count = Math.max(1, Math.min(emitter.count(), ctx.config().caps.maxProgramTasksPerTick));
-		Vec3 aim = resolveAimPoint(ctx, emitter, shape);
+		Vec3 aim = overrideAim != null ? overrideAim : resolveAimPoint(ctx, emitter, shape);
 		if (aim == null) {
 			return;
 		}
@@ -684,12 +719,15 @@ public final class CastInstanceService {
 		Blueprint blueprint = synthesizeBlueprint(emitter, primaryEffect, ctx.config());
 		SpellPower scaledPower = primaryEffect == null ? ctx.power()
 				: ctx.power().scale(Math.max(0.01, primaryEffect.potency()));
-		Vec3 look = ctx.caster().getLookAngle();
+		Vec3 look = ctx.direction();
+		if (look == null || look.lengthSqr() < 1.0E-8) {
+			look = ctx.caster().getLookAngle();
+		}
 		if (look.lengthSqr() < 1.0E-8) {
 			look = new Vec3(0.0, 0.0, 1.0);
 		}
 		look = look.normalize();
-		Vec3 spawn = ctx.caster().getEyePosition().add(look.scale(0.6));
+		Vec3 spawn = ctx.origin().add(look.scale(0.6));
 		double speed = emitter.speed() > 0.0 ? emitter.speed() : ctx.config().spells.flickSpeed;
 		Vec3 velocity = look.scale(speed);
 		int lifetime = emitter.lifetimeTicks() > 0 ? emitter.lifetimeTicks() : ctx.config().spells.flickLifetimeTicks;
@@ -733,6 +771,7 @@ public final class CastInstanceService {
 			case BEAM -> WordRegistry.BEAM;
 			case CONE -> WordRegistry.CONE;
 			case TELEPORT -> WordRegistry.BLINK;
+			case SIGIL -> WordRegistry.SIGIL;
 		};
 		List<Identifier> modifiers = new ArrayList<>();
 		if (emitter.splitChildren() > 0) {
@@ -816,12 +855,21 @@ public final class CastInstanceService {
 				SpellContext spellContext = new SpellContext(ctx.level(), caster, blueprint, balance, config,
 						ctx.origin(), ctx.direction(), scaledPower, ctx.instance().pageId(),
 						ctx.instance().castId(), ctx.hits());
-				EffectApplier.applyTo(spellContext, target, effect.primary());
+				if (EffectApplier.applyTo(spellContext, target, effect.primary())) {
+					TrialService.recordFormAffected(caster, ctx.instance().pageId(),
+							ctx.instance().compiledSpell().canonicalProgram(), target);
+				}
 			}
 			return;
 		}
 		ShapeNode shape = activeShape != null ? activeShape : new ShapeNode("shape", ShapeKind.SPHERE, 2.0,
 				0.0, 0.0, 0.0, 0.0, "aim");
+		if (WordRegistry.VORTEX.equals(effect.effect())
+				&& MutationRegistry.COLLAPSE.equals(effect.mutation())) {
+			double expanded = VortexMath.effectiveRadius(shape.radius(), true, config.spells);
+			shape = new ShapeNode(shape.id(), shape.kind(), expanded, shape.range(), shape.halfAngleDegrees(),
+					shape.length(), shape.width(), shape.directionMode());
+		}
 		Vec3 center = anchorCenter != null ? anchorCenter
 				: (ctx.anchor() != null && ctx.anchor().fixedCenter() != null ? ctx.anchor().fixedCenter()
 				: (shape.kind() == ShapeKind.SELF ? EffectApplier.bodyCenter(caster) : ctx.origin()));
@@ -835,7 +883,10 @@ public final class CastInstanceService {
 			if (ctx.hits().isReservedOrApplied(target.getUUID())) {
 				continue;
 			}
-			EffectApplier.applyTo(spellContext, target, primary && i == 0);
+			if (EffectApplier.applyTo(spellContext, target, primary && i == 0)) {
+				TrialService.recordFormAffected(caster, ctx.instance().pageId(),
+						ctx.instance().compiledSpell().canonicalProgram(), target);
+			}
 		}
 	}
 
@@ -853,6 +904,13 @@ public final class CastInstanceService {
 		Blueprint template = new Blueprint(1, WordRegistry.FLICK, null, List.of(), 0, 0, null);
 		SpellContext spellContext = new SpellContext(level, caster, template, ctx.balance(), config,
 				center, dir, ctx.power(), ctx.instance().pageId(), ctx.instance().castId(), ctx.hits());
+		if (shape.kind() == ShapeKind.SEEK) {
+			Optional<SeekTargeting.Lock> lock = SeekTargeting.selectLock(spellContext, center, shape.range());
+			if (lock.isEmpty()) {
+				return List.of();
+			}
+			return List.of(lock.get().target());
+		}
 		if (shape.kind() == ShapeKind.CONE) {
 			double range = Math.max(0.1, shape.range() > 0.0 ? shape.range() : 4.0);
 			double halfAngle = Math.toRadians(Math.max(0.0, Math.min(89.0,
@@ -1012,6 +1070,7 @@ public final class CastInstanceService {
 					Math.min(config.caps.maxConeTargets, ServerConfig.HARD_MAX_CONE_TARGETS)));
 			case LINE -> Math.max(1, Math.min(targetCap <= 1 ? config.caps.maxPierceTargets : targetCap,
 					Math.min(config.caps.maxPierceTargets, ServerConfig.HARD_MAX_PIERCE_TARGETS)));
+			case SEEK -> 1;
 		};
 	}
 
@@ -1095,7 +1154,7 @@ public final class CastInstanceService {
 		if (emitter != null) {
 			kind = emitter.kind();
 			shape = shapeChild != null ? shapeChild.node() : fallbackShape != null ? fallbackShape : defaultShapeFor(emitter);
-			if (kind == EmitterKind.ZONE) {
+			if (kind == EmitterKind.ZONE || kind == EmitterKind.SIGIL) {
 				fixedCenter = resolveAimPoint(ctx, emitter, shape);
 				if (fixedCenter == null) {
 					cancelInstance(instance.castId(), CastInstance.State.CANCELLED, false);
@@ -1141,6 +1200,15 @@ public final class CastInstanceService {
 			actionOps = collectActions(timingSource, shapeChild, timingSource);
 		}
 		long now = level.getGameTime();
+		long armedUntil = now;
+		if (kind == EmitterKind.SIGIL) {
+			for (CompiledOp.Child child : sourceOp.children()) {
+				if (child.port() == ProgramPort.TIMING && child.op() instanceof CompiledOp.TimingOp armTiming
+						&& armTiming.node().kind() == TimingKind.DELAY) {
+					armedUntil = now + Math.max(1, armTiming.node().ticks());
+				}
+			}
+		}
 		PersistentEmitter anchor = new PersistentEmitter(
 				nextAnchorId++,
 				instance.castId(),
@@ -1154,7 +1222,8 @@ public final class CastInstanceService {
 				interval,
 				now + Math.max(1, duration),
 				fixedCenter,
-				now + interval);
+				now + interval,
+				armedUntil);
 		anchors.put(anchor.anchorId(), anchor);
 		instance.setActiveTriggers(instance.activeTriggers() + states.size());
 		updateMaxima();
@@ -1229,12 +1298,20 @@ public final class CastInstanceService {
 		for (CompiledOp action : anchor.actionOps()) {
 			executeOp(ctx.withHits(new CastHits()), action, shape, center, targetCap);
 		}
-		// ON_ENTER newly entered targets based on current eligible targets in shape.
+		// ON_ENTER/ON_EXIT targets based on current eligible targets in shape.
 		List<CompiledOp> triggerOps = anchor.triggerOps();
-		List<LivingEntity> insideEntities = triggerOps.stream().anyMatch(op ->
-				op instanceof CompiledOp.TriggerOp trigger && trigger.node().kind() == TriggerKind.ON_ENTER)
+		boolean needsInsideSet = triggerOps.stream().anyMatch(op ->
+				op instanceof CompiledOp.TriggerOp trigger
+						&& (trigger.node().kind() == TriggerKind.ON_ENTER
+								|| trigger.node().kind() == TriggerKind.ON_EXIT));
+		List<LivingEntity> insideEntities = needsInsideSet
 				? selectAnchorInsideEntities(ctx, shape != null ? shape : defaultAnchorShape(anchor), center, config)
 				: List.of();
+		if (shape != null && shape.kind() == ShapeKind.ZONE && anchor.kind() == EmitterKind.SIGIL) {
+			insideEntities = selectAnchorInsideEntities(ctx,
+					new ShapeNode("shape", ShapeKind.ZONE, shape.radius(), 0.0, 0.0, 0.0, 0.0, "aim"),
+					center, config);
+		}
 		Set<UUID> presentIds = new HashSet<>();
 		for (LivingEntity living : insideEntities) {
 			presentIds.add(living.getUUID());
@@ -1259,6 +1336,23 @@ public final class CastInstanceService {
 						}
 					}
 				}
+				case ON_EXIT -> {
+					Set<UUID> exited = state.replaceInside(presentIds);
+					for (UUID id : exited) {
+						if (!state.canFire()) {
+							break;
+						}
+						Entity entity = level.getEntity(id);
+						if (entity instanceof LivingEntity target && target.isAlive()
+								&& !target.isRemoved() && !target.isSpectator()) {
+							fireTrigger(ctx, instance, anchor, trigger, state, target, center, direction);
+						} else if (state.fire()) {
+							instance.incrementTriggerFires();
+							totalTriggerFires++;
+							// Exited entity is no longer loaded/alive; still consume a bounded trigger fire.
+						}
+					}
+				}
 				case EACH_TICK -> {
 					if (state.canFire()) {
 						fireTrigger(ctx, instance, anchor, trigger, state, null, center, direction);
@@ -1269,13 +1363,17 @@ public final class CastInstanceService {
 			}
 		}
 		instance.setActiveTriggers(activeTriggersForInstance(instance.castId()));
+		if (anchor.kind() == EmitterKind.SIGIL && !anchor.triggerStates().isEmpty()
+				&& anchor.triggerStates().values().stream().noneMatch(TriggerState::canFire)) {
+			removeAnchor(anchor, false);
+		}
 	}
 
 	private ShapeNode defaultAnchorShape(PersistentEmitter anchor) {
 		if (anchor.kind() == EmitterKind.AURA) {
 			return new ShapeNode("shape", ShapeKind.SELF, 3.0, 0.0, 0.0, 0.0, 0.0, "self");
 		}
-		return new ShapeNode("shape", ShapeKind.SPHERE, 3.0, 0.0, 0.0, 0.0, 0.0, "aim");
+		return new ShapeNode("shape", ShapeKind.ZONE, 3.0, 0.0, 0.0, 0.0, 0.0, "aim");
 	}
 
 	private Vec3 anchorCenter(PersistentEmitter anchor, ServerPlayer owner) {

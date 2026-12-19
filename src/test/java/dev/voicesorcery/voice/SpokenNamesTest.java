@@ -41,8 +41,20 @@ class SpokenNamesTest {
 		assertTrue(SpokenNames.validate("concussion quake").valid());
 		assertTrue(SpokenNames.validate("Detonate Cone").valid());
 		assertTrue(SpokenNames.validate("Pierce Aftershock").valid());
+		assertTrue(SpokenNames.validate("Vortex Collapse").valid());
 		UUID page = UUID.randomUUID();
 		assertEquals(page, SpokenNames.matchExact("  Shock, REND! ", Map.of("shock rend", page)));
+	}
+
+	@Test
+	void acceptsNewSpellcraftVocabulary() {
+		String[] words = { "aura", "zone", "sigil", "skyfall", "volley", "vortex",
+				"collapse", "crush", "masters", "shout" };
+		for (String word : words) {
+			assertTrue(SpokenNames.validate(word).valid(), word);
+		}
+		assertTrue(SpokenNames.validate("vortex aura").valid());
+		assertTrue(SpokenNames.validate("collapse sigil").valid());
 	}
 
 	@Test

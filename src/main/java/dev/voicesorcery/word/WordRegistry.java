@@ -30,6 +30,11 @@ public final class WordRegistry {
 	public static final Identifier CHAIN = VoiceSorcery.id("chain");
 	public static final Identifier PIERCE = VoiceSorcery.id("pierce");
 	public static final Identifier DETONATE = VoiceSorcery.id("detonate");
+	public static final Identifier AURA = VoiceSorcery.id("aura");
+	public static final Identifier ZONE = VoiceSorcery.id("zone");
+	public static final Identifier SIGIL = VoiceSorcery.id("sigil");
+	public static final Identifier SKYFALL = VoiceSorcery.id("skyfall");
+	public static final Identifier VORTEX = VoiceSorcery.id("vortex");
 
 	public static final FormWord FLICK_WORD = new FormWord(
 			FLICK, 1, Word.Source.STARTER, true, true, false, true,
@@ -56,6 +61,19 @@ public final class WordRegistry {
 	public static final ModifierWord CHAIN_WORD = new ModifierWord(CHAIN, 3, Word.Source.RESEARCH);
 	public static final ModifierWord PIERCE_WORD = new ModifierWord(PIERCE, 2, Word.Source.RESEARCH);
 	public static final ModifierWord DETONATE_WORD = new ModifierWord(DETONATE, 2, Word.Source.RESEARCH);
+	public static final FormWord AURA_WORD = new FormWord(
+			AURA, 3, Word.Source.RESEARCH, false, true, false, false,
+			Set.of(CHAIN, DETONATE));
+	public static final FormWord ZONE_WORD = new FormWord(
+			ZONE, 3, Word.Source.RESEARCH, true, true, false, false,
+			Set.of(CHAIN, DETONATE));
+	public static final FormWord SIGIL_WORD = new FormWord(
+			SIGIL, 3, Word.Source.RESEARCH, true, true, false, false,
+			Set.of(CHAIN, DETONATE));
+	public static final FormWord SKYFALL_WORD = new FormWord(
+			SKYFALL, 3, Word.Source.RESEARCH, true, true, false, false,
+			Set.of(CHAIN, DETONATE));
+	public static final EffectWord VORTEX_WORD = new EffectWord(VORTEX, 3, Word.Source.RESEARCH);
 
 	private static final List<Word> ALL;
 	private static final Map<Identifier, Word> BY_ID;
@@ -67,7 +85,8 @@ public final class WordRegistry {
 		List<Word> all = List.of(
 				FLICK_WORD, WARD_WORD, BLINK_WORD, BEAM_WORD, CONE_WORD,
 				EMBER_WORD, GALE_WORD, RIME_WORD, SHOCK_WORD, REND_WORD, QUAKE_WORD,
-				SPLIT_WORD, CHAIN_WORD, PIERCE_WORD, DETONATE_WORD
+				SPLIT_WORD, CHAIN_WORD, PIERCE_WORD, DETONATE_WORD,
+				AURA_WORD, ZONE_WORD, SIGIL_WORD, SKYFALL_WORD, VORTEX_WORD
 		);
 		Map<Identifier, Word> byId = new LinkedHashMap<>();
 		List<FormWord> forms = new ArrayList<>();

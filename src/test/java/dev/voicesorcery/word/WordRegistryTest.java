@@ -33,8 +33,13 @@ class WordRegistryTest {
 		expected.put(VoiceSorcery.id("chain"), WordRegistry.CHAIN_WORD);
 		expected.put(VoiceSorcery.id("pierce"), WordRegistry.PIERCE_WORD);
 		expected.put(VoiceSorcery.id("detonate"), WordRegistry.DETONATE_WORD);
-		assertEquals(15, WordRegistry.all().size());
-		assertEquals(15, WordRegistry.allIds().size());
+		expected.put(VoiceSorcery.id("aura"), WordRegistry.AURA_WORD);
+		expected.put(VoiceSorcery.id("zone"), WordRegistry.ZONE_WORD);
+		expected.put(VoiceSorcery.id("sigil"), WordRegistry.SIGIL_WORD);
+		expected.put(VoiceSorcery.id("skyfall"), WordRegistry.SKYFALL_WORD);
+		expected.put(VoiceSorcery.id("vortex"), WordRegistry.VORTEX_WORD);
+		assertEquals(20, WordRegistry.all().size());
+		assertEquals(20, WordRegistry.allIds().size());
 		assertEquals(expected.keySet(), WordRegistry.allIds());
 		for (Map.Entry<Identifier, Word> entry : expected.entrySet()) {
 			assertEquals(entry.getValue(), WordRegistry.get(entry.getKey()).orElseThrow());
@@ -58,6 +63,11 @@ class WordRegistryTest {
 		assertWord(WordRegistry.CHAIN_WORD, WordCategory.MODIFIER, 3, Word.Source.RESEARCH);
 		assertWord(WordRegistry.PIERCE_WORD, WordCategory.MODIFIER, 2, Word.Source.RESEARCH);
 		assertWord(WordRegistry.DETONATE_WORD, WordCategory.MODIFIER, 2, Word.Source.RESEARCH);
+		assertWord(WordRegistry.AURA_WORD, WordCategory.FORM, 3, Word.Source.RESEARCH);
+		assertWord(WordRegistry.ZONE_WORD, WordCategory.FORM, 3, Word.Source.RESEARCH);
+		assertWord(WordRegistry.SIGIL_WORD, WordCategory.FORM, 3, Word.Source.RESEARCH);
+		assertWord(WordRegistry.SKYFALL_WORD, WordCategory.FORM, 3, Word.Source.RESEARCH);
+		assertWord(WordRegistry.VORTEX_WORD, WordCategory.EFFECT, 3, Word.Source.RESEARCH);
 	}
 
 	private static void assertWord(Word word, WordCategory category, int weight, Word.Source source) {
@@ -69,8 +79,8 @@ class WordRegistryTest {
 
 	@Test
 	void categoryLookupHelpersReturnOnlyMatchingTypes() {
-		assertEquals(5, WordRegistry.forms().size());
-		assertEquals(6, WordRegistry.effects().size());
+		assertEquals(9, WordRegistry.forms().size());
+		assertEquals(7, WordRegistry.effects().size());
 		assertEquals(4, WordRegistry.modifiers().size());
 		assertTrue(WordRegistry.form(WordRegistry.FLICK).isPresent());
 		assertTrue(WordRegistry.form(WordRegistry.BEAM).isPresent());
@@ -137,9 +147,11 @@ class WordRegistryTest {
 		assertEquals(Set.of(WordRegistry.FLICK, WordRegistry.BEAM),
 				WordRegistry.formsSupporting(WordRegistry.PIERCE));
 		assertEquals(Set.of(WordRegistry.FLICK, WordRegistry.WARD, WordRegistry.BLINK,
-				WordRegistry.BEAM, WordRegistry.CONE), WordRegistry.formsSupporting(WordRegistry.CHAIN));
+				WordRegistry.BEAM, WordRegistry.CONE, WordRegistry.AURA, WordRegistry.ZONE,
+				WordRegistry.SIGIL, WordRegistry.SKYFALL), WordRegistry.formsSupporting(WordRegistry.CHAIN));
 		assertEquals(Set.of(WordRegistry.FLICK, WordRegistry.WARD, WordRegistry.BLINK,
-				WordRegistry.BEAM), WordRegistry.formsSupporting(WordRegistry.DETONATE));
+				WordRegistry.BEAM, WordRegistry.AURA, WordRegistry.ZONE,
+				WordRegistry.SIGIL, WordRegistry.SKYFALL), WordRegistry.formsSupporting(WordRegistry.DETONATE));
 		assertEquals(Set.of(), WordRegistry.formsSupporting(null));
 	}
 

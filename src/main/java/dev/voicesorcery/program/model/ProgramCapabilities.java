@@ -87,7 +87,7 @@ public final class ProgramCapabilities {
 		add(emitterParams, "aftershockPotency", ParamType.NUMBER, 0.0, 0.0, 2.0);
 		add(emitterParams, "cantrip", ParamType.BOOLEAN, 0.0, 0.0, 1.0);
 		for (EmitterKind kind : EmitterKind.values()) {
-			boolean anchor = kind == EmitterKind.ZONE || kind == EmitterKind.AURA;
+			boolean anchor = kind == EmitterKind.ZONE || kind == EmitterKind.AURA || kind == EmitterKind.SIGIL;
 			boolean movement = kind == EmitterKind.TELEPORT;
 			INFO.put(key(NodeCategory.EMITTER, kind.name()), new KindInfo(
 					NodeCategory.EMITTER, kind.name(), emitterPorts, emitterParams,
@@ -348,14 +348,23 @@ public final class ProgramCapabilities {
 			return false;
 		}
 		return switch (emitter) {
-			case PROJECTILE -> shape == ShapeKind.POINT || shape == ShapeKind.SPHERE || shape == ShapeKind.LINE;
-			case BEAM -> shape == ShapeKind.LINE || shape == ShapeKind.POINT;
-			case CONE -> shape == ShapeKind.CONE || shape == ShapeKind.POINT;
-			case SKYFALL -> shape == ShapeKind.SPHERE || shape == ShapeKind.POINT || shape == ShapeKind.ZONE;
+			case PROJECTILE -> shape == ShapeKind.POINT || shape == ShapeKind.SPHERE || shape == ShapeKind.LINE
+					|| shape == ShapeKind.SEEK;
+			case BEAM -> shape == ShapeKind.LINE || shape == ShapeKind.POINT || shape == ShapeKind.SEEK;
+			case CONE -> shape == ShapeKind.CONE || shape == ShapeKind.POINT || shape == ShapeKind.SEEK;
+			case SKYFALL -> shape == ShapeKind.SPHERE || shape == ShapeKind.POINT || shape == ShapeKind.ZONE
+					|| shape == ShapeKind.SEEK;
 			case ZONE -> shape == ShapeKind.ZONE || shape == ShapeKind.SPHERE || shape == ShapeKind.POINT;
 			case AURA -> shape == ShapeKind.SELF || shape == ShapeKind.SPHERE || shape == ShapeKind.ZONE;
 			case TELEPORT -> shape == ShapeKind.SELF || shape == ShapeKind.POINT;
+			case SIGIL -> shape == ShapeKind.ZONE || shape == ShapeKind.SPHERE || shape == ShapeKind.POINT;
 		};
+	}
+
+	/** Whether an emitter kind can use the deterministic SEEK target-lock shape. */
+	public static boolean emitterSupportsSeek(EmitterKind emitter) {
+		return emitter == EmitterKind.PROJECTILE || emitter == EmitterKind.BEAM
+				|| emitter == EmitterKind.CONE || emitter == EmitterKind.SKYFALL;
 	}
 
 	/** Whether a timing wrapper may attach to an emitter kind. */
@@ -363,7 +372,7 @@ public final class ProgramCapabilities {
 		if (emitter == null || timing == null) {
 			return false;
 		}
-		boolean anchor = emitter == EmitterKind.ZONE || emitter == EmitterKind.AURA;
+		boolean anchor = emitter == EmitterKind.ZONE || emitter == EmitterKind.AURA || emitter == EmitterKind.SIGIL;
 		if (timing == TimingKind.PERSIST) {
 			return anchor || emitter == EmitterKind.SKYFALL;
 		}
@@ -372,7 +381,7 @@ public final class ProgramCapabilities {
 		}
 		return emitter == EmitterKind.SKYFALL || emitter == EmitterKind.PROJECTILE || emitter == EmitterKind.TELEPORT
 				|| emitter == EmitterKind.ZONE || emitter == EmitterKind.AURA || emitter == EmitterKind.BEAM
-				|| emitter == EmitterKind.CONE;
+				|| emitter == EmitterKind.CONE || emitter == EmitterKind.SIGIL;
 	}
 
 	/** Whether a shape kind can source the given trigger event. */
@@ -382,9 +391,10 @@ public final class ProgramCapabilities {
 		}
 		return switch (trigger) {
 			case ON_IMPACT -> shape == ShapeKind.POINT || shape == ShapeKind.SPHERE || shape == ShapeKind.LINE
-					|| shape == ShapeKind.CONE || shape == ShapeKind.ZONE;
+					|| shape == ShapeKind.CONE || shape == ShapeKind.ZONE || shape == ShapeKind.SEEK;
 			case ON_EXPIRY -> shape == ShapeKind.ZONE;
 			case ON_ENTER -> shape == ShapeKind.ZONE;
+			case ON_EXIT -> shape == ShapeKind.ZONE;
 			case EACH_TICK -> shape == ShapeKind.ZONE || shape == ShapeKind.SELF;
 			case ON_DAMAGE_TAKEN -> shape == ShapeKind.SELF;
 		};

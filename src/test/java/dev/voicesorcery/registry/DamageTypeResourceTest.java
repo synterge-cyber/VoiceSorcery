@@ -128,7 +128,12 @@ final class DamageTypeResourceTest {
 	@Test
 	void researchDefaultsContainElevenRecipesIncludingV014Words() {
 		List<ResearchRecipe> recipes = ResearchRecipe.defaults();
-		assertEquals(11, recipes.size());
+		assertEquals(16, recipes.size());
+		assertEquals(WordRegistry.WARD, recipe(recipes, WordRegistry.AURA).parentWordId());
+		assertEquals(WordRegistry.EMBER, recipe(recipes, WordRegistry.ZONE).parentWordId());
+		assertEquals(WordRegistry.RIME, recipe(recipes, WordRegistry.SIGIL).parentWordId());
+		assertEquals(WordRegistry.GALE, recipe(recipes, WordRegistry.SKYFALL).parentWordId());
+		assertEquals(WordRegistry.GALE, recipe(recipes, WordRegistry.VORTEX).parentWordId());
 		assertEquals(WordRegistry.RIME, recipe(recipes, WordRegistry.RIME).wordId());
 		assertEquals(WordRegistry.SPLIT, recipe(recipes, WordRegistry.SPLIT).wordId());
 		assertEquals(WordRegistry.BLINK, recipe(recipes, WordRegistry.BLINK).wordId());

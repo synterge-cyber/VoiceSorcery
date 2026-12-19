@@ -65,6 +65,7 @@ public final class LegacyBlueprintMigrator {
 		boolean split = bp.modifiers().contains(WordRegistry.SPLIT);
 		int pierceCap = Math.max(1, Math.min(ServerConfig.HARD_MAX_PIERCE_TARGETS, cfg.caps.maxPierceTargets));
 		int coneCap = Math.max(1, Math.min(ServerConfig.HARD_MAX_CONE_TARGETS, cfg.caps.maxConeTargets));
+		int areaCap = Math.max(1, Math.min(ServerConfig.HARD_MAX_DETONATE_TARGETS, cfg.caps.maxDetonateTargets));
 		double areaRadius = legacyAreaRadius(bp, cfg);
 		boolean aftershock = WordRegistry.QUAKE.equals(bp.effect()) && MutationRegistry.AFTERSHOCK.equals(bp.mutation());
 
@@ -173,6 +174,12 @@ public final class LegacyBlueprintMigrator {
 			if (aftershock) {
 				addAftershock(nodes, edges, bp, spells);
 			}
+		} else if (WordRegistry.AURA.equals(form) || WordRegistry.ZONE.equals(form)
+				|| WordRegistry.SIGIL.equals(form) || WordRegistry.SKYFALL.equals(form)) {
+			addPersistentOrVolleyForm(nodes, edges, bp, spells, form, rangeLevel, sizeLevel, areaCap);
+			if (aftershock) {
+				addAftershock(nodes, edges, bp, spells);
+			}
 		} else {
 			throw new IllegalArgumentException("Unsupported Form: " + form);
 		}
@@ -190,6 +197,121 @@ public final class LegacyBlueprintMigrator {
 			edges.add(new ProgramEdge("main", ProgramPort.COST, cost.id()));
 		}
 		return new SpellProgram(SpellProgram.CURRENT_SCHEMA, "main", nodes, edges);
+	}
+
+	private static void addPersistentOrVolleyForm(
+			List<ProgramNode> nodes,
+			List<ProgramEdge> edges,
+			Blueprint bp,
+			ServerConfig.Spells spells,
+			Identifier form,
+			int rangeLevel,
+			int sizeLevel,
+			int areaCap
+	) {
+		double radius = newFormRadius(bp, spells, sizeLevel);
+		boolean chain = bp.modifiers().contains(WordRegistry.CHAIN);
+		int chainJumps = chain ? Math.max(0, Math.min(ServerConfig.HARD_MAX_CHAIN_JUMPS, spells.chainMaxJumps)) : 0;
+		boolean detonate = bp.modifiers().contains(WordRegistry.DETONATE);
+		if (WordRegistry.AURA.equals(form)) {
+			EmitterNode emitter = new EmitterNode("main", EmitterKind.AURA,
+					0.0, 1, areaCap, 1.0, 0.0, 0.0, 0.0, 1, 0.0, 0.0, 0.0, radius, 0.0,
+					0, chainJumps, detonate ? radius : 0.0, 0, 0.0, false);
+			nodes.add(emitter);
+			ShapeNode shape = new ShapeNode("shape", ShapeKind.SELF, radius, 0.0, 0.0, 0.0, 0.0, "self");
+			nodes.add(shape);
+			edges.add(new ProgramEdge("main", ProgramPort.SHAPE, "shape"));
+			TimingNode persist = TimingNode.persist("persist",
+					Math.max(1, Math.min(ServerConfig.HARD_MAX_PROGRAM_DURATION_TICKS, spells.auraDefaultDurationTicks)),
+					Math.max(1, Math.min(ServerConfig.HARD_MAX_PROGRAM_INTERVAL_TICKS, spells.auraDefaultIntervalTicks)));
+			nodes.add(persist);
+			edges.add(new ProgramEdge("main", ProgramPort.TIMING, persist.id()));
+			addPrimaryEffect(nodes, edges, "main", ProgramPort.ACTION, bp, true);
+		} else if (WordRegistry.ZONE.equals(form)) {
+			double placement = Math.max(1.0, spells.zonePlacementRange + rangeLevel);
+			EmitterNode emitter = new EmitterNode("main", EmitterKind.ZONE,
+					0.0, 1, areaCap, 1.0, placement, 0.0, 0.0, 1, 0.0, 0.0, 0.0, radius, 0.0,
+					0, chainJumps, detonate ? radius : 0.0, 0, 0.0, false);
+			nodes.add(emitter);
+			ShapeNode shape = new ShapeNode("shape", ShapeKind.ZONE, radius, placement, 0.0, 0.0, 0.0, "aim");
+			nodes.add(shape);
+			edges.add(new ProgramEdge("main", ProgramPort.SHAPE, "shape"));
+			TimingNode persist = TimingNode.persist("persist",
+					Math.max(1, Math.min(ServerConfig.HARD_MAX_PROGRAM_DURATION_TICKS, spells.zoneDefaultDurationTicks)),
+					Math.max(1, Math.min(ServerConfig.HARD_MAX_PROGRAM_INTERVAL_TICKS, spells.zoneDefaultIntervalTicks)));
+			nodes.add(persist);
+			edges.add(new ProgramEdge("main", ProgramPort.TIMING, persist.id()));
+			addPrimaryEffect(nodes, edges, "main", ProgramPort.ACTION, bp, true);
+		} else if (WordRegistry.SIGIL.equals(form)) {
+			double placement = Math.max(1.0, spells.sigilPlacementRange + rangeLevel);
+			EmitterNode emitter = new EmitterNode("main", EmitterKind.SIGIL,
+					0.0, 1, areaCap, 1.0, placement, 0.0, 0.0, 1, 0.0, 0.0, 0.0, radius, 0.0,
+					0, chainJumps, detonate ? radius : 0.0, 0, 0.0, false);
+			nodes.add(emitter);
+			ShapeNode shape = new ShapeNode("shape", ShapeKind.ZONE, radius, placement, 0.0, 0.0, 0.0, "aim");
+			nodes.add(shape);
+			edges.add(new ProgramEdge("main", ProgramPort.SHAPE, "shape"));
+			if (spells.sigilArmDelayTicks > 0) {
+				TimingNode arm = TimingNode.delay("arm", Math.min(ServerConfig.HARD_MAX_PROGRAM_DELAY_TICKS,
+						spells.sigilArmDelayTicks));
+				nodes.add(arm);
+				edges.add(new ProgramEdge("main", ProgramPort.TIMING, arm.id()));
+			}
+			TimingNode persist = TimingNode.persist("persist",
+					Math.max(1, Math.min(ServerConfig.HARD_MAX_PROGRAM_DURATION_TICKS,
+							spells.sigilDefaultDurationTicks)), 10);
+			nodes.add(persist);
+			edges.add(new ProgramEdge("main", ProgramPort.TIMING, persist.id()));
+			TriggerNode entry = new TriggerNode("entry", TriggerKind.ON_ENTER, 1, 0, 0.0);
+			nodes.add(entry);
+			edges.add(new ProgramEdge("main", ProgramPort.TRIGGER, entry.id()));
+			addPrimaryEffect(nodes, edges, entry.id(), ProgramPort.ACTION, bp, true);
+		} else {
+			int count = Math.max(1, Math.min(64,
+					spells.skyfallBaseCount + spells.skyfallSizeCountBonus * Math.max(0, sizeLevel)));
+			double spacing = Math.max(1.0, spells.skyfallSpacing + rangeLevel);
+			double height = Math.max(1.0, spells.skyfallHeight);
+			double aimRange = Math.max(8.0, spells.zonePlacementRange);
+			EmitterNode emitter = new EmitterNode("main", EmitterKind.SKYFALL,
+					0.0, 1, areaCap, 1.0, aimRange, 0.0, 0.0, count, spacing, height, 0.0, radius, 0.0,
+					0, chainJumps, detonate ? radius : 0.0, 0, 0.0, false);
+			nodes.add(emitter);
+			ShapeNode shape = new ShapeNode("shape", ShapeKind.SPHERE, radius, aimRange, 0.0, 0.0, 0.0, "aim");
+			nodes.add(shape);
+			edges.add(new ProgramEdge("main", ProgramPort.SHAPE, "shape"));
+			addPrimaryEffect(nodes, edges, "main", ProgramPort.ACTION, bp, true);
+		}
+	}
+
+	private static double newFormRadius(Blueprint bp, ServerConfig.Spells spells, int sizeLevel) {
+		if (bp.effect() == null) {
+			return 0.0;
+		}
+		double radius;
+		if (WordRegistry.VORTEX.equals(bp.effect())) {
+			radius = spells.vortexDefaultRadius + Math.max(0, sizeLevel);
+		} else {
+			double base = switch (bp.form().getPath()) {
+				case "aura" -> spells.auraBaseRadius;
+				case "zone" -> spells.zoneBaseRadius;
+				case "sigil" -> spells.sigilBaseRadius;
+				case "skyfall" -> spells.skyfallBaseRadius;
+				default -> 2.0;
+			};
+			radius = base + Math.max(0, sizeLevel);
+		}
+		if (WordRegistry.EMBER.equals(bp.effect()) && MutationRegistry.FLARE.equals(bp.mutation())) {
+			radius += spells.flareBonusRadius;
+		}
+		if (WordRegistry.QUAKE.equals(bp.effect())) {
+			radius += spells.quakeBaseRadius;
+		}
+		if (bp.modifiers().contains(WordRegistry.DETONATE)) {
+			radius += spells.detonateBonusRadius;
+		}
+		double cap = Double.isFinite(spells.maxAreaRadius) && spells.maxAreaRadius > 0.0
+				? Math.min(ServerConfig.HARD_MAX_AREA_RADIUS_CAP, spells.maxAreaRadius) : 8.0;
+		return Math.max(0.0, Math.min(cap, radius));
 	}
 
 	private static void addPrimaryEffect(List<ProgramNode> nodes, List<ProgramEdge> edges, String parent,
@@ -225,17 +347,25 @@ public final class LegacyBlueprintMigrator {
 			return 0.0;
 		}
 		ServerConfig.Spells spells = config.spells;
-		int[] radii = spells.sizeRadii;
-		int index = Math.max(0, Math.min(radii.length - 1, bp.sizeLevel()));
-		double radius = radii[index];
-		if (MutationRegistry.FLARE.equals(bp.mutation())) {
-			radius += spells.flareBonusRadius;
+		double radius;
+		if (WordRegistry.VORTEX.equals(bp.effect())) {
+			radius = spells.vortexDefaultRadius + Math.max(0, bp.sizeLevel());
+			if (MutationRegistry.COLLAPSE.equals(bp.mutation())) {
+				radius += spells.vortexCollapseRadiusBonus;
+			}
+		} else {
+			int[] radii = spells.sizeRadii;
+			int index = Math.max(0, Math.min(radii.length - 1, bp.sizeLevel()));
+			radius = radii[index];
+			if (MutationRegistry.FLARE.equals(bp.mutation())) {
+				radius += spells.flareBonusRadius;
+			}
+			if (WordRegistry.QUAKE.equals(bp.effect())) {
+				radius += spells.quakeBaseRadius;
+			}
 		}
 		if (bp.modifiers().contains(WordRegistry.DETONATE)) {
 			radius += spells.detonateBonusRadius;
-		}
-		if (WordRegistry.QUAKE.equals(bp.effect())) {
-			radius += spells.quakeBaseRadius;
 		}
 		double cap = Double.isFinite(spells.maxAreaRadius) && spells.maxAreaRadius > 0.0
 				? Math.min(ServerConfig.HARD_MAX_AREA_RADIUS_CAP, spells.maxAreaRadius) : 8.0;

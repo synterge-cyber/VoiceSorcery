@@ -70,6 +70,9 @@ public final class ServerConfig {
 	public static final int HARD_MAX_PROGRAM_REPEAT_COUNT = 64;
 	public static final double HARD_MAX_PROGRAM_TOLL_HP = 50.0;
 	public static final double HARD_MAX_PROGRAM_MIN_HEALTH = 20.0;
+	public static final int HARD_MAX_VORTEX_TARGETS = 16;
+	public static final double HARD_MAX_SEEK_RANGE = 48.0;
+	public static final int HARD_MAX_GRAPH_DOCUMENT_CHARS = 32768;
 
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
 
@@ -114,6 +117,9 @@ public final class ServerConfig {
 		public int maxProgramTasksPerTick = 256;
 		public int maxTriggerFiresPerNode = 64;
 		public int maxTriggerDepth = 4;
+		public int maxVortexTargets = 8;
+		public double maxSeekRange = 24.0;
+		public int maxGraphDocumentChars = HARD_MAX_GRAPH_DOCUMENT_CHARS;
 	}
 
 	public static final class WandCapsData {
@@ -148,6 +154,17 @@ public final class ServerConfig {
 		public int maxRangeLevel = 2;
 		public int minSizeLevel = 0;
 		public int maxSizeLevel = 2;
+		public int apprenticeBaseComplexity = 10;
+		public int adeptBaseComplexity = 20;
+		public int mastersBaseComplexity = 36;
+		public int apprenticeBasePower = 8;
+		public int adeptBasePower = 16;
+		public int mastersBasePower = 28;
+		public int researchComplexityBonusMax = 8;
+		public int completedPagePowerBonusMax = 4;
+		public int completedPagePowerBonus = 2;
+		public int chargePowerTicksPerAllowance = 4;
+		public int tollPowerAllowancePerHp = 3;
 
 		public static BalanceData defaults() {
 			BalanceData data = new BalanceData();
@@ -288,6 +305,36 @@ public final class ServerConfig {
 		public int programMaxRepeatCount = 16;
 		public double programMaxTollHp = 10.0;
 		public double programMinHealthAfterToll = 1.0;
+		public int auraDefaultDurationTicks = 100;
+		public int auraDefaultIntervalTicks = 20;
+		public double auraBaseRadius = 3.0;
+		public int zoneDefaultDurationTicks = 100;
+		public int zoneDefaultIntervalTicks = 20;
+		public double zonePlacementRange = 16.0;
+		public double zoneBaseRadius = 3.0;
+		public int sigilDefaultDurationTicks = 200;
+		public int sigilArmDelayTicks = 20;
+		public double sigilPlacementRange = 16.0;
+		public double sigilBaseRadius = 2.5;
+		public int skyfallBaseCount = 1;
+		public int skyfallSizeCountBonus = 1;
+		public double skyfallSpacing = 2.0;
+		public double skyfallHeight = 10.0;
+		public double skyfallBaseRadius = 2.0;
+		public double vortexDefaultRadius = 3.5;
+		public double vortexPullStrength = 1.0;
+		public double vortexCollapseRadiusBonus = 1.0;
+		public double vortexCollapseStrengthBonus = 0.5;
+		public double vortexCrushMinDistance = 1.0;
+		public double vortexCrushDamage = 4.0;
+		public int vortexCrushStaggerTicks = 20;
+		public double shoutRadiusMultiplier = 1.25;
+		public double shoutRangeMultiplier = 1.25;
+		public double shoutConeAngleMultiplier = 1.20;
+		public double shoutKnockbackMultiplier = 1.20;
+		public double shoutAetherMultiplier = 1.5;
+		public double shoutCooldownMultiplier = 1.25;
+		public double shoutChannelMultiplier = 1.0;
 	}
 
 	public static Path configPath() {
@@ -475,6 +522,11 @@ public final class ServerConfig {
 		caps.maxTriggerFiresPerNode = clamp(caps.maxTriggerFiresPerNode, 1, HARD_MAX_TRIGGER_FIRES_PER_NODE,
 				"caps.maxTriggerFiresPerNode");
 		caps.maxTriggerDepth = clamp(caps.maxTriggerDepth, 1, HARD_MAX_TRIGGER_DEPTH, "caps.maxTriggerDepth");
+		caps.maxVortexTargets = clamp(caps.maxVortexTargets, 1, HARD_MAX_VORTEX_TARGETS,
+				"caps.maxVortexTargets");
+		caps.maxSeekRange = clamp(caps.maxSeekRange, 1.0, HARD_MAX_SEEK_RANGE, "caps.maxSeekRange");
+		caps.maxGraphDocumentChars = clamp(caps.maxGraphDocumentChars, 512, HARD_MAX_GRAPH_DOCUMENT_CHARS,
+				"caps.maxGraphDocumentChars");
 		if (voice == null) {
 			voice = new Voice();
 		}
@@ -621,6 +673,54 @@ public final class ServerConfig {
 				"spells.programMaxTollHp");
 		spells.programMinHealthAfterToll = clamp(spells.programMinHealthAfterToll, 1.0,
 				HARD_MAX_PROGRAM_MIN_HEALTH, "spells.programMinHealthAfterToll");
+		spells.auraDefaultDurationTicks = clamp(spells.auraDefaultDurationTicks, 1,
+				HARD_MAX_PROGRAM_DURATION_TICKS, "spells.auraDefaultDurationTicks");
+		spells.auraDefaultIntervalTicks = clamp(spells.auraDefaultIntervalTicks, 1,
+				HARD_MAX_PROGRAM_INTERVAL_TICKS, "spells.auraDefaultIntervalTicks");
+		spells.auraBaseRadius = clamp(spells.auraBaseRadius, 0.5, 16.0, "spells.auraBaseRadius");
+		spells.zoneDefaultDurationTicks = clamp(spells.zoneDefaultDurationTicks, 1,
+				HARD_MAX_PROGRAM_DURATION_TICKS, "spells.zoneDefaultDurationTicks");
+		spells.zoneDefaultIntervalTicks = clamp(spells.zoneDefaultIntervalTicks, 1,
+				HARD_MAX_PROGRAM_INTERVAL_TICKS, "spells.zoneDefaultIntervalTicks");
+		spells.zonePlacementRange = clamp(spells.zonePlacementRange, 1.0, 64.0, "spells.zonePlacementRange");
+		spells.zoneBaseRadius = clamp(spells.zoneBaseRadius, 0.5, 16.0, "spells.zoneBaseRadius");
+		spells.sigilDefaultDurationTicks = clamp(spells.sigilDefaultDurationTicks, 1,
+				HARD_MAX_PROGRAM_DURATION_TICKS, "spells.sigilDefaultDurationTicks");
+		spells.sigilArmDelayTicks = clamp(spells.sigilArmDelayTicks, 0, HARD_MAX_PROGRAM_DELAY_TICKS,
+				"spells.sigilArmDelayTicks");
+		spells.sigilPlacementRange = clamp(spells.sigilPlacementRange, 1.0, 64.0, "spells.sigilPlacementRange");
+		spells.sigilBaseRadius = clamp(spells.sigilBaseRadius, 0.5, 16.0, "spells.sigilBaseRadius");
+		spells.skyfallBaseCount = clamp(spells.skyfallBaseCount, 1, 64, "spells.skyfallBaseCount");
+		spells.skyfallSizeCountBonus = clamp(spells.skyfallSizeCountBonus, 0, 16,
+				"spells.skyfallSizeCountBonus");
+		spells.skyfallSpacing = clamp(spells.skyfallSpacing, 1.0, 40.0, "spells.skyfallSpacing");
+		spells.skyfallHeight = clamp(spells.skyfallHeight, 1.0, 64.0, "spells.skyfallHeight");
+		spells.skyfallBaseRadius = clamp(spells.skyfallBaseRadius, 0.5, 16.0, "spells.skyfallBaseRadius");
+		spells.vortexDefaultRadius = clamp(spells.vortexDefaultRadius, 0.5, 16.0, "spells.vortexDefaultRadius");
+		spells.vortexPullStrength = clamp(spells.vortexPullStrength, 0.0, 3.0, "spells.vortexPullStrength");
+		spells.vortexCollapseRadiusBonus = clamp(spells.vortexCollapseRadiusBonus, 0.0, 8.0,
+				"spells.vortexCollapseRadiusBonus");
+		spells.vortexCollapseStrengthBonus = clamp(spells.vortexCollapseStrengthBonus, 0.0, 3.0,
+				"spells.vortexCollapseStrengthBonus");
+		spells.vortexCrushMinDistance = clamp(spells.vortexCrushMinDistance, 0.0, 8.0,
+				"spells.vortexCrushMinDistance");
+		spells.vortexCrushDamage = clamp(spells.vortexCrushDamage, 0.0, 100.0, "spells.vortexCrushDamage");
+		spells.vortexCrushStaggerTicks = clamp(spells.vortexCrushStaggerTicks, 0, 100,
+				"spells.vortexCrushStaggerTicks");
+		spells.shoutRadiusMultiplier = clamp(spells.shoutRadiusMultiplier, 0.5, 2.0,
+				"spells.shoutRadiusMultiplier");
+		spells.shoutRangeMultiplier = clamp(spells.shoutRangeMultiplier, 0.5, 2.0,
+				"spells.shoutRangeMultiplier");
+		spells.shoutConeAngleMultiplier = clamp(spells.shoutConeAngleMultiplier, 0.5, 2.0,
+				"spells.shoutConeAngleMultiplier");
+		spells.shoutKnockbackMultiplier = clamp(spells.shoutKnockbackMultiplier, 0.5, 2.0,
+				"spells.shoutKnockbackMultiplier");
+		spells.shoutAetherMultiplier = clamp(spells.shoutAetherMultiplier, 1.0, 3.0,
+				"spells.shoutAetherMultiplier");
+		spells.shoutCooldownMultiplier = clamp(spells.shoutCooldownMultiplier, 1.0, 3.0,
+				"spells.shoutCooldownMultiplier");
+		spells.shoutChannelMultiplier = clamp(spells.shoutChannelMultiplier, 0.5, 2.0,
+				"spells.shoutChannelMultiplier");
 		if (balance == null) {
 			balance = BalanceData.defaults();
 		}
@@ -650,6 +750,26 @@ public final class ServerConfig {
 				"balance.focusDamageBonusPerPoint");
 		balance.focusControlBonusPerPoint = clamp(balance.focusControlBonusPerPoint, 0.0, 2.0,
 				"balance.focusControlBonusPerPoint");
+		balance.apprenticeBaseComplexity = clamp(balance.apprenticeBaseComplexity, 0, 64,
+				"balance.apprenticeBaseComplexity");
+		balance.adeptBaseComplexity = clamp(balance.adeptBaseComplexity, 0, 128,
+				"balance.adeptBaseComplexity");
+		balance.mastersBaseComplexity = clamp(balance.mastersBaseComplexity, 0, 256,
+				"balance.mastersBaseComplexity");
+		balance.apprenticeBasePower = clamp(balance.apprenticeBasePower, 0, 64,
+				"balance.apprenticeBasePower");
+		balance.adeptBasePower = clamp(balance.adeptBasePower, 0, 128, "balance.adeptBasePower");
+		balance.mastersBasePower = clamp(balance.mastersBasePower, 0, 256, "balance.mastersBasePower");
+		balance.researchComplexityBonusMax = clamp(balance.researchComplexityBonusMax, 0, 32,
+				"balance.researchComplexityBonusMax");
+		balance.completedPagePowerBonusMax = clamp(balance.completedPagePowerBonusMax, 0, 16,
+				"balance.completedPagePowerBonusMax");
+		balance.completedPagePowerBonus = clamp(balance.completedPagePowerBonus, 0, 16,
+				"balance.completedPagePowerBonus");
+		balance.chargePowerTicksPerAllowance = clamp(balance.chargePowerTicksPerAllowance, 1, 100,
+				"balance.chargePowerTicksPerAllowance");
+		balance.tollPowerAllowancePerHp = clamp(balance.tollPowerAllowancePerHp, 0, 20,
+				"balance.tollPowerAllowancePerHp");
 	}
 
 	private static int[] validateIntArray(int[] values, int[] fallback, String name, int min, int max) {

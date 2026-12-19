@@ -7,5 +7,6 @@ public enum EmitterKind {
 	SKYFALL,
 	ZONE,
 	AURA,
-	TELEPORT
+	TELEPORT,
+	SIGIL
 }

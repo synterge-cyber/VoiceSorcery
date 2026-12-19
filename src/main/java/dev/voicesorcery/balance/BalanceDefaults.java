@@ -126,6 +126,10 @@ public record BalanceDefaults(
 		cooldownBases.put(WordRegistry.BLINK, 50);
 		cooldownBases.put(WordRegistry.BEAM, 30);
 		cooldownBases.put(WordRegistry.CONE, 35);
+		cooldownBases.put(WordRegistry.AURA, 40);
+		cooldownBases.put(WordRegistry.ZONE, 45);
+		cooldownBases.put(WordRegistry.SIGIL, 40);
+		cooldownBases.put(WordRegistry.SKYFALL, 50);
 
 		Map<Identifier, Integer> areaFactors = new LinkedHashMap<>();
 		areaFactors.put(WordRegistry.EMBER, 1);
@@ -134,14 +138,17 @@ public record BalanceDefaults(
 		areaFactors.put(WordRegistry.SHOCK, 1);
 		areaFactors.put(WordRegistry.REND, 1);
 		areaFactors.put(WordRegistry.QUAKE, 2);
+		areaFactors.put(WordRegistry.VORTEX, 1);
 
 		Map<WandTier, WandTier.Caps> caps = new EnumMap<>(WandTier.class);
 		caps.put(WandTier.APPRENTICE, new WandTier.Caps(6, 100, 3, 1));
 		caps.put(WandTier.ADEPT, new WandTier.Caps(10, 160, 4, 1));
+		caps.put(WandTier.MASTERS, new WandTier.Caps(14, 240, 6, 1));
 
 		Map<WandTier, WandTier.Power> power = new EnumMap<>(WandTier.class);
 		power.put(WandTier.APPRENTICE, new WandTier.Power(1.00, 1.00));
 		power.put(WandTier.ADEPT, new WandTier.Power(1.00, 1.50));
+		power.put(WandTier.MASTERS, new WandTier.Power(1.00, 1.50));
 
 		return new BalanceDefaults(
 				wordWeights,

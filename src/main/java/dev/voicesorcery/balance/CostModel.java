@@ -176,6 +176,18 @@ public final class CostModel {
 		if (formId.equals(WordRegistry.CONE)) {
 			return "Cone blast";
 		}
+		if (formId.equals(WordRegistry.AURA)) {
+			return "Aura pulse field";
+		}
+		if (formId.equals(WordRegistry.ZONE)) {
+			return "Zone field";
+		}
+		if (formId.equals(WordRegistry.SIGIL)) {
+			return "Sigil trap";
+		}
+		if (formId.equals(WordRegistry.SKYFALL)) {
+			return "Skyfall volley";
+		}
 		return capitalize(displayName(formId));
 	}
 
@@ -192,6 +204,18 @@ public final class CostModel {
 		}
 		if (formId.equals(WordRegistry.CONE)) {
 			return "applies " + effect + " in a forward cone";
+		}
+		if (formId.equals(WordRegistry.AURA)) {
+			return "pulses " + effect + " around the caster";
+		}
+		if (formId.equals(WordRegistry.ZONE)) {
+			return "pulses " + effect + " in a placed zone";
+		}
+		if (formId.equals(WordRegistry.SIGIL)) {
+			return "triggers " + effect + " when a target enters the sigil";
+		}
+		if (formId.equals(WordRegistry.SKYFALL)) {
+			return "calls " + effect + " down in a deterministic volley";
 		}
 		return "applies " + effect + " on impact";
 	}
@@ -219,6 +243,10 @@ public final class CostModel {
 			return "Quake physical area impact with knockback and stagger"
 					+ " (Aftershock implodes at the impact point then erupts in a delayed pulse,"
 					+ " Concussion extends stagger and weakens targets)";
+		}
+		if (effectId.equals(WordRegistry.VORTEX)) {
+			return "Vortex deterministic pull toward the effect center (Collapse widens and strengthens,"
+					+ " Crush adds impact damage when displaced)";
 		}
 		return capitalize(displayName(effectId));
 	}
@@ -259,6 +287,12 @@ public final class CostModel {
 		}
 		if (mutationId.equals(MutationRegistry.CONCUSSION)) {
 			return "Concussion extends Quake stagger and applies Weakness";
+		}
+		if (mutationId.equals(MutationRegistry.COLLAPSE)) {
+			return "Collapse widens Vortex pull radius and strength with a bounded vertical component";
+		}
+		if (mutationId.equals(MutationRegistry.CRUSH)) {
+			return "Crush deals impact damage when Vortex displaces a target far enough";
 		}
 		return capitalize(displayName(mutationId));
 	}

@@ -128,6 +128,51 @@ public record ResearchRecipe(
 								new ItemCost(Items.FIRE_CHARGE, 1)
 						),
 						25
+				),
+				new ResearchRecipe(
+						WordRegistry.AURA,
+						WordRegistry.WARD,
+						List.of(
+								new ItemCost(Items.PHANTOM_MEMBRANE, 1),
+								new ItemCost(Items.AMETHYST_SHARD, 2)
+						),
+						25
+				),
+				new ResearchRecipe(
+						WordRegistry.ZONE,
+						WordRegistry.EMBER,
+						List.of(
+								new ItemCost(Items.REDSTONE, 2),
+								new ItemCost(Items.GLOWSTONE_DUST, 1)
+						),
+						25
+				),
+				new ResearchRecipe(
+						WordRegistry.SIGIL,
+						WordRegistry.RIME,
+						List.of(
+								new ItemCost(Items.REDSTONE, 2),
+								new ItemCost(Items.GLOWSTONE_DUST, 2)
+						),
+						30
+				),
+				new ResearchRecipe(
+						WordRegistry.SKYFALL,
+						WordRegistry.GALE,
+						List.of(
+								new ItemCost(Items.ARROW, 3),
+								new ItemCost(Items.FEATHER, 2)
+						),
+						30
+				),
+				new ResearchRecipe(
+						WordRegistry.VORTEX,
+						WordRegistry.GALE,
+						List.of(
+								new ItemCost(Items.WIND_CHARGE, 2),
+								new ItemCost(Items.AMETHYST_SHARD, 2)
+						),
+						25
 				)
 		);
 	}

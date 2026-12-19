@@ -11,6 +11,12 @@ import java.util.Set;
 import java.util.UUID;
 
 import dev.voicesorcery.blueprint.Blueprint;
+import dev.voicesorcery.program.SpellProgram;
+import dev.voicesorcery.program.SpellProgramCodec;
+import dev.voicesorcery.program.compile.CompiledSpell;
+import dev.voicesorcery.program.model.EmitterKind;
+import dev.voicesorcery.program.model.EmitterNode;
+import dev.voicesorcery.program.model.ProgramNode;
 import dev.voicesorcery.spell.SpellContext;
 import dev.voicesorcery.word.WordRegistry;
 
@@ -75,6 +81,69 @@ public final class TrialService {
 		selected.add(remaining.get(0));
 		Collections.shuffle(selected, random);
 		return selected.stream().map(TrialDefinition::id).toList();
+	}
+
+	/** Deterministic three-trial selection for a schema-2 SpellProgram page. */
+	public static List<Identifier> selectTrials(UUID pageId, SpellProgram program) {
+		if (program == null) {
+			return List.of();
+		}
+		boolean hasEffect = program.nodes().stream().anyMatch(node ->
+				node instanceof dev.voicesorcery.program.model.EffectNode effect && effect.effect() != null);
+		if (!hasEffect) {
+			return List.of();
+		}
+		List<TrialDefinition> eligible = new ArrayList<>();
+		for (TrialDefinition definition : TrialDefinition.values()) {
+			if (definition.isApplicable(program)) {
+				eligible.add(definition);
+			}
+		}
+		List<TrialDefinition> easy = new ArrayList<>();
+		for (TrialDefinition definition : eligible) {
+			if (definition.averageCompletable()) {
+				easy.add(definition);
+			}
+		}
+		if (easy.size() < 2 || eligible.size() < 3) {
+			throw new IllegalStateException("Not enough applicable trials for graph page " + pageId
+					+ ": eligible=" + eligible.size() + " easy=" + easy.size());
+		}
+		Random random = new Random(programSeed(pageId, program));
+		Collections.shuffle(easy, random);
+		List<TrialDefinition> selected = new ArrayList<>(3);
+		selected.add(easy.get(0));
+		selected.add(easy.get(1));
+		List<TrialDefinition> remaining = new ArrayList<>(eligible);
+		remaining.removeAll(selected);
+		Collections.shuffle(remaining, random);
+		selected.add(remaining.get(0));
+		Collections.shuffle(selected, random);
+		return selected.stream().map(TrialDefinition::id).toList();
+	}
+
+	public static List<Identifier> selectTrials(UUID pageId, CompiledSpell compiled) {
+		if (compiled == null) {
+			return List.of();
+		}
+		Blueprint legacy = compiled.legacyBlueprint();
+		if (legacy != null) {
+			return selectTrials(pageId, legacy);
+		}
+		return selectTrials(pageId, compiled.canonicalProgram());
+	}
+
+	private static long programSeed(UUID pageId, SpellProgram program) {
+		long seed = pageId == null ? 0x9E3779B97F4A7C15L
+				: pageId.getMostSignificantBits() * 31L + pageId.getLeastSignificantBits();
+		String canonical;
+		try {
+			canonical = SpellProgramCodec.encodeCanonical(program);
+		} catch (RuntimeException exception) {
+			canonical = String.valueOf(program);
+		}
+		seed = seed * 31L + canonical.hashCode();
+		return seed;
 	}
 
 	private static long seed(UUID pageId, Blueprint blueprint) {
@@ -184,6 +253,12 @@ public final class TrialService {
 			if (WordRegistry.QUAKE.equals(effect)) {
 				recordEvent(caster, pageId, TrialDefinition.QUAKE_HOSTILE);
 			}
+			if (WordRegistry.VORTEX.equals(effect)) {
+				recordEvent(caster, pageId, TrialDefinition.VORTEX_PULL);
+				if (MutationRegistry.CRUSH.equals(context.blueprint().mutation())) {
+					recordEvent(caster, pageId, TrialDefinition.VORTEX_CRUSH);
+				}
+			}
 			if (WordRegistry.BEAM.equals(context.blueprint().form())) {
 				recordEvent(caster, pageId, TrialDefinition.BEAM_HOSTILE);
 			}
@@ -194,6 +269,29 @@ public final class TrialService {
 				recordEvent(caster, pageId, TrialDefinition.LONG_RANGE_AFFECT);
 			}
 			recordAffectedInCast(caster, pageId, context.castId(), target);
+		}
+	}
+
+	/** Records form-specific trials for graph/new-Form casts based on compiled emitter kinds. */
+	public static void recordFormAffected(ServerPlayer caster, @Nullable UUID pageId,
+			@Nullable SpellProgram program, LivingEntity target) {
+		if (caster == null || pageId == null || program == null || target == null) {
+			return;
+		}
+		for (ProgramNode node : program.nodes()) {
+			if (!(node instanceof EmitterNode emitter)) {
+				continue;
+			}
+			EmitterKind kind = emitter.kind();
+			if (kind == EmitterKind.AURA) {
+				recordEvent(caster, pageId, TrialDefinition.AURA_HOSTILE);
+			} else if (kind == EmitterKind.ZONE) {
+				recordEvent(caster, pageId, TrialDefinition.ZONE_HOSTILE);
+			} else if (kind == EmitterKind.SIGIL) {
+				recordEvent(caster, pageId, TrialDefinition.SIGIL_TRIGGER);
+			} else if (kind == EmitterKind.SKYFALL) {
+				recordEvent(caster, pageId, TrialDefinition.SKYFALL_HOSTILE);
+			}
 		}
 	}
 

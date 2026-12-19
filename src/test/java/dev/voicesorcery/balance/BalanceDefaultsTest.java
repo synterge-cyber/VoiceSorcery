@@ -32,7 +32,12 @@ class BalanceDefaultsTest {
 				Map.entry(WordRegistry.SPLIT, 2),
 				Map.entry(WordRegistry.CHAIN, 3),
 				Map.entry(WordRegistry.PIERCE, 2),
-				Map.entry(WordRegistry.DETONATE, 2)
+				Map.entry(WordRegistry.DETONATE, 2),
+				Map.entry(WordRegistry.AURA, 3),
+				Map.entry(WordRegistry.ZONE, 3),
+				Map.entry(WordRegistry.SIGIL, 3),
+				Map.entry(WordRegistry.SKYFALL, 3),
+				Map.entry(WordRegistry.VORTEX, 3)
 		), balance.wordWeights());
 
 		assertEquals(1, balance.mutationWeight(MutationRegistry.CINDER));
@@ -47,12 +52,18 @@ class BalanceDefaultsTest {
 		assertEquals(1, balance.mutationWeight(MutationRegistry.SUNDER));
 		assertEquals(2, balance.mutationWeight(MutationRegistry.AFTERSHOCK));
 		assertEquals(1, balance.mutationWeight(MutationRegistry.CONCUSSION));
+		assertEquals(1, balance.mutationWeight(MutationRegistry.COLLAPSE));
+		assertEquals(2, balance.mutationWeight(MutationRegistry.CRUSH));
 
 		assertEquals(20, balance.formCooldownBaseTicks(WordRegistry.FLICK));
 		assertEquals(60, balance.formCooldownBaseTicks(WordRegistry.WARD));
 		assertEquals(50, balance.formCooldownBaseTicks(WordRegistry.BLINK));
 		assertEquals(30, balance.formCooldownBaseTicks(WordRegistry.BEAM));
 		assertEquals(35, balance.formCooldownBaseTicks(WordRegistry.CONE));
+		assertEquals(40, balance.formCooldownBaseTicks(WordRegistry.AURA));
+		assertEquals(45, balance.formCooldownBaseTicks(WordRegistry.ZONE));
+		assertEquals(40, balance.formCooldownBaseTicks(WordRegistry.SIGIL));
+		assertEquals(50, balance.formCooldownBaseTicks(WordRegistry.SKYFALL));
 
 		assertEquals(1, balance.effectAreaFactor(WordRegistry.EMBER));
 		assertEquals(1, balance.effectAreaFactor(WordRegistry.GALE));
@@ -60,6 +71,7 @@ class BalanceDefaultsTest {
 		assertEquals(1, balance.effectAreaFactor(WordRegistry.SHOCK));
 		assertEquals(1, balance.effectAreaFactor(WordRegistry.REND));
 		assertEquals(2, balance.effectAreaFactor(WordRegistry.QUAKE));
+		assertEquals(1, balance.effectAreaFactor(WordRegistry.VORTEX));
 
 		assertEquals(1, balance.rangeSurchargePerLevel());
 		assertEquals(1, balance.sizeSurchargePerLevel());
@@ -79,8 +91,10 @@ class BalanceDefaultsTest {
 		BalanceDefaults balance = BalanceDefaults.defaults();
 		assertEquals(new WandTier.Caps(6, 100, 3, 1), balance.caps(WandTier.APPRENTICE));
 		assertEquals(new WandTier.Caps(10, 160, 4, 1), balance.caps(WandTier.ADEPT));
+		assertEquals(new WandTier.Caps(14, 240, 6, 1), balance.caps(WandTier.MASTERS));
 		assertEquals(new WandTier.Power(1.00, 1.00), balance.power(WandTier.APPRENTICE));
 		assertEquals(new WandTier.Power(1.00, 1.50), balance.power(WandTier.ADEPT));
+		assertEquals(new WandTier.Power(1.00, 1.50), balance.power(WandTier.MASTERS));
 		assertEquals(0.0, balance.focusDamageBonusPerPoint(), 1.0E-9);
 		assertEquals(0.10, balance.focusControlBonusPerPoint(), 1.0E-9);
 		assertEquals("apprentice", WandTier.APPRENTICE.id());

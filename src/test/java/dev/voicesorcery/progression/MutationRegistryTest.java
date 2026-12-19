@@ -12,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class MutationRegistryTest {
 	@Test
 	void definesTheTwelveFixedRankOneOptions() {
-		assertEquals(12, MutationRegistry.all().size());
+		assertEquals(14, MutationRegistry.all().size());
 		assertEquals(1, MutationRegistry.get(MutationRegistry.CINDER).orElseThrow().defaultWeightDelta());
 		assertEquals(2, MutationRegistry.get(MutationRegistry.FLARE).orElseThrow().defaultWeightDelta());
 		assertEquals(1, MutationRegistry.get(MutationRegistry.GUST).orElseThrow().defaultWeightDelta());
@@ -25,6 +25,8 @@ class MutationRegistryTest {
 		assertEquals(1, MutationRegistry.get(MutationRegistry.SUNDER).orElseThrow().defaultWeightDelta());
 		assertEquals(2, MutationRegistry.get(MutationRegistry.AFTERSHOCK).orElseThrow().defaultWeightDelta());
 		assertEquals(1, MutationRegistry.get(MutationRegistry.CONCUSSION).orElseThrow().defaultWeightDelta());
+		assertEquals(1, MutationRegistry.get(MutationRegistry.COLLAPSE).orElseThrow().defaultWeightDelta());
+		assertEquals(2, MutationRegistry.get(MutationRegistry.CRUSH).orElseThrow().defaultWeightDelta());
 	}
 
 	@Test
@@ -35,6 +37,7 @@ class MutationRegistryTest {
 		assertEquals(List.of(MutationRegistry.SHOCK_CHAIN, MutationRegistry.OVERLOAD), optionIds(WordRegistry.SHOCK));
 		assertEquals(List.of(MutationRegistry.DEEP_CUT, MutationRegistry.SUNDER), optionIds(WordRegistry.REND));
 		assertEquals(List.of(MutationRegistry.AFTERSHOCK, MutationRegistry.CONCUSSION), optionIds(WordRegistry.QUAKE));
+		assertEquals(List.of(MutationRegistry.COLLAPSE, MutationRegistry.CRUSH), optionIds(WordRegistry.VORTEX));
 		assertEquals(List.of(), MutationRegistry.optionsFor(WordRegistry.FLICK));
 		assertEquals(List.of(), MutationRegistry.optionsFor(null));
 	}

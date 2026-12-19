@@ -79,6 +79,24 @@ public final class TriggerState {
 		return Set.copyOf(inside);
 	}
 
+	/** Replaces the inside set with {@code present} and returns IDs that just exited. */
+	public Set<UUID> replaceInside(Set<UUID> present) {
+		Set<UUID> exited = new LinkedHashSet<>();
+		for (UUID id : inside) {
+			if (!present.contains(id)) {
+				exited.add(id);
+			}
+		}
+		inside.clear();
+		for (UUID id : present) {
+			if (inside.size() >= insideCap) {
+				break;
+			}
+			inside.add(id);
+		}
+		return exited;
+	}
+
 	public void clearInside() {
 		inside.clear();
 	}

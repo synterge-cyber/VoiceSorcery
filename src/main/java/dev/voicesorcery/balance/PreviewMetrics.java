@@ -96,10 +96,15 @@ public record PreviewMetrics(int maxTargets, double areaBlocks, double expectedT
 		Objects.requireNonNull(config, "config");
 		Objects.requireNonNull(tier, "tier");
 		Blueprint legacy = compiled.legacyBlueprint();
-		if (legacy != null) {
+		if (legacy != null && !isNewForm(legacy.form())) {
 			return computeLegacy(legacy, config, tier);
 		}
 		return computeGraph(compiled, config, tier);
+	}
+
+	private static boolean isNewForm(Identifier formId) {
+		return WordRegistry.AURA.equals(formId) || WordRegistry.ZONE.equals(formId)
+				|| WordRegistry.SIGIL.equals(formId) || WordRegistry.SKYFALL.equals(formId);
 	}
 
 	public static PreviewMetrics compute(SpellDocument document, ServerConfig config, WandTier tier) {
@@ -242,7 +247,7 @@ public record PreviewMetrics(int maxTargets, double areaBlocks, double expectedT
 			case SPHERE, ZONE -> Math.PI * shape.radius() * shape.radius();
 			case CONE -> Math.toRadians(Math.max(0.0, shape.halfAngleDegrees())) * shape.range() * shape.range();
 			case LINE -> Math.max(0.0, shape.length()) * Math.max(0.0, shape.width());
-			case POINT, SELF -> 0.0;
+			case POINT, SELF, SEEK -> 0.0;
 		};
 	}
 
@@ -338,7 +343,7 @@ public record PreviewMetrics(int maxTargets, double areaBlocks, double expectedT
 
 	private static int shapeCap(ShapeNode shape, ServerConfig config, int emitterCap) {
 		return switch (shape.kind()) {
-			case POINT, SELF -> 1;
+			case POINT, SELF, SEEK -> 1;
 			case SPHERE, ZONE -> Math.min(Math.max(1, emitterCap), DetonateModifier.maxTargets(config));
 			case CONE -> Math.max(1, Math.min(config.caps.maxConeTargets, ServerConfig.HARD_MAX_CONE_TARGETS));
 			case LINE -> Math.max(1, Math.min(config.caps.maxPierceTargets, ServerConfig.HARD_MAX_PIERCE_TARGETS));
@@ -386,6 +391,10 @@ public record PreviewMetrics(int maxTargets, double areaBlocks, double expectedT
 		if (form == null || WordRegistry.effect(canonical.effect()).isEmpty()) {
 			return 0.0;
 		}
+		if (isNewForm(form.id())) {
+			var result = SpellCompiler.compile(canonical, new CompileContext(config.toBalanceDefaults(), config, null));
+			return result.success() ? graphArea(result.orThrow().entryOp(), config) : 0.0;
+		}
 		Identifier formId = form.id();
 		Identifier effectId = canonical.effect();
 		ServerConfig.Spells spells = config.spells;
@@ -423,7 +432,7 @@ public record PreviewMetrics(int maxTargets, double areaBlocks, double expectedT
 		Objects.requireNonNull(compiled, "compiled");
 		Objects.requireNonNull(config, "config");
 		Blueprint legacy = compiled.legacyBlueprint();
-		if (legacy != null) {
+		if (legacy != null && !isNewForm(legacy.form())) {
 			return areaBlocks(legacy, config);
 		}
 		return graphArea(compiled.entryOp(), config);

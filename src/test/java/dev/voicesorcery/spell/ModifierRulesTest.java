@@ -36,7 +36,11 @@ final class ModifierRulesTest {
 				WordRegistry.WARD, Set.of(WordRegistry.CHAIN, WordRegistry.DETONATE),
 				WordRegistry.BLINK, Set.of(WordRegistry.CHAIN, WordRegistry.DETONATE),
 				WordRegistry.BEAM, Set.of(WordRegistry.PIERCE, WordRegistry.CHAIN, WordRegistry.DETONATE),
-				WordRegistry.CONE, Set.of(WordRegistry.CHAIN));
+				WordRegistry.CONE, Set.of(WordRegistry.CHAIN),
+				WordRegistry.AURA, Set.of(WordRegistry.CHAIN, WordRegistry.DETONATE),
+				WordRegistry.ZONE, Set.of(WordRegistry.CHAIN, WordRegistry.DETONATE),
+				WordRegistry.SIGIL, Set.of(WordRegistry.CHAIN, WordRegistry.DETONATE),
+				WordRegistry.SKYFALL, Set.of(WordRegistry.CHAIN, WordRegistry.DETONATE));
 		for (FormWord form : WordRegistry.forms()) {
 			for (ModifierWord modifier : WordRegistry.modifiers()) {
 				boolean compatible = expected.get(form.id()).contains(modifier.id());

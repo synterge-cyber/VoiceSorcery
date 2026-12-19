@@ -51,7 +51,8 @@ public record ProgramPreview(
 		if (program != null) {
 			for (ProgramNode node : program.nodes()) {
 				if (node instanceof EmitterNode emitter
-						&& (emitter.kind() == EmitterKind.ZONE || emitter.kind() == EmitterKind.AURA)) {
+						&& (emitter.kind() == EmitterKind.ZONE || emitter.kind() == EmitterKind.AURA
+								|| emitter.kind() == EmitterKind.SIGIL)) {
 					anchorEmitters++;
 				}
 				if (node instanceof TriggerNode) {

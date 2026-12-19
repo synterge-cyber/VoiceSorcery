@@ -32,7 +32,9 @@ public final class SpokenNames {
 			"cinder", "flare", "gust", "updraft", "frostbite", "chill",
 			"chain", "overload", "deep", "cut", "sunder",
 			"beam", "cone", "quake", "pierce", "detonate", "aftershock", "concussion",
-			"aether", "arcane", "sorcery", "grimoire", "cantrip", "attunement"
+			"aether", "arcane", "sorcery", "grimoire", "cantrip", "attunement",
+			"aura", "zone", "sigil", "skyfall", "volley", "vortex", "collapse", "crush",
+			"master", "masters", "shout"
 	);
 
 	private static volatile @Nullable Set<String> dictionary;

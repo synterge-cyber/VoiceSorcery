@@ -6,5 +6,6 @@ public enum ShapeKind {
 	CONE,
 	LINE,
 	SELF,
-	ZONE
+	ZONE,
+	SEEK
 }

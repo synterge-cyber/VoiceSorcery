@@ -154,11 +154,11 @@ class TableLayoutTest {
 
 	@Test
 	void v014CatalogueCountsAndSyntheticFixturesFitForgeGrids() {
-		assertEquals(5, dev.voicesorcery.word.WordRegistry.forms().size());
-		assertEquals(6, dev.voicesorcery.word.WordRegistry.effects().size());
+		assertEquals(9, dev.voicesorcery.word.WordRegistry.forms().size());
+		assertEquals(7, dev.voicesorcery.word.WordRegistry.effects().size());
 		assertEquals(4, dev.voicesorcery.word.WordRegistry.modifiers().size());
-		assertEquals(15, dev.voicesorcery.word.WordRegistry.all().size());
-		for (int count : new int[]{ 4, 5, 6, 12, 15 }) {
+		assertEquals(20, dev.voicesorcery.word.WordRegistry.all().size());
+		for (int count : new int[]{ 4, 5, 6, 12, 15, 20 }) {
 			TableLayout.GridPlan plan = TableLayout.grid(300, TableStyle.WORD_CELL_MIN_WIDTH, count,
 					TableStyle.GAP);
 			assertTrue(plan.columns() >= 1, "columns for " + count);

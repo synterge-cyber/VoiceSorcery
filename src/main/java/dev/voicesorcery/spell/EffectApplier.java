@@ -106,17 +106,25 @@ public final class EffectApplier {
 			return 0.0;
 		}
 		ServerConfig.Spells spells = config.spells;
-		int[] radii = spells.sizeRadii;
-		int index = Math.max(0, Math.min(radii.length - 1, blueprint.sizeLevel()));
-		double radius = radii[index];
-		if (MutationRegistry.FLARE.equals(blueprint.mutation())) {
-			radius += spells.flareBonusRadius;
+		double radius;
+		if (WordRegistry.VORTEX.equals(blueprint.effect())) {
+			radius = spells.vortexDefaultRadius + Math.max(0, blueprint.sizeLevel());
+			if (MutationRegistry.COLLAPSE.equals(blueprint.mutation())) {
+				radius += spells.vortexCollapseRadiusBonus;
+			}
+		} else {
+			int[] radii = spells.sizeRadii;
+			int index = Math.max(0, Math.min(radii.length - 1, blueprint.sizeLevel()));
+			radius = radii[index];
+			if (MutationRegistry.FLARE.equals(blueprint.mutation())) {
+				radius += spells.flareBonusRadius;
+			}
+			if (WordRegistry.QUAKE.equals(blueprint.effect())) {
+				radius += spells.quakeBaseRadius;
+			}
 		}
 		if (blueprint.modifiers().contains(WordRegistry.DETONATE)) {
 			radius += spells.detonateBonusRadius;
-		}
-		if (WordRegistry.QUAKE.equals(blueprint.effect())) {
-			radius += spells.quakeBaseRadius;
 		}
 		double cap = Double.isFinite(spells.maxAreaRadius) && spells.maxAreaRadius > 0.0
 				? Math.min(ServerConfig.HARD_MAX_AREA_RADIUS_CAP, spells.maxAreaRadius)

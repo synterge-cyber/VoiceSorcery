@@ -7,7 +7,8 @@ import net.minecraft.resources.Identifier;
 /** The two v0.1 wand tiers. Numeric caps live in {@link BalanceDefaults}. */
 public enum WandTier {
 	APPRENTICE("apprentice"),
-	ADEPT("adept");
+	ADEPT("adept"),
+	MASTERS("masters");
 
 	/**
 	 * Server-configurable caps for a tier: maximum effective Weight, maximum

@@ -37,7 +37,8 @@ public final class SpellProgramBuilder {
 		SKYFALL,
 		ZONE,
 		AURA,
-		TELEPORT
+		TELEPORT,
+		SIGIL
 	}
 
 	public record Timing(TimingKind kind, int ticks, int durationTicks, int intervalTicks, int count) {
@@ -378,6 +379,8 @@ public final class SpellProgramBuilder {
 					1, 0.0, 0.0, 0.0, 3.0, 0.0, 0, 0, 0.0, 0, 0.0, false);
 			case TELEPORT -> new EmitterNode(id, kind, 0.0, 1, 1, 1.0, 15.0, 0.0, 0.0,
 					1, 0.0, 0.0, 0.0, 0.0, 15.0, 0, 0, 0.0, 0, 0.0, false);
+			case SIGIL -> new EmitterNode(id, kind, 0.0, 1, 1, 1.0, 16.0, 0.0, 0.0,
+					1, 0.0, 0.0, 0.0, 2.5, 0.0, 0, 0, 0.0, 0, 0.0, false);
 		};
 	}
 
@@ -389,6 +392,7 @@ public final class SpellProgramBuilder {
 			case LINE -> new ShapeNode(id, kind, 0.0, 12.0, 0.0, 12.0, 0.7, "aim");
 			case SELF -> new ShapeNode(id, kind, 2.0, 0.0, 0.0, 0.0, 0.0, "self");
 			case ZONE -> new ShapeNode(id, kind, 3.0, 0.0, 0.0, 0.0, 0.0, "aim");
+			case SEEK -> new ShapeNode(id, kind, 0.0, 24.0, 0.0, 24.0, 0.0, "aim");
 		};
 	}
 
