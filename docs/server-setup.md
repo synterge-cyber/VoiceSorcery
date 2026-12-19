@@ -1,4 +1,4 @@
-# VoiceSorcery — Dedicated Server Setup (v0.1.5)
+# VoiceSorcery — Dedicated Server Setup (v0.2.0)
 
 This guide is for running VoiceSorcery on a small dedicated Fabric server with friends. No Simple Voice Chat, LLM service, Cloth Config, or Mod Menu is required on either side.
 
@@ -10,14 +10,14 @@ This guide is for running VoiceSorcery on a small dedicated Fabric server with f
 | Fabric Loader | `0.20.1` (server and every client) |
 | Java | Java 21 runtime for the server and clients |
 | Fabric API | `0.141.7+1.21.11` (or the current 1.21.11 release) |
-| VoiceSorcery | `build/libs/voicesorcery-0.1.5.jar` from this repository |
+| VoiceSorcery | `build/libs/voicesorcery-0.2.0.jar` from this repository |
 
 Build the release jar from the repository root with a JDK 25 Gradle JVM (only needed to build; the game runs on Java 21):
 
 ```bash
 export JAVA_HOME=/path/to/jdk-25
 ./gradlew build test
-ls build/libs/voicesorcery-0.1.5.jar
+ls build/libs/voicesorcery-0.2.0.jar
 ```
 
 ## 2. Server install
@@ -26,7 +26,7 @@ ls build/libs/voicesorcery-0.1.5.jar
 2. Accept the Minecraft EULA in `eula.txt` (`eula=true`).
 3. Create a `mods/` directory and place these jars inside:
    - `fabric-api-0.141.7+1.21.11.jar` (or matching 1.21.11 Fabric API release)
-   - `voicesorcery-0.1.5.jar`
+   - `voicesorcery-0.2.0.jar`
 4. Start the server with Java 21, for example:
    ```bash
    java -Xmx4G -jar fabric-server-launch.jar nogui
@@ -40,9 +40,9 @@ VoiceSorcery is server-authoritative for progression, costs, cooldowns, damage, 
 Every player needs the same Minecraft 1.21.11 + Fabric Loader `0.20.1` setup, with these jars in their client `mods/` folder:
 
 - `fabric-api-0.141.7+1.21.11.jar`
-- `voicesorcery-0.1.5.jar`
+- `voicesorcery-0.2.0.jar`
 
-v0.1.5 keeps all network payloads unchanged (including v0.1.4 appended preview metric fields); clients and servers must run the same VoiceSorcery release. Blueprint, progress, and config schemas remain version `1`, and existing schema-1 pages/saves/signatures remain valid. Schema-2 graph debug pages are debug/test-only and must be deleted before downgrading to v0.1.4.
+v0.2.0 adds graph-page/Advanced Forge/Shout preview and sync fields (and keeps the earlier v0.1.2/v0.1.4/v0.1.5 appended fields); clients and servers must run the same VoiceSorcery release. Blueprint, progress, and config schemas remain version `1`, existing schema-1 pages/saves/signatures remain valid, and old v0.1.5 debug graph pages remain decodable (but are re-inscribed as rules v1 before player casting). Before downgrading, delete or re-import v0.2.0 graph pages and remove/convert Master's Wand items back to Adept; see the rollback notes below.
 
 No extra speech libraries, models, or native files are needed on clients. Each client keeps only local preferences (mode, selected page, microphone device) in `config/voicesorcery/client.json`. Players can use keyboard mode whenever the host speech service is unavailable or no microphone works. Spoken names are assigned in game with one to three real English words; no recording step is required.
 
@@ -151,6 +151,38 @@ All v0.1.5 fields are additive to config schema `1`; old `server.json` files rec
 
 Schema-2 debug graph pages stored in player progress are not exposed in the simple Grimoire/Codex/Table UI or network sync. Their runtime state (cast instances, persistent anchors, triggers, scheduled tasks, health toll state) is server-memory only. Existing caps/timeouts (`maxProjectilesPerCaster`, `maxCandidateEntitiesPerHit`, `maxAreaRadius`, pending/status caps) still bound graph output. Rollback: restore `voicesorcery-0.1.5.jar`, revert commits, and delete schema-2 debug pages before downgrading (schema-1 pages/saves are compatible both ways).
 
+### v0.2.0 Spellcraft caps, defaults, formulas, and rollback
+
+All v0.2.0 config fields are **additive to schema `1`**: old `server.json` files keep existing operator values (including old low Ember/Gale/Rime playtest overrides and old `balance` values) and receive new defaults through the deep-merge/clamp path. New v0.2.0 default tables/fields are also used for fresh configs; regenerate only after backing up if you want to replace old overrides.
+
+#### New Words, mutations, and Form/Vortex/Shout defaults
+
+- Catalogue: 20 Words = Forms Flick, Ward, Blink, Beam, Cone, **Aura, Zone, Sigil, Skyfall**; Effects Ember, Gale, Rime, Shock, Rend, Quake, **Vortex**; Modifiers Split, Chain, Pierce, Detonate. 16 research recipes (old 11 unchanged + Aura parent Ward: Phantom Membrane 1 + Amethyst Shard 2, 25 Aether; Zone parent Ember: Redstone 2 + Glowstone Dust 1, 25; Sigil parent Rime: Redstone 2 + Glowstone Dust 2, 30; Skyfall parent Gale: Arrow 3 + Feather 2, 30; Vortex parent Gale: Wind Charge 2 + Amethyst Shard 2, 25). 14 mutations add **Collapse** (Vortex radius bonus/strength bonus with bounded vertical pull; weight delta `1`) and **Crush** (physical `voicesorcery:impact` damage + light stagger when displaced at least the minimum; weight delta `2`). New trials cover Aura/Zone/Sigil/Skyfall/Vortex pull/Crush; spoken vocabulary adds `aura`, `zone`, `sigil`, `skyfall`, `volley`, `vortex`, `collapse`, `crush` and Shout-related words.
+- New Form defaults (clamped): `spells.auraDefaultDurationTicks` `100` (`1..1200`), `auraDefaultIntervalTicks` `20` (`1..200`), `auraBaseRadius` `3.0` (`0.5..16`); `zoneDefaultDurationTicks` `100`, `zoneDefaultIntervalTicks` `20`, `zonePlacementRange` `16.0` (`1..64`), `zoneBaseRadius` `3.0`; `sigilDefaultDurationTicks` `200`, `sigilArmDelayTicks` `20` (`0..100` hard delay), `sigilPlacementRange` `16.0`, `sigilBaseRadius` `2.5`; `skyfallBaseCount` `1` (`1..64`), `skyfallSizeCountBonus` `1` (`0..16`), `skyfallSpacing` `2.0` (`1..40`), `skyfallHeight` `10.0` (`1..64`), `skyfallBaseRadius` `2.0` (`0.5..16`).
+- Vortex defaults (clamped): `vortexDefaultRadius` `3.5` (`0.5..16`), `vortexPullStrength` `1.0` (`0..3`), `vortexCollapseRadiusBonus` `1.0` (`0..8`), `vortexCollapseStrengthBonus` `0.5` (`0..3`), `vortexCrushMinDistance` `1.0` (`0..8`), `vortexCrushDamage` `4.0` (`0..100`), `vortexCrushStaggerTicks` `20` (`0..100`). Vortex pulls eligible loaded entities in deterministic `(distanceSquared, UUID)` order toward the effect center, uses line-of-sight/candidate/`caps.maxVortexTargets` caps, applies resistance falloff clamped to at most 90%, never loads chunks or touches blocks, and deals no damage unless Crush is selected. `caps.maxVortexTargets` default `8` (`1..16` hard `16`); `caps.maxSeekRange` default `24.0` (`1..48` hard `48`); `caps.maxGraphDocumentChars` default `32768` (`512..32768` hard).
+- Shout defaults (clamped): `spells.shoutRadiusMultiplier` `1.25` (`0.5..2.0`), `shoutRangeMultiplier` `1.25`, `shoutConeAngleMultiplier` `1.20`, `shoutKnockbackMultiplier` `1.20`, `shoutAetherMultiplier` `1.5` (`1.0..3.0`), `shoutCooldownMultiplier` `1.25` (`1.0..3.0`), `shoutChannelMultiplier` `1.0` (`0.5..2.0`). Shout changes geometry/force from compiled emitter/shape/effect metadata only (range/radius, cone half-angle capped at 75°, Gale/Quake/Vortex force) and never applies a damage/potency/status-duration multiplier. Aether cost is `ceil(baseAether × shoutAetherMultiplier)`, cooldown `ceil(baseCooldown × shoutCooldownMultiplier)`, channel `round(baseChannel × shoutChannelMultiplier)`; the exact extra Aether is rechecked at completion and on mid-channel mode changes, and `shout_cost_unavailable` rejects with no session/charge/cooldown mutation. Unsupported programs (Blink/Teleport, non-geometric Ward/trigger-only/Cantrip) report `shout_unsupported`. The keybind default is Left Shift (rebindable) or the explicit Voice Settings toggle; voice never measures loudness and Shout never sends map/waypoint/position-broadcast packets beyond existing world feedback.
+- Seeks: `ShapeKind.SEEK` is a deterministic target-lock shape for PROJECTILE/BEAM/CONE/SKYFALL-compatible emitters; range must be positive and `<= caps.maxSeekRange`; nearest eligible living target within range/LOS is chosen (distance then UUID), and empty/out-of-range results fail closed. Incompatible emitters report `seek_incompatible_target`.
+
+#### Proficiency budgets and gating
+
+- No new persistent progression track: `ProficiencyProfile`/`ProficiencyService` compute from existing records: tier = held wand tier; `researchedWords` = known non-starter Words (bounded by `researchComplexityBonusMax`); `completedPages` = owned pages with at least 2 completed assigned trials (bounded by `completedPagePowerBonusMax`).
+- Defaults (config `balance.*`, clamped): tier base complexity `apprenticeBaseComplexity=10` (`0..64`), `adeptBaseComplexity=20` (`0..128`), `mastersBaseComplexity=36` (`0..256`); base power `apprenticeBasePower=8`, `adeptBasePower=16`, `mastersBasePower=28` similarly bounded; `researchComplexityBonusMax=8` (`0..32`), `completedPagePowerBonusMax=4`, `completedPagePowerBonus=2` (each `0..16`); `chargePowerTicksPerAllowance=4` (`1..100`), `tollPowerAllowancePerHp=3` (`0..20`).
+- Formulas: `complexity = baseComplexity + min(researchedWords, researchComplexityBonusMax)`; `power = basePower + min(completedPages, completedPagePowerBonusMax) × completedPagePowerBonus`; `chargeAllowance = ceil(chargeTicks / chargePowerTicksPerAllowance)`; `tollAllowance = floor(healthToll × tollPowerAllowancePerHp)`; `powerLimit = min(256, power + chargeAllowance + tollAllowance)`. Complexity scoring counts nodes/edges, triggers/stages/timings, emitter/shape geometry, and extra target estimates; power scoring counts Effect base/potency/mutation, emitter/shape/area/duration/target factors, triggers, and both allowances through one `ProficiencyRules` implementation shared by preview/validation/runtime. Charge/Toll only raise allowance within configured/hard caps and never bypass hard node/edge/op/duration/count/toll/health-floor caps.
+- Gating scope: schema-1 simple Forge pages continue to use `BlueprintValidator` Weight/cap rules and remain castable unchanged; their previews show compiled complexity/power as advisory (`Weight-governed simple forge`). Schema-2 player graph pages (`rules_version=1`) are gated at preview, inscribe, and cast by known Words/ownership, held tier, caps, complexity/power budgets, and table session; casting a stored graph on a lower tier/profile rejects with `budget_exceeded`/`word_not_owned`/`weight_cap`/etc. without deleting the page. Apprentice keeps full simple Forge; Advanced Forge server preview/confirm requires Adept or Master's explicitly (`adept_required`). `rules_version=0` v0.1.5 debug pages are inspectable/code-accessible but reject player casting as `rules_unavailable` until re-imported/re-inscribed as v1. Reference proof fixtures: Charged Beam, Seeking Arc, Cluster Shard, Tempest Cone are Adept-legal; Meteor Storm, Toll Sanctum, Frost Trap, Vortex Crucible, Thorn Ward require Master's and fit its caps.
+
+#### Master's Wand and upgrade
+
+- Tier: `WandTier.MASTERS` (`masters`) has additive `balance.wandCaps.masters` default `{weightCap:14, maxAether:240, attunedPages:6, rankCap:1}` and `balance.wandPower.masters` default `{damageMultiplier:1.0, controlMultiplier:1.5}`. Old configs lacking `"masters"` gain defaults without changing Apprentice/Adept values; masters power is capacity/control headroom, **no flat damage multiplier**. Item resources: `items/masters_wand.json`, `models/item/masters_wand.json`, `textures/item/masters_wand.png`, creative Tools tab entry, `item.voicesorcery.masters_wand`/`voicesorcery.wand.masters` localization, and non-craftable marker `data/voicesorcery/recipe/masters_wand_upgrade.json`.
+- Upgrade path: `ProgressionService.upgradeToMasters` requires main-hand Adept's Wand (`not_adept`), an owned page with `hasCompletedTrialRequirement()` (`deed_required`), and fixed materials `1 Nether Star + 2 Ender Eyes` (`insufficient_materials`); `already_masters` is rejected. All checks run before any mutation; on success it consumes exactly the materials and replaces the main-hand wand with Master's Wand (no duplication/drop exploit), syncs caps/progress. The Upgrade tab renders Adept and Master's requirement cards/materials/deed/status/buttons in the scrollable card layout; `WandUpgradeC2S` targets `ADEPT`/`MASTERS` while legacy `TableUpgradeC2S` remains accepted as Adept. Master's caps are applied in sync, cast validation, table preview/confirm, attunement caps, and voice active-alias caps; old pages/signatures remain valid and ownership/costs/caps/Aether/cooldown/health-floor rules never bypass.
+
+#### Advanced Forge, graph sharing, rollback, and deferred LLM track
+
+- Advanced Forge server contract: `AdvancedForgeDraftC2S`/`AdvancedForgePreviewS2C`/`AdvancedForgeConfirmC2S` bound names to 64 chars, canonical JSON/share code sizes to `maxGraphDocumentChars`/share-code caps, validate canonical schema-2 JSON or strict `VS2-` share codes on the server, and recompute signature/costs/budgets/ownership/trials. Confirm revalidates table session, stale signature/content, known Words, profile/budget, tier/weight caps, name uniqueness, materials/Aether atomically before creating a `rules_version=1` page, Codex graph entry, deterministic 3 trials, and charged inscription (2 paper + 10 Aether first time; 1 paper + 0 Aether re-inscribe; known-signature path). Client edits are draft convenience only; `AdvancedForgeState` enables Inscribe solely from the latest request-matched server preview `canInscribe` response. Client `SpellProgramCodec.encodeRaw` local-ID snapshots let the server report structured topology/unknown-word errors without trusting client costs.
+- Spell codes: `SpellShareCode` `VS2-` prefix + unpadded base64url of UTF-8 canonical schema-2 JSON, max 32,768 raw document chars / 44,000 code chars; malformed base64, trailing/non-canonical bytes, wrong schema/prefix, unknown nodes/params, oversized inputs and trailing characters fail closed; import re-canonicalizes and labels/order never change canonical bytes/signature. Old simple pages continue using schema-1 Blueprint JSON/Codex paths.
+- Templates: `SpellcraftTemplates` includes 2 starters (Fire Dart, Gust Cone) and all 9 required reference compositions as ordinary typed graphs with UI labels only: Meteor Storm, Charged Beam, Toll Sanctum, Frost Trap, Vortex Crucible, Seeking Arc, Thorn Ward, Cluster Shard, Tempest Cone. `Embedded Trail` is deliberately deferred because `PROJECTILE`+`PERSIST` is not a valid composition in the settled grammar; no engine special case was added. Runtime/validator/compiler never branch on template/fixture names, page IDs, or signatures (policy tests scan them).
+- Rollback/codec caveat: config schema remains `1` and `PlayerProgress.CURRENT_SCHEMA_VERSION` remains `1`; schema-2 page/codex documents stay embedded in existing string fields with optional additive page `rules_version` (`0` default for old saves/v0.1.5 debug graphs, `1` for v0.2.0 player graph pages). No runtime timers/anchors/triggers/budgets/Shout state are persisted (server-memory only; reset/cleanup on death/logout/unload/server stop). v0.1.5 can read schema-2 storage but hides schema-2 pages from its simple UI/network; delete or backup v0.2.0 graph pages before downgrading if desired, and remove/convert Master's Wand items back to Adept because v0.1.5 does not know the item. Restore `voicesorcery-0.2.0.jar`/commits/tag `v0.2.0` for upgrades; keep backups of `run/config/voicesorcery/server.json`, `run/server.properties`, and world saves as usual.
+- **Experimental LLM authoring is deferred to v0.2.1:** v0.2.0 has no LLM provider/network path, API-key config, prompt UI, or runtime model call. The schema/share-code/validator/preview APIs remain provider-agnostic so a future opt-in server-side track can offer natural-language authoring only as an ordinary schema-2 draft going through the same strict codec, ownership/budget/cap/toll validation, deterministic compile/preview, and player confirm/inscribe path; it may never emit executable code or run in combat.
+
 ## 5. Permissions and commands
 
 VoiceSorcery registers commands under `/voicesorcery`:
@@ -158,7 +190,7 @@ VoiceSorcery registers commands under `/voicesorcery`:
 | Command | Permission | Notes |
 |---|---|---|
 | `/voicesorcery reload` | Operator (permission level 2 / gamemaster) | Reloads `config/voicesorcery/server.json`; available regardless of `debugCommandsEnabled`. |
-| `/voicesorcery debug ...` | Operator (gamemaster) **and** `debugCommandsEnabled: true` | Debug state/inspection, debug loop commands, selftests, stress, and v0.1.5 `program list|inspect <fixture>|cast <fixture> [tier]|validate` graph tooling. Disabled by default for release. |
+| `/voicesorcery debug ...` | Operator (gamemaster) **and** `debugCommandsEnabled: true` | Debug state/inspection, debug loop commands, selftests, stress, and `program list|inspect <fixture>|cast <fixture> [tier]|validate|templates|template <id>` graph/template tooling; `stress [seconds] [casters] [mixed|multi_zone|beam_heavy|trigger_heavy]`. Disabled by default for release. |
 
 Give server operators permission level 2 (or higher) in `ops.json` or through your permission manager if you want them to reload config or use debug commands. Regular players need no commands: all v0.1 progression, research, forging, naming/recording, trials, mutation, and the Adept upgrade work through the Arcane Table and Grimoire UI.
 
@@ -175,7 +207,11 @@ python3 scripts/phase6-selftest.py
 python3 scripts/phase8-selftest.py               # damage diversity, status caps/cleanup, no chunk loads
 python3 scripts/phase9-selftest.py               # v0.1.4 Beam/Cone/Quake/modifier/preview checks, pulse cleanup, no chunk loads
 python3 scripts/phase10-selftest.py              # v0.1.5 graph/legacy/lifecycle/trigger/toll/policy checks
-python3 scripts/phase7-stress.py 30 8            # quick 8-caster stress gate (Beam/Cone/Quake/modifier rotation + pulse/status checks)
+python3 scripts/phase11-selftest.py              # v0.2.0 Spellcraft/Advanced Forge/Master's/Shout selftest
+python3 scripts/phase7-stress.py 30 8            # quick 8-caster mixed stress gate (legacy + graph + new forms/Vortex/shout)
+python3 scripts/phase7-stress.py 30 8 --scenario multi_zone     # persistent zone/aura/sigil rotation
+python3 scripts/phase7-stress.py 30 8 --scenario beam_heavy     # beam/cone/charge-heavy rotation
+python3 scripts/phase7-stress.py 30 8 --scenario trigger_heavy  # trigger-heavy rotation
 python3 scripts/phase7-stress.py 900 8 --spark   # 15-minute soak with Spark capture
 ```
 
@@ -189,5 +225,5 @@ See `docs/test-report.md` for the latest recorded results and the manual test ch
 - **Spoken name rejected:** names must be one to three ordinary English dictionary words (the mod's own game words are also allowed), letters only, and unique among that player's pages. Recognition is exact after ignoring case and punctuation, so the player should say the same words in the same order.
 - **Clients cannot connect / missing content:** all clients need Minecraft 1.21.11, Fabric Loader `0.20.1`, Fabric API, and the same VoiceSorcery jar as the server.
 - **Recipe or data errors:** check `logs/latest.log` for `voicesorcery` warnings. Delete a corrupt `config/voicesorcery/server.json` to regenerate defaults (keep player data backed up as usual).
-- **Spells feel weak after updating:** check for an existing `config/voicesorcery/server.json` with old low Ember/Gale/Rime playtest overrides; back it up, delete it, and restart to regenerate the v0.1.5 defaults. Frostbite's `frostbiteBonusDamage` override is conditional on pre-existing control. Also confirm clients and servers run the same mod version (`0.1.5`); v0.1.2's `ForgePreviewS2C` power fields and v0.1.4's appended preview metric fields are required on both sides.
-- **Verbose mod diagnostics:** the dev `runServer` configuration loads Spark for profiling; Spark is not shipped in `voicesorcery-0.1.5.jar` and is not needed on a friends' server.
+- **Spells feel weak after updating:** check for an existing `config/voicesorcery/server.json` with old low Ember/Gale/Rime playtest overrides; back it up, delete it, and restart to regenerate the v0.2.0 defaults. Frostbite's `frostbiteBonusDamage` override is conditional on pre-existing control, and old custom values are preserved additively. Also confirm clients and servers run the same mod version (`0.2.0`); v0.2.0 adds graph-page/Advanced Forge/Shout payload fields on top of earlier preview fields.
+- **Verbose mod diagnostics:** the dev `runServer` configuration loads Spark for profiling; Spark is not shipped in `voicesorcery-0.2.0.jar` and is not needed on a friends' server.

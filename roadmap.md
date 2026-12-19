@@ -1,6 +1,6 @@
 # VoiceSorcery Roadmap — v0.1.3 to v0.2.0
 
-Status: **living roadmap**. Last updated 2026-12-19.
+Status: **living roadmap**. Last updated 2026-12-20.
 
 This is a release-level roadmap, not an implementation plan. Use it to choose a
 milestone, then draft a detailed plan for that milestone with concrete file
@@ -38,7 +38,7 @@ These apply to every milestone unless an explicit decision changes them:
 | **v0.1.3** | Complete (2026-12-19) | Damage diversity | Rime is a real cold option; Shock and Rend provide non-fire damage; resistances are visible and testable |
 | **v0.1.4** | Complete (2026-12-19) | Delivery and modifiers | Beam, Cone, Quake, Chain, Pierce, Detonate, and generalized Split create distinct spell shapes |
 | **v0.1.5** | Complete (2026-12-19) | Composable core | Versioned schema-2 graph/codec/validator/compiler/legacy migration and bounded cast-instance timeline/trigger/toll runtime are implemented without changing existing pages, UI, or network payloads |
-| **v0.2.0** | Planned | Spellcraft | Zone/Aura/Sigil/Skyfall, Charge/Repeat/Persist/Trigger/Toll, explicit Shout cast mode, Vortex, Master's Wand tier, proficiency budgets, advanced forge, reference composition fixtures, optional experimental LLM authoring |
+| **v0.2.0** | Complete (2026-12-20) | Spellcraft | Zone/Aura/Sigil/Skyfall, Charge/Repeat/Persist/Trigger/Toll/Seek, explicit Shout cast mode, Vortex/Collapse/Crush, Master's Wand tier, proficiency budgets, Advanced Forge, reference composition fixtures, share codes; optional experimental LLM authoring deferred to v0.2.1 |
 
 Versions are sequential. Do not start the v0.1.5 graph implementation before the
 v0.1.4 vocabulary is settled; doing so would force the graph node contract to
@@ -240,6 +240,8 @@ special-cased named spells. Named reference compositions are defined later as
 non-normative acceptance fixtures.
 
 ## v0.2.0 — Spellcraft
+
+**Status:** Complete (2026-12-20) — release `build/libs/voicesorcery-0.2.0.jar`; 20 Words, 16 research recipes, 14 mutations, proficiency budgets, Master's Wand, Shout mode, seventh Advanced Forge tab, `VS2-` share codes, 9 reference templates + 2 starters (Embedded Trail deferred), Phase 11 selftest + scenario stress passing. Optional experimental LLM authoring is explicitly deferred to v0.2.1 and is absent from v0.2.0. See [`PROGRESS.md`](PROGRESS.md) and [`docs/test-report.md`](docs/test-report.md) for evidence and the pending manual client checklist.
 
 **Theme:** expose the composable core as a creative spellbuilding release while
 keeping the simple forge as the default path. The primary goal is spell-creation
