@@ -46,7 +46,7 @@ class BalanceDefaultsTest {
 		assertEquals(2, balance.mutationWeight(MutationRegistry.DEEP_CUT));
 		assertEquals(1, balance.mutationWeight(MutationRegistry.SUNDER));
 		assertEquals(2, balance.mutationWeight(MutationRegistry.AFTERSHOCK));
-		assertEquals(1, balance.mutationWeight(MutationRegistry.FAULT_LINE));
+		assertEquals(1, balance.mutationWeight(MutationRegistry.CONCUSSION));
 
 		assertEquals(20, balance.formCooldownBaseTicks(WordRegistry.FLICK));
 		assertEquals(60, balance.formCooldownBaseTicks(WordRegistry.WARD));

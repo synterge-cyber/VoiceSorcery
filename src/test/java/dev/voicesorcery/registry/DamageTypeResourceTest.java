@@ -82,13 +82,13 @@ final class DamageTypeResourceTest {
 				"voicesorcery.mutation.deep_cut",
 				"voicesorcery.mutation.sunder",
 				"voicesorcery.mutation.aftershock",
-				"voicesorcery.mutation.fault_line",
+				"voicesorcery.mutation.concussion",
 				"voicesorcery.mutation.shock_chain.description",
 				"voicesorcery.mutation.overload.description",
 				"voicesorcery.mutation.deep_cut.description",
 				"voicesorcery.mutation.sunder.description",
 				"voicesorcery.mutation.aftershock.description",
-				"voicesorcery.mutation.fault_line.description",
+				"voicesorcery.mutation.concussion.description",
 				"voicesorcery.mutation.deep_chill.description",
 				"voicesorcery.mutation.frostbite.description",
 				"voicesorcery.research.shock",
@@ -121,7 +121,7 @@ final class DamageTypeResourceTest {
 		assertTrue(lang.get("voicesorcery.mutation.frostbite.description").getAsString().contains("already"));
 		assertEquals("Shock Chain", lang.get("voicesorcery.mutation.shock_chain").getAsString());
 		assertEquals("Aftershock", lang.get("voicesorcery.mutation.aftershock").getAsString());
-		assertEquals("Fault Line", lang.get("voicesorcery.mutation.fault_line").getAsString());
+		assertEquals("Concussion", lang.get("voicesorcery.mutation.concussion").getAsString());
 		assertEquals("%1$s was crushed by Quake", lang.get("death.attack.voicesorcery.quake").getAsString());
 	}
 

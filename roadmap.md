@@ -135,9 +135,8 @@ delivered. Establish the vocabulary that v0.1.5 will turn into a graph.
   - Short, wide blast in front of the caster.
   - Works with every non-cantrip Effect.
 - **Quake Effect**
-  - Physical area impact with damage and heavy knockback/stagger.
-  - Mutations: **Aftershock** (delayed second pulse) and **Fault Line**
-    (directional line).
+  - Physical area impact with damage, light knockback, and stagger (Gale/Gust remain the dedicated knockback options).
+  - Mutations: **Aftershock** (implosion pull then delayed second pulse) and **Concussion** (extended stagger plus Weakness).
 - **Modifiers**
   - **Chain** — deterministic jumps to nearest valid targets, capped hits with
     per-hop falloff.

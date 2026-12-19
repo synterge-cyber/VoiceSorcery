@@ -63,7 +63,7 @@ import net.minecraft.world.phys.Vec3;
 /**
  * Dedicated-server Phase 9 v0.1.4 world selftest: Beam/Cone geometry, LOS,
  * caps and unloaded-chunk safety; Quake physical outcomes, pulse on every Form,
- * Aftershock timing/potency/caps/cleanup and Fault Line shape; Chain, Pierce,
+ * Aftershock implosion/timing/potency/caps/cleanup and Concussion stagger/Weakness; Chain, Pierce,
  * Detonate deterministic ordering, falloff, exclusions and caps; preview
  * metrics/validation/localization; and old v0.1.3 blueprint compatibility.
  */
@@ -201,7 +201,7 @@ public final class Phase9SelfTest {
 				resetScenario();
 				quakePulseOnAllForms();
 				resetScenario();
-				faultLineShapeAndDetonateRadius();
+				concussionStaggerWeaknessAndQuakeRadius();
 				resetScenario();
 				aftershockTimingPotencyCapsAndCleanup();
 				resetScenario();
@@ -668,7 +668,7 @@ public final class Phase9SelfTest {
 			double expectedHorizontal = config.spells.quakeKnockbackHorizontal;
 			double expectedUpward = config.spells.quakeKnockbackUpward;
 			int expectedStagger = config.spells.quakeStaggerTicks;
-			check("quake-applies-heavy-knockback-and-stagger",
+			check("quake-applies-light-knockback-and-stagger",
 					horizontal >= expectedHorizontal - 0.05 && horizontal <= expectedHorizontal + 1.0
 							&& delta.y >= expectedUpward - 0.05 && delta.y <= expectedUpward + 0.5
 							&& knocked.hurtMarked
@@ -745,27 +745,46 @@ public final class Phase9SelfTest {
 			clearMobs();
 		}
 
-		// ---------- Fault Line / Detonate radius interaction ----------
+		// ---------- Concussion / Detonate radius interaction ----------
 
-		void faultLineShapeAndDetonateRadius() {
+		void concussionStaggerWeaknessAndQuakeRadius() {
+			ServerConfig config = VoiceSorcery.serverConfig();
 			double quakeHit = quake();
-			Blueprint fault = Blueprint.forged(WordRegistry.BEAM, WordRegistry.QUAKE)
-					.withMutation(MutationRegistry.FAULT_LINE);
+			Blueprint concussion = Blueprint.forged(WordRegistry.BEAM, WordRegistry.QUAKE)
+					.withMutation(MutationRegistry.CONCUSSION);
 			Zombie primary = hundred(zombieAt(new Vec3(100.5, 150.0, 95.0)));
-			Zombie along = hundred(zombieAt(new Vec3(100.5, 150.0, 98.0)));
-			Zombie behind = hundred(zombieAt(new Vec3(101.5, 150.0, 94.0)));
-			Zombie side = hundred(zombieAt(new Vec3(102.0, 150.0, 95.0)));
-			Zombie beyond = hundred(zombieAt(new Vec3(100.5, 150.0, 100.5)));
-			new BeamForm().cast(context(fault, WandTier.APPRENTICE));
-			check("fault-line-pulse-is-directional-bounded-length-and-width",
+			new BeamForm().cast(context(concussion, WandTier.APPRENTICE));
+			MobEffectInstance slow = primary.getEffect(MobEffects.SLOWNESS);
+			MobEffectInstance weakness = primary.getEffect(MobEffects.WEAKNESS);
+			SpellPower concussionPower = SpellPower.of(concussion, WandTier.APPRENTICE, config.toBalanceDefaults());
+			double control = concussionPower.control();
+			int baseStagger = dev.voicesorcery.spell.effects.QuakeEffect.scaled(
+					config.spells, concussionPower, new dev.voicesorcery.spell.SpellTargeting.Scaling(1.0, 1.0))
+					.staggerTicks();
+			int expectedStagger = Math.min(dev.voicesorcery.spell.effects.QuakeEffect.MAX_STAGGER_TICKS,
+					baseStagger + (int) Math.round(config.spells.quakeConcussionBonusStaggerTicks * control));
+			int expectedWeakness = (int) Math.round(config.spells.quakeConcussionWeaknessTicks * control);
+			check("concussion-extends-stagger-and-applies-weakness",
 					approxDamage(primary, quakeHit)
-							&& approxDamage(along, quakeHit)
-							&& behind.getHealth() == 100.0f
-							&& side.getHealth() == 100.0f
-							&& beyond.getHealth() == 100.0f,
-					"primary=" + primary.getHealth() + " along=" + along.getHealth()
-							+ " behind=" + behind.getHealth() + " side=" + side.getHealth()
-							+ " beyond=" + beyond.getHealth());
+							&& slow != null && slow.getDuration() >= Math.max(0, expectedStagger - 5)
+							&& slow.getDuration() <= expectedStagger
+							&& weakness != null && weakness.getDuration() >= Math.max(0, expectedWeakness - 5)
+							&& weakness.getDuration() <= expectedWeakness
+							&& weakness.getAmplifier() == 0,
+					"primary=" + primary.getHealth() + " slow="
+							+ (slow == null ? "none" : slow.getDuration() + "/" + slow.getAmplifier())
+							+ " weakness="
+							+ (weakness == null ? "none" : weakness.getDuration() + "/" + weakness.getAmplifier()));
+			clearMobs();
+
+			Zombie existingWeak = hundred(zombieAt(new Vec3(100.5, 150.0, 95.0)));
+			existingWeak.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, 180, 2, false, true, true));
+			new BeamForm().cast(context(concussion, WandTier.APPRENTICE));
+			MobEffectInstance mergedWeak = existingWeak.getEffect(MobEffects.WEAKNESS);
+			check("concussion-weakness-preserves-stronger-longer-existing-debuff",
+					mergedWeak != null && mergedWeak.getDuration() >= 179 && mergedWeak.getAmplifier() == 2,
+					"weakness=" + (mergedWeak == null ? "none"
+							: mergedWeak.getDuration() + "/" + mergedWeak.getAmplifier()));
 			clearMobs();
 
 			Blueprint quakeDetonate = Blueprint.forged(WordRegistry.BEAM, WordRegistry.QUAKE,
@@ -804,31 +823,43 @@ public final class Phase9SelfTest {
 			SpellContext context = context(aftershock, WandTier.APPRENTICE);
 			Vec3 center = EffectApplier.bodyCenter(target);
 			Vec3 direction = new Vec3(0.0, 0.0, 1.0);
+			Zombie pulled = hundred(zombieAt(center.add(3.0, 0.0, 0.0)));
+			pulled.setPos(center.x + 3.0, target.getY(), center.z);
+			pulled.setDeltaMovement(Vec3.ZERO);
+			resetHurt(pulled);
 			long now = level.getGameTime();
 			service.pendingPulses().clear();
 			EffectApplier.triggerQuakePulseWithResult(context, center, direction);
 			float afterImmediate = target.getHealth();
 			resetHurt(target);
 			int pendingAfterSchedule = service.pendingPulseCount();
-			service.pendingPulses().tick(level.getServer(), now
-					+ Math.max(1, config.spells.quakeAftershockDelayTicks - 1));
+			long pullDue = now + config.spells.quakeAftershockDelayTicks;
+			long blastDue = pullDue + config.spells.quakeAftershockPullTicks;
+			service.pendingPulses().tick(level.getServer(), pullDue - 1);
 			int pendingBeforeDue = service.pendingPulseCount();
 			float beforeDueHealth = target.getHealth();
-			service.pendingPulses().tick(level.getServer(), now + config.spells.quakeAftershockDelayTicks);
+			service.pendingPulses().tick(level.getServer(), pullDue);
+			Vec3 pullVelocity = pulled.getDeltaMovement();
+			boolean pulledInward = pullVelocity.x < -0.05 && pulled.getHealth() == 100.0f;
+			float afterPullHealth = target.getHealth();
+			service.pendingPulses().tick(level.getServer(), blastDue);
 			float afterAftershock = target.getHealth();
 			// Compute expected immediate aftershock-page damage with the live config/power.
 			double immediateQuake = dev.voicesorcery.spell.effects.QuakeEffect.directDamage(
 					config.spells, context.power(), new dev.voicesorcery.spell.SpellTargeting.Scaling(1.0, 1.0));
-			check("aftershock-schedules-one-delayed-pulse-at-potency",
+			check("aftershock-implodes-then-delays-second-pulse-at-potency",
 					pendingAfterSchedule == 1
 							&& pendingBeforeDue == 1
 							&& Math.abs(beforeDueHealth - afterImmediate) < 0.001f
+							&& Math.abs(afterPullHealth - afterImmediate) < 0.001f
+							&& pulledInward
 							&& Math.abs((afterImmediate - afterAftershock)
 									- (float) (immediateQuake * config.spells.quakeAftershockPotency)) < 0.1f
 							&& service.pendingPulseCount() == 0,
 					"pending=" + pendingAfterSchedule + "/" + pendingBeforeDue + "/" + service.pendingPulseCount()
 							+ " immediate=" + afterImmediate + " beforeDue=" + beforeDueHealth
-							+ " after=" + afterAftershock);
+							+ " afterPull=" + afterPullHealth + " pullVelocity=" + pullVelocity
+							+ " pulledHealth=" + pulled.getHealth() + " after=" + afterAftershock);
 			clearMobs();
 
 			ServerConfig capConfig = config.copy();
@@ -921,7 +952,7 @@ public final class Phase9SelfTest {
 					&& lang.contains("\"voicesorcery.word.pierce\"")
 					&& lang.contains("\"voicesorcery.word.detonate\"")
 					&& lang.contains("\"voicesorcery.mutation.aftershock\"")
-					&& lang.contains("\"voicesorcery.mutation.fault_line\"")
+					&& lang.contains("\"voicesorcery.mutation.concussion\"")
 					&& lang.contains("\"voicesorcery.trial.beam_hostile\"")
 					&& lang.contains("\"voicesorcery.trial.cone_hostile\"")
 					&& lang.contains("\"voicesorcery.trial.quake_hostile\"")

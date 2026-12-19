@@ -290,12 +290,13 @@ class CostModelTest {
 		CostModel.Preview aftershockPreview = costModel.preview(aftershock);
 		assertEquals(6, aftershockPreview.weight());
 		assertTrue(aftershockPreview.effectSummary().contains("Mutation Aftershock"));
+		assertTrue(aftershockPreview.effectSummary().contains("implodes targets"));
 		assertTrue(aftershockPreview.effectSummary().contains("delayed second Quake pulse"));
-		Blueprint faultLine = quake.withMutation(MutationRegistry.FAULT_LINE);
-		CostModel.Preview faultPreview = costModel.preview(faultLine);
-		assertEquals(5, faultPreview.weight());
-		assertTrue(faultPreview.effectSummary().contains("Mutation Fault Line"));
-		assertTrue(faultPreview.effectSummary().contains("bounded line"));
+		Blueprint concussion = quake.withMutation(MutationRegistry.CONCUSSION);
+		CostModel.Preview concussionPreview = costModel.preview(concussion);
+		assertEquals(5, concussionPreview.weight());
+		assertTrue(concussionPreview.effectSummary().contains("Mutation Concussion"));
+		assertTrue(concussionPreview.effectSummary().contains("Weakness"));
 
 		Blueprint chain = Blueprint.forged(WordRegistry.FLICK, WordRegistry.EMBER,
 				List.of(WordRegistry.CHAIN), 0, 0);

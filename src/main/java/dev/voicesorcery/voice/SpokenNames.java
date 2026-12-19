@@ -31,7 +31,7 @@ public final class SpokenNames {
 			"flick", "ward", "blink", "ember", "gale", "rime", "shock", "rend", "split",
 			"cinder", "flare", "gust", "updraft", "frostbite", "chill",
 			"chain", "overload", "deep", "cut", "sunder",
-			"beam", "cone", "quake", "pierce", "detonate", "aftershock", "fault", "line",
+			"beam", "cone", "quake", "pierce", "detonate", "aftershock", "concussion",
 			"aether", "arcane", "sorcery", "grimoire", "cantrip", "attunement"
 	);
 

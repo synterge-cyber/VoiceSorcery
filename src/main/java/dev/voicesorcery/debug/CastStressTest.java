@@ -295,7 +295,7 @@ public final class CastStressTest {
 							List.of(WordRegistry.PIERCE, WordRegistry.CHAIN), 0, 0),
 					Blueprint.forged(WordRegistry.BEAM, WordRegistry.REND, List.of(WordRegistry.CHAIN), 0, 0),
 					Blueprint.forged(WordRegistry.CONE, WordRegistry.QUAKE)
-							.withMutation(MutationRegistry.FAULT_LINE),
+							.withMutation(MutationRegistry.CONCUSSION),
 					Blueprint.forged(WordRegistry.BEAM, WordRegistry.QUAKE, List.of(WordRegistry.PIERCE), 0, 0)
 			);
 		}

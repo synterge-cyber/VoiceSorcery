@@ -20,25 +20,53 @@ import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * Bounded, server-memory-only pending delayed pulse service (Quake
- * Aftershock). It resolves only the owner's loaded level and bounded entity
- * queries, never loads chunks, and drops records on due tick, expiry, owner
- * death/logout/unload, or reset/server stop.
+ * Bounded, server-memory-only pending delayed Quake Aftershock service. Each
+ * record has a two-stage lifecycle: an implosion pull toward the pulse center,
+ * then the delayed second pulse at reduced potency. It resolves only the
+ * owner's loaded level and bounded entity queries, never loads chunks, and
+ * drops records on blast completion, expiry, owner death/logout/unload, or
+ * reset/server stop.
  */
 public final class PendingPulseService {
 	public static final int MIN_DELAY_TICKS = 1;
 	public static final int MAX_DELAY_TICKS = 100;
+	public static final int MIN_PULL_TICKS = 1;
+	public static final int MAX_PULL_TICKS = 20;
 	public static final long MAX_PULSE_AGE_TICKS = 200L;
 
-	public record PendingPulse(
-			UUID ownerId,
-			ResourceKey<Level> dimension,
-			long dueTick,
-			long expiresAtTick,
-			@Nullable SpellContext snapshot,
-			QuakePulse.Pulse pulse,
-			double potency
-	) {
+	private static final class PendingPulse {
+		final UUID ownerId;
+		final ResourceKey<Level> dimension;
+		final long pullDueTick;
+		final long blastDueTick;
+		final long expiresAtTick;
+		final @Nullable SpellContext snapshot;
+		final QuakePulse.Pulse pulse;
+		final double potency;
+		final double pullStrength;
+		boolean pullApplied;
+
+		PendingPulse(
+				UUID ownerId,
+				ResourceKey<Level> dimension,
+				long pullDueTick,
+				long blastDueTick,
+				long expiresAtTick,
+				@Nullable SpellContext snapshot,
+				QuakePulse.Pulse pulse,
+				double potency,
+				double pullStrength
+		) {
+			this.ownerId = ownerId;
+			this.dimension = dimension;
+			this.pullDueTick = pullDueTick;
+			this.blastDueTick = blastDueTick;
+			this.expiresAtTick = expiresAtTick;
+			this.snapshot = snapshot;
+			this.pulse = pulse;
+			this.potency = potency;
+			this.pullStrength = pullStrength;
+		}
 	}
 
 	private final List<PendingPulse> pending = new ArrayList<>();
@@ -77,7 +105,14 @@ public final class PendingPulseService {
 		}
 		ServerLevel level = context.level();
 		long now = level.getGameTime();
-		long dueTick = now + delayTicks;
+		long pullDueTick = now + delayTicks;
+		int pullTicks = Math.max(MIN_PULL_TICKS, Math.min(MAX_PULL_TICKS,
+				config.spells.quakeAftershockPullTicks));
+		long blastDueTick = pullDueTick + pullTicks;
+		double pullStrength = config.spells.quakeAftershockPullStrength;
+		if (!Double.isFinite(pullStrength) || pullStrength < 0.0) {
+			pullStrength = 0.0;
+		}
 		SpellContext snapshot = new SpellContext(
 				level,
 				context.caster(),
@@ -93,11 +128,13 @@ public final class PendingPulseService {
 		pending.add(new PendingPulse(
 				context.caster().getUUID(),
 				level.dimension(),
-				dueTick,
-				dueTick + MAX_PULSE_AGE_TICKS,
+				pullDueTick,
+				blastDueTick,
+				pullDueTick + MAX_PULSE_AGE_TICKS,
 				snapshot,
 				pulse,
-				potency));
+				potency,
+				pullStrength));
 		return true;
 	}
 
@@ -107,49 +144,77 @@ public final class PendingPulseService {
 		}
 		List<PendingPulse> snapshot = new ArrayList<>(pending);
 		for (PendingPulse record : snapshot) {
-			if (now < record.dueTick()) {
+			if (now < record.pullDueTick) {
+				continue;
+			}
+			if (now > record.expiresAtTick) {
+				pending.remove(record);
+				VoiceSorcery.LOGGER.debug("Pending pulse expired for {} due={}", record.ownerId,
+						record.pullDueTick);
+				continue;
+			}
+			if (!record.pullApplied) {
+				SpellContext current = resolveContext(server, record);
+				if (current == null) {
+					pending.remove(record);
+					continue;
+				}
+				try {
+					EffectApplier.applyAftershockPull(current, record.pulse, record.pullStrength);
+				} catch (RuntimeException exception) {
+					VoiceSorcery.LOGGER.warn("Pending Quake implosion failed for {}: {}",
+							record.ownerId, exception.toString());
+				}
+				record.pullApplied = true;
+			}
+			if (now < record.blastDueTick) {
 				continue;
 			}
 			pending.remove(record);
-			if (now > record.expiresAtTick()) {
-				VoiceSorcery.LOGGER.debug("Pending pulse expired for {} due={}", record.ownerId(), record.dueTick());
+			SpellContext current = resolveContext(server, record);
+			if (current == null) {
 				continue;
 			}
-			execute(server, record);
+			try {
+				EffectApplier.applyQuakePulse(current, record.pulse, false);
+			} catch (RuntimeException exception) {
+				VoiceSorcery.LOGGER.warn("Pending Quake pulse failed for {}: {}", record.ownerId,
+						exception.toString());
+			}
 		}
 	}
 
-	private void execute(MinecraftServer server, PendingPulse record) {
-		SpellContext snapshot = record.snapshot();
-		if (snapshot == null || record.pulse() == null) {
-			return;
+	private @Nullable SpellContext resolveContext(MinecraftServer server, PendingPulse record) {
+		SpellContext snapshot = record.snapshot;
+		if (snapshot == null || record.pulse == null) {
+			return null;
 		}
-		ServerLevel level = server.getLevel(record.dimension());
+		ServerLevel level = server.getLevel(record.dimension);
 		if (level == null) {
-			return;
+			return null;
 		}
-		ServerPlayer owner = server.getPlayerList().getPlayer(record.ownerId());
+		ServerPlayer owner = server.getPlayerList().getPlayer(record.ownerId);
 		if (owner == null && snapshot.caster() != null
-				&& record.ownerId().equals(snapshot.caster().getUUID())) {
+				&& record.ownerId.equals(snapshot.caster().getUUID())) {
 			// Selftest/fake-player fallback: the snapshot only carries a loaded caster
 			// reference; production logout/death/unload hooks still cancel the record.
 			owner = snapshot.caster();
 		}
 		if (owner == null || owner.isRemoved() || !owner.isAlive() || owner.isSpectator()) {
-			return;
+			return null;
 		}
 		if (owner.level() != level) {
-			return;
+			return null;
 		}
-		Vec3 center = record.pulse().center();
+		Vec3 center = record.pulse.center();
 		if (!level.hasChunkAt(BlockPos.containing(center))) {
-			return;
+			return null;
 		}
-		if (!boundsLoaded(level, record.pulse().queryBox())) {
-			return;
+		if (!boundsLoaded(level, record.pulse.queryBox()) || !boundsLoaded(level, pullQueryBox(record.pulse))) {
+			return null;
 		}
-		SpellPower scaled = snapshot.power().scale(record.potency());
-		SpellContext current = new SpellContext(
+		SpellPower scaled = snapshot.power().scale(record.potency);
+		return new SpellContext(
 				level,
 				owner,
 				snapshot.blueprint(),
@@ -161,11 +226,11 @@ public final class PendingPulseService {
 				snapshot.pageId(),
 				snapshot.castId(),
 				new CastHits());
-		try {
-			EffectApplier.applyQuakePulse(current, record.pulse(), false);
-		} catch (RuntimeException exception) {
-			VoiceSorcery.LOGGER.warn("Pending Quake pulse failed for {}: {}", record.ownerId(), exception.toString());
-		}
+	}
+
+	private static AABB pullQueryBox(QuakePulse.Pulse pulse) {
+		double pullRadius = pulse.radius() + EffectApplier.AFTERSHOCK_PULL_MARGIN;
+		return new AABB(pulse.center(), pulse.center()).inflate(pullRadius + 2.0);
 	}
 
 	private static boolean boundsLoaded(ServerLevel level, AABB box) {
@@ -193,7 +258,7 @@ public final class PendingPulseService {
 		if (ownerId == null) {
 			return;
 		}
-		pending.removeIf(record -> ownerId.equals(record.ownerId()));
+		pending.removeIf(record -> ownerId.equals(record.ownerId));
 	}
 
 	public void clear() {
@@ -210,7 +275,7 @@ public final class PendingPulseService {
 		}
 		int count = 0;
 		for (PendingPulse record : pending) {
-			if (ownerId.equals(record.ownerId())) {
+			if (ownerId.equals(record.ownerId)) {
 				count++;
 			}
 		}
@@ -230,7 +295,8 @@ public final class PendingPulseService {
 				|| pending.size() >= ServerConfig.HARD_MAX_PENDING_AFTERSHOCKS) {
 			return false;
 		}
-		pending.add(new PendingPulse(ownerId, dimension, dueTick, expiresAtTick, null, pulse, potency));
+		pending.add(new PendingPulse(ownerId, dimension, dueTick, dueTick + MIN_PULL_TICKS,
+				expiresAtTick, null, pulse, potency, 0.0));
 		return true;
 	}
 }

@@ -16,7 +16,6 @@ import dev.voicesorcery.blueprint.Blueprint;
 import dev.voicesorcery.config.ServerConfig;
 import dev.voicesorcery.progression.MutationRegistry;
 import dev.voicesorcery.spell.effects.QuakeEffect;
-import dev.voicesorcery.spell.geometry.FaultLineGeometry;
 import dev.voicesorcery.spell.geometry.QuakePulse;
 import dev.voicesorcery.word.WordRegistry;
 
@@ -64,51 +63,30 @@ final class QuakePulseTest {
 	}
 
 	@Test
-	void pulseShapeDefaultsToSphereAndFaultLineSwitchesToDirectedCorridor() {
+	void pulseShapeIsSphereForEveryQuakeMutation() {
 		ServerConfig config = new ServerConfig();
 		Blueprint sphere = Blueprint.forged(WordRegistry.BEAM, WordRegistry.QUAKE);
 		QuakePulse.Pulse spherePulse = QuakePulse.forBlueprint(sphere, config, new Vec3(0, 0, 0), new Vec3(0, 0, 1));
-		assertEquals(QuakePulse.Shape.SPHERE, spherePulse.shape());
 		assertEquals(2.0, spherePulse.radius(), EPSILON);
 		assertTrue(spherePulse.contains(new Vec3(0, 0, 1.5), 0.6));
 		assertFalse(spherePulse.contains(new Vec3(0, 0, 3.0), 0.0));
 		assertTrue(spherePulse.contains(new AABB(-0.5, -0.5, 1.0, 0.5, 1.5, 2.0)));
 
-		Blueprint fault = Blueprint.forged(WordRegistry.BEAM, WordRegistry.QUAKE,
-				List.of(), 0, 1).withMutation(MutationRegistry.FAULT_LINE);
-		QuakePulse.Pulse line = QuakePulse.forBlueprint(fault, config, new Vec3(0, 0, 0), new Vec3(0, 0, 1));
-		assertEquals(QuakePulse.Shape.FAULT_LINE, line.shape());
-		assertEquals(6.0, line.length(), EPSILON);
-		assertEquals(0.75, line.halfWidth(), EPSILON, "configured width 1.5 is full width");
-		assertTrue(line.contains(new Vec3(0.0, 0.0, 3.0), 0.6));
-		assertTrue(line.contains(new Vec3(0.7, 0.0, 3.0), 0.2));
-		assertFalse(line.contains(new Vec3(1.0, 0.0, 3.0), 0.0));
-		assertFalse(line.contains(new Vec3(0.0, 0.0, 7.0), 0.0), "beyond corridor length");
-		assertFalse(line.contains(new Vec3(0.0, 0.0, -1.0), 0.0), "behind corridor start");
-		assertTrue(line.contains(new AABB(-0.4, 0.0, 2.0, 0.4, 1.8, 3.0)));
-		assertFalse(line.contains(new AABB(1.2, 0.0, 2.0, 2.0, 1.8, 3.0)));
+		Blueprint aftershock = sphere.withMutation(MutationRegistry.AFTERSHOCK);
+		QuakePulse.Pulse aftershockPulse = QuakePulse.forBlueprint(
+				aftershock, config, Vec3.ZERO, new Vec3(0, 0, 1));
+		assertEquals(2.0, aftershockPulse.radius(), EPSILON);
 
-		Blueprint faultDetonate = Blueprint.forged(WordRegistry.FLICK, WordRegistry.QUAKE,
-				List.of(WordRegistry.DETONATE), 0, 0).withMutation(MutationRegistry.FAULT_LINE);
-		QuakePulse.Pulse widened = QuakePulse.forBlueprint(faultDetonate, config, Vec3.ZERO, new Vec3(0, 0, 1));
-		assertEquals(1.75, widened.halfWidth(), EPSILON, "Detonate radius bonus widens the corridor");
-	}
+		Blueprint concussion = sphere.withMutation(MutationRegistry.CONCUSSION);
+		QuakePulse.Pulse concussionPulse = QuakePulse.forBlueprint(
+				concussion, config, Vec3.ZERO, new Vec3(0, 0, 1));
+		assertEquals(2.0, concussionPulse.radius(), EPSILON);
 
-	@Test
-	void faultLineGeometryUsesCapsuleDistanceAndBoxBounds() {
-		Vec3 start = Vec3.ZERO;
-		Vec3 end = new Vec3(0, 0, 5);
-		assertEquals(1.0, FaultLineGeometry.pointToSegmentDistanceSquared(
-				new Vec3(1, 0, 2), start, end), EPSILON);
-		assertEquals(8.0, FaultLineGeometry.pointToSegmentDistanceSquared(
-				new Vec3(2, 0, 7), start, end), EPSILON);
-		assertTrue(FaultLineGeometry.intersectsSegment(start, end, 1.0,
-				new AABB(0.8, -0.5, 2.0, 1.2, 0.5, 3.0)));
-		assertFalse(FaultLineGeometry.intersectsSegment(start, end, 1.0,
-				new AABB(1.2, -0.5, 2.0, 1.6, 0.5, 3.0)));
-		FaultLineGeometry.Corridor corridor = FaultLineGeometry.corridor(Vec3.ZERO, new Vec3(0, 0, 1), 6.0, 1.5);
-		assertEquals(0.75, corridor.halfWidth(), EPSILON);
-		assertTrue(corridor.queryBox(2.0).contains(new Vec3(0, 0, 3)));
+		Blueprint detonate = Blueprint.forged(WordRegistry.BEAM, WordRegistry.QUAKE,
+				List.of(WordRegistry.DETONATE), 0, 0).withMutation(MutationRegistry.CONCUSSION);
+		QuakePulse.Pulse widened = QuakePulse.forBlueprint(
+				detonate, config, Vec3.ZERO, new Vec3(0, 0, 1));
+		assertEquals(3.0, widened.radius(), EPSILON, "Detonate radius bonus widens the sphere");
 	}
 
 	@Test

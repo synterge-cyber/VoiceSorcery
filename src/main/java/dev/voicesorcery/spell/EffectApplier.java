@@ -297,11 +297,15 @@ public final class EffectApplier {
 
 	/**
 	 * Executes the Form-level Quake pulse at the Form's impact point/direction,
-	 * then schedules exactly one bounded Aftershock pulse when that mutation is
-	 * selected. Never called from Chain/Detonate/pulse recursion.
+	 * then schedules exactly one bounded Aftershock sequence (implosion pull
+	 * followed by a delayed second pulse) when that mutation is selected.
+	 * Never called from Chain/Detonate/pulse recursion.
 	 */
 	public record PulseResult(int applied, @Nullable LivingEntity nearest) {
 	}
+
+	/** Extra reach beyond the pulse radius for the Aftershock implosion pull. */
+	public static final double AFTERSHOCK_PULL_MARGIN = 2.0;
 
 	public static int triggerQuakePulse(SpellContext context, Vec3 impactCenter, Vec3 impactDirection) {
 		return triggerQuakePulseWithResult(context, impactCenter, impactDirection).applied();
@@ -329,6 +333,87 @@ public final class EffectApplier {
 			}
 		}
 		return result;
+	}
+
+	/**
+	 * Bounded deterministic implosion for Aftershock: pulls eligible loaded
+	 * targets within the pulse sphere (+ a small margin for targets already
+	 * displaced by the first pulse) toward the pulse center. Uses the same
+	 * candidate/target caps, LOS, and distance+UUID ordering as the pulse; never
+	 * damages, never excludes earlier CastHits targets, and never loads chunks.
+	 */
+	public static int applyAftershockPull(SpellContext context, QuakePulse.Pulse pulse, double pullStrength) {
+		if (context == null || context.effectId() == null || pulse == null
+				|| !Double.isFinite(pullStrength) || pullStrength <= 0.0) {
+			return 0;
+		}
+		ServerLevel level = context.level();
+		Vec3 center = pulse.center();
+		double pullRadius = pulse.radius() + AFTERSHOCK_PULL_MARGIN;
+		if (!(pullRadius > 0.0) || !Double.isFinite(pullRadius)) {
+			return 0;
+		}
+		AABB query = new AABB(center, center).inflate(pullRadius + 2.0);
+		int candidateCap = Math.max(1, context.config().caps.maxCandidateEntitiesPerHit);
+		int[] evaluated = { 0 };
+		List<Entity> found = level.getEntities(context.caster(), query, entity -> {
+			if (evaluated[0] >= candidateCap) {
+				return false;
+			}
+			evaluated[0]++;
+			if (!(entity instanceof LivingEntity living)) {
+				return false;
+			}
+			if (living.isRemoved() || !living.isAlive() || living.isSpectator()) {
+				return false;
+			}
+			if (SpellTargeting.resolve(context, living).isEmpty()) {
+				return false;
+			}
+			Vec3 body = bodyCenter(living);
+			double reach = pullRadius + Math.max(0.0, living.getBbWidth()) * 0.5;
+			if (body.distanceToSqr(center) > reach * reach + 1.0E-9) {
+				return false;
+			}
+			return hasLineOfSight(context, center, living);
+		});
+		List<LivingEntity> candidates = new ArrayList<>();
+		for (Entity entity : found) {
+			if (entity instanceof LivingEntity living) {
+				candidates.add(living);
+			}
+		}
+		candidates.sort(Comparator
+				.comparingDouble((LivingEntity target) -> bodyCenter(target).distanceToSqr(center))
+				.thenComparing(Entity::getUUID));
+		int targetCap = dev.voicesorcery.spell.modifiers.DetonateModifier.maxTargets(context.config());
+		int selectedCount = Math.min(targetCap, candidates.size());
+		int pulled = 0;
+		for (int i = 0; i < selectedCount; i++) {
+			LivingEntity target = candidates.get(i);
+			Optional<SpellTargeting.Scaling> scaling = SpellTargeting.resolve(context, target);
+			if (scaling.isEmpty()) {
+				continue;
+			}
+			Vec3 away = bodyCenter(target).subtract(center);
+			Vec3 flat = new Vec3(away.x, 0.0, away.z);
+			if (flat.lengthSqr() < 1.0E-6) {
+				continue;
+			}
+			flat = flat.normalize();
+			double strength = pullStrength * context.power().control() * scaling.get().controlScale();
+			if (!Double.isFinite(strength) || strength <= 0.0) {
+				continue;
+			}
+			Vec3 current = target.getDeltaMovement();
+			target.setDeltaMovement(
+					current.x - flat.x * strength,
+					current.y,
+					current.z - flat.z * strength);
+			target.hurtMarked = true;
+			pulled++;
+		}
+		return pulled;
 	}
 
 	/**

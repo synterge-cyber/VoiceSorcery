@@ -22,7 +22,7 @@ final class QuakeEffectTest {
 	private static final SpellTargeting.Scaling PVP = new SpellTargeting.Scaling(0.5, 0.5);
 
 	@Test
-	void quakeScalesPhysicalDamageHeavyKnockbackAndStagger() {
+	void quakeScalesPhysicalDamageLightKnockbackAndStagger() {
 		ServerConfig config = new ServerConfig();
 		ServerConfig.Spells spells = config.spells;
 		BalanceDefaults balance = config.toBalanceDefaults();
@@ -32,21 +32,21 @@ final class QuakeEffectTest {
 
 		QuakeEffect.Scaled base = QuakeEffect.scaled(spells, apprentice, PVE);
 		assertEquals(6.0, base.damage(), EPSILON);
-		assertEquals(3.0, base.horizontalKnockback(), EPSILON);
-		assertEquals(0.4, base.upwardKnockback(), EPSILON);
+		assertEquals(1.25, base.horizontalKnockback(), EPSILON);
+		assertEquals(0.15, base.upwardKnockback(), EPSILON);
 		assertEquals(30, base.staggerTicks());
 		assertEquals(0, base.staggerAmplifier());
 
 		QuakeEffect.Scaled adeptOutput = QuakeEffect.scaled(spells, adept, PVE);
 		assertEquals(6.0, adeptOutput.damage(), EPSILON, "default damage scaling stays flat");
-		assertEquals(4.5, adeptOutput.horizontalKnockback(), EPSILON, "3.0 * 1.5 control");
-		assertEquals(0.6, adeptOutput.upwardKnockback(), EPSILON, "0.4 * 1.5 control");
+		assertEquals(1.875, adeptOutput.horizontalKnockback(), EPSILON, "1.25 * 1.5 control");
+		assertEquals(0.225, adeptOutput.upwardKnockback(), EPSILON, "0.15 * 1.5 control");
 		assertEquals(45, adeptOutput.staggerTicks(), "30 * 1.5 control");
 
 		QuakeEffect.Scaled pvp = QuakeEffect.scaled(spells, adept, PVP);
 		assertEquals(3.0, pvp.damage(), EPSILON);
-		assertEquals(2.25, pvp.horizontalKnockback(), EPSILON);
-		assertEquals(0.3, pvp.upwardKnockback(), EPSILON);
+		assertEquals(0.9375, pvp.horizontalKnockback(), EPSILON);
+		assertEquals(0.1125, pvp.upwardKnockback(), EPSILON);
 		assertEquals(23, pvp.staggerTicks(), "rounded 22.5");
 
 		Blueprint focused = quake.withSizeLevel(2);
@@ -106,6 +106,26 @@ final class QuakeEffectTest {
 		assertEquals(2, infiniteUpgrade.amplifier());
 
 		assertFalse(QuakeEffect.mergeSlowness(0, -1, 0, 0).apply());
+	}
+
+	@Test
+	void weaknessMergeNeverWeakensOrShortensExistingEffect() {
+		QuakeEffect.WeaknessMerge fresh = QuakeEffect.mergeWeakness(0, 0, 60, 0);
+		assertTrue(fresh.apply());
+		assertEquals(60, fresh.durationTicks());
+		assertEquals(0, fresh.amplifier());
+
+		QuakeEffect.WeaknessMerge existingLonger = QuakeEffect.mergeWeakness(120, 1, 60, 0);
+		assertFalse(existingLonger.apply(), "existing stronger/longer Weakness is preserved");
+
+		QuakeEffect.WeaknessMerge extend = QuakeEffect.mergeWeakness(20, 0, 60, 0);
+		assertTrue(extend.apply());
+		assertEquals(60, extend.durationTicks());
+		assertEquals(0, extend.amplifier());
+
+		QuakeEffect.WeaknessMerge infinite = QuakeEffect.mergeWeakness(-1, 0, 60, 0);
+		assertFalse(infinite.apply(), "infinite existing Weakness is never shortened");
+		assertFalse(QuakeEffect.mergeWeakness(0, 0, 0, 0).apply());
 	}
 
 	@Test

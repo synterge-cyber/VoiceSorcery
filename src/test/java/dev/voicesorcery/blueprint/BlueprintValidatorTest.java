@@ -133,7 +133,7 @@ class BlueprintValidatorTest {
 		assertTrue(validator.validate(Blueprint.forged(WordRegistry.FLICK, WordRegistry.QUAKE)
 				.withMutation(MutationRegistry.AFTERSHOCK)).valid());
 		assertTrue(validator.validate(Blueprint.forged(WordRegistry.FLICK, WordRegistry.QUAKE)
-				.withMutation(MutationRegistry.FAULT_LINE)).valid());
+				.withMutation(MutationRegistry.CONCUSSION)).valid());
 
 		assertError(BlueprintError.INCOMPATIBLE_MODIFIER,
 				Blueprint.forged(WordRegistry.BEAM, WordRegistry.EMBER, List.of(WordRegistry.SPLIT), 0, 0));

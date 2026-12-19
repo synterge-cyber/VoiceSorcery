@@ -26,7 +26,7 @@ class SpokenNamesTest {
 	@Test
 	void acceptsNewV013GameVocabularyAndKeepsAliasesDistinct() {
 		String[] newWords = { "shock", "rend", "chain", "overload", "deep", "cut", "sunder",
-				"beam", "cone", "quake", "pierce", "detonate", "aftershock", "fault", "line" };
+				"beam", "cone", "quake", "pierce", "detonate", "aftershock", "concussion" };
 		java.util.Set<String> normalized = new java.util.HashSet<>();
 		for (String word : newWords) {
 			SpokenNames.Validation validation = SpokenNames.validate(word);
@@ -38,7 +38,7 @@ class SpokenNamesTest {
 		assertTrue(SpokenNames.validate("Rend Shock").valid());
 		assertTrue(SpokenNames.validate("Sunder Ward").valid());
 		assertTrue(SpokenNames.validate("Beam Quake").valid());
-		assertTrue(SpokenNames.validate("fault line").valid());
+		assertTrue(SpokenNames.validate("concussion quake").valid());
 		assertTrue(SpokenNames.validate("Detonate Cone").valid());
 		assertTrue(SpokenNames.validate("Pierce Aftershock").valid());
 		UUID page = UUID.randomUUID();

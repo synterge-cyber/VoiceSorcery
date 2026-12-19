@@ -79,14 +79,16 @@ final class ServerConfigMergeTest {
 		assertEquals(10.0, config.spells.flareConeHalfAngleBonusDegrees, EPSILON);
 		assertEquals(6.0, config.spells.quakeDamage, EPSILON);
 		assertEquals(2.0, config.spells.quakeBaseRadius, EPSILON);
-		assertEquals(3.0, config.spells.quakeKnockbackHorizontal, EPSILON);
-		assertEquals(0.4, config.spells.quakeKnockbackUpward, EPSILON);
+		assertEquals(1.25, config.spells.quakeKnockbackHorizontal, EPSILON);
+		assertEquals(0.15, config.spells.quakeKnockbackUpward, EPSILON);
 		assertEquals(30, config.spells.quakeStaggerTicks);
 		assertEquals(0, config.spells.quakeStaggerAmplifier);
 		assertEquals(20, config.spells.quakeAftershockDelayTicks);
 		assertEquals(0.6, config.spells.quakeAftershockPotency, EPSILON);
-		assertEquals(4.0, config.spells.quakeFaultLineLengths[0], EPSILON);
-		assertEquals(1.5, config.spells.quakeFaultLineWidth, EPSILON);
+		assertEquals(1.0, config.spells.quakeAftershockPullStrength, EPSILON);
+		assertEquals(4, config.spells.quakeAftershockPullTicks);
+		assertEquals(20, config.spells.quakeConcussionBonusStaggerTicks);
+		assertEquals(60, config.spells.quakeConcussionWeaknessTicks);
 		assertEquals(8.0, config.spells.maxAreaRadius, EPSILON);
 		assertEquals(6.0, config.spells.chainRange, EPSILON);
 		assertEquals(2, config.spells.chainMaxJumps);
@@ -131,7 +133,7 @@ final class ServerConfigMergeTest {
 		assertEquals(2, balance.mutationWeight(dev.voicesorcery.progression.MutationRegistry.DEEP_CUT));
 		assertEquals(1, balance.mutationWeight(dev.voicesorcery.progression.MutationRegistry.SUNDER));
 		assertEquals(2, balance.mutationWeight(dev.voicesorcery.progression.MutationRegistry.AFTERSHOCK));
-		assertEquals(1, balance.mutationWeight(dev.voicesorcery.progression.MutationRegistry.FAULT_LINE));
+		assertEquals(1, balance.mutationWeight(dev.voicesorcery.progression.MutationRegistry.CONCUSSION));
 	}
 
 	@Test
@@ -241,8 +243,10 @@ final class ServerConfigMergeTest {
 				    "quakeStaggerAmplifier": 9,
 				    "quakeAftershockDelayTicks": 0,
 				    "quakeAftershockPotency": 5.0,
-				    "quakeFaultLineLengths": [0.1, 99.0, 2.0],
-				    "quakeFaultLineWidth": 99.0,
+				    "quakeAftershockPullStrength": 99.0,
+				    "quakeAftershockPullTicks": 99,
+				    "quakeConcussionBonusStaggerTicks": 99,
+				    "quakeConcussionWeaknessTicks": 999,
 				    "maxAreaRadius": 99.0,
 				    "chainRange": 999.0,
 				    "chainMaxJumps": 99,
@@ -273,9 +277,10 @@ final class ServerConfigMergeTest {
 		assertEquals(4, config.spells.quakeStaggerAmplifier);
 		assertEquals(1, config.spells.quakeAftershockDelayTicks);
 		assertEquals(2.0, config.spells.quakeAftershockPotency, EPSILON);
-		org.junit.jupiter.api.Assertions.assertArrayEquals(new double[] { 1.0, 16.0, 2.0 },
-				config.spells.quakeFaultLineLengths);
-		assertEquals(4.0, config.spells.quakeFaultLineWidth, EPSILON);
+		assertEquals(3.0, config.spells.quakeAftershockPullStrength, EPSILON);
+		assertEquals(20, config.spells.quakeAftershockPullTicks);
+		assertEquals(60, config.spells.quakeConcussionBonusStaggerTicks);
+		assertEquals(200, config.spells.quakeConcussionWeaknessTicks);
 		assertEquals(16.0, config.spells.maxAreaRadius, EPSILON);
 		assertEquals(64.0, config.spells.chainRange, EPSILON);
 		assertEquals(4, config.spells.chainMaxJumps);

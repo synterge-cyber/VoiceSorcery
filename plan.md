@@ -1,6 +1,6 @@
 # VoiceSorcery v0.1.4 — Delivery and Modifiers Implementation Plan
 
-> **Status:** complete (2026-12-19) — verified, documented, committed and tagged `v0.1.4`; release artifact `build/libs/voicesorcery-0.1.4.jar`.
+> **Status:** complete (2026-12-19) — verified, documented, committed and tagged `v0.1.4`; release artifact `build/libs/voicesorcery-0.1.4.jar`. **Post-release revision (2026-12-19):** Quake knockback reduced to `1.25`/`0.15` so Gale/Gust remain the knockback specialists; Aftershock now performs an implosion pull before its delayed 60% pulse (`quakeAftershockPullStrength`/`quakeAftershockPullTicks`); Fault Line was replaced by **Concussion** (`voicesorcery:concussion`, extended stagger + Weakness). The original plan text below remains as the pre-revision record; see README, `docs/server-setup.md`, `docs/test-report.md`, and code for current behavior.
 > **Baseline:** live working tree at `gradle.properties` version `0.1.3`
 > (base commit `e716007` plus existing working-tree changes), Minecraft
 > `1.21.11`, Fabric Loader `0.20.1`, Fabric API `0.141.7+1.21.11`. Inspected

@@ -517,7 +517,7 @@ public final class Phase4SelfTest {
 			}
 			check("adept-restores-extra-page-active", accepted);
 
-			// v0.1.4 Quake mutation flow: both Aftershock and Fault Line are offered
+			// v0.1.4 Quake mutation flow: both Aftershock and Concussion are offered
 			// and choosing one evolves the page/signature/effective blueprint.
 			GrimoirePage quakePage = ProgressionService.debugCreatePage(caster,
 					Blueprint.forged(WordRegistry.BEAM, WordRegistry.QUAKE), false, false, "Quake Test");
@@ -525,24 +525,24 @@ public final class Phase4SelfTest {
 			TrialService.recordEvent(caster, quakePage.id(), quakePage.trials().get(1));
 			List<MutationService.Option> quakeOptions = MutationService.options(caster, quakePage);
 			MutationService.Option aftershockOption = null;
-			MutationService.Option faultLineOption = null;
+			MutationService.Option concussionOption = null;
 			for (MutationService.Option option : quakeOptions) {
 				if (MutationRegistry.AFTERSHOCK.equals(option.definition().id())) {
 					aftershockOption = option;
 				}
-				if (MutationRegistry.FAULT_LINE.equals(option.definition().id())) {
-					faultLineOption = option;
+				if (MutationRegistry.CONCUSSION.equals(option.definition().id())) {
+					concussionOption = option;
 				}
 			}
 			String quakeBeforeSignature = quakePage.signature();
 			MutationService.Result quakeMutated = MutationService.choose(
 					caster, quakePage.id(), MutationRegistry.AFTERSHOCK);
-			check("quake-mutation-offers-aftershock-and-fault-line-and-applies",
+			check("quake-mutation-offers-aftershock-and-concussion-and-applies",
 					quakeOptions.size() == 2
 							&& aftershockOption != null && aftershockOption.weight() == 8
 							&& aftershockOption.fitsCurrentWand()
-							&& faultLineOption != null && faultLineOption.weight() == 7
-							&& faultLineOption.fitsCurrentWand()
+							&& concussionOption != null && concussionOption.weight() == 7
+							&& concussionOption.fitsCurrentWand()
 							&& quakeMutated.success() && quakePage.rank() == 1
 							&& MutationRegistry.AFTERSHOCK.equals(quakePage.mutation())
 							&& MutationRegistry.AFTERSHOCK.equals(quakePage.effectiveBlueprint().mutation())

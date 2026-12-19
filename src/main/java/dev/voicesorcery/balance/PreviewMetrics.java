@@ -41,8 +41,7 @@ import net.minecraft.world.phys.Vec3;
  *   <li>{@code areaBlocks}: square-block footprint of the largest relevant
  *   shape: a sphere for area/Detonate/Quake bursts ({@code pi * r^2}), the
  *   forward cone sector ({@code halfAngleRadians * range^2}, including Flare's
- *   Cone bonus), or the Fault Line corridor ({@code 2 * halfWidth * length}).
- *   Single-target deliveries report zero.</li>
+ *   Cone bonus). Single-target deliveries report zero.</li>
  *   <li>{@code expectedTotalDamage}: nominal direct damage summed across those
  *   capped applications using the preview tier's {@link SpellPower#damage()}
  *   and the pure Effect damage formulas, including Pierce and Chain falloff,
@@ -177,10 +176,7 @@ public record PreviewMetrics(int maxTargets, double areaBlocks, double expectedT
 		}
 		if (WordRegistry.QUAKE.equals(effectId)) {
 			QuakePulse.Pulse pulse = QuakePulse.forBlueprint(canonical, config, Vec3.ZERO, new Vec3(0.0, 0.0, 1.0));
-			double pulseArea = pulse.shape() == QuakePulse.Shape.FAULT_LINE
-					? 2.0 * pulse.halfWidth() * pulse.length()
-					: Math.PI * pulse.radius() * pulse.radius();
-			largest = Math.max(largest, pulseArea);
+			largest = Math.max(largest, Math.PI * pulse.radius() * pulse.radius());
 		} else {
 			boolean hasFormBurst = WordRegistry.FLICK.equals(formId)
 					|| WordRegistry.BEAM.equals(formId)

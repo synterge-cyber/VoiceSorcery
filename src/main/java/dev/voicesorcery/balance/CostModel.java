@@ -212,8 +212,9 @@ public final class CostModel {
 					+ " (Deep Cut strengthens bleed, Sunder breaks armor)";
 		}
 		if (effectId.equals(WordRegistry.QUAKE)) {
-			return "Quake physical area impact with heavy knockback and stagger"
-					+ " (Aftershock adds a delayed pulse, Fault Line focuses the pulse into a line)";
+			return "Quake physical area impact with knockback and stagger"
+					+ " (Aftershock implodes at the impact point then erupts in a delayed pulse,"
+					+ " Concussion extends stagger and weakens targets)";
 		}
 		return capitalize(displayName(effectId));
 	}
@@ -250,10 +251,10 @@ public final class CostModel {
 			return "Sunder breaks 25% of armor for 6 seconds";
 		}
 		if (mutationId.equals(MutationRegistry.AFTERSHOCK)) {
-			return "Aftershock leaves a delayed second Quake pulse at 60% potency";
+			return "Aftershock implodes targets toward the impact point, then erupts in a delayed second Quake pulse at 60% potency";
 		}
-		if (mutationId.equals(MutationRegistry.FAULT_LINE)) {
-			return "Fault Line directs the Quake pulse along a bounded line";
+		if (mutationId.equals(MutationRegistry.CONCUSSION)) {
+			return "Concussion extends Quake stagger and applies Weakness";
 		}
 		return capitalize(displayName(mutationId));
 	}

@@ -156,7 +156,7 @@ final class PreviewMetricsTest {
 	}
 
 	@Test
-	void quakePulseAftershockAndFaultLineMetricsFollowRuntimeShapeCaps() {
+	void quakePulseAftershockAndConcussionMetricsFollowRuntimeCaps() {
 		PreviewMetrics blinkQuake = metrics(Blueprint.forged(WordRegistry.BLINK, WordRegistry.QUAKE));
 		assertEquals(8, blinkQuake.maxTargets(), "Blink Quake pulse replaces the arrival burst");
 		assertEquals(PI * 4.0, blinkQuake.areaBlocks(), EPSILON);
@@ -172,16 +172,17 @@ final class PreviewMetricsTest {
 		assertEquals(1 + 8 + 8, flickQuakeAftershock.maxTargets());
 		assertEquals(6.0 + 48.0 + 28.8, flickQuakeAftershock.expectedTotalDamage(), 1.0E-6);
 
-		PreviewMetrics faultLine = metrics(Blueprint.forged(WordRegistry.FLICK, WordRegistry.QUAKE)
-				.withMutation(MutationRegistry.FAULT_LINE));
-		assertEquals(1 + 8, faultLine.maxTargets());
-		assertEquals(2.0 * 0.75 * 4.0, faultLine.areaBlocks(), EPSILON,
-				"Fault Line corridor is 2 * halfWidth * length");
-		assertEquals(6.0 + 48.0, faultLine.expectedTotalDamage(), EPSILON);
+		PreviewMetrics concussion = metrics(Blueprint.forged(WordRegistry.FLICK, WordRegistry.QUAKE)
+				.withMutation(MutationRegistry.CONCUSSION));
+		assertEquals(1 + 8, concussion.maxTargets());
+		assertEquals(PI * 4.0, concussion.areaBlocks(), EPSILON,
+				"Concussion keeps the sphere pulse shape");
+		assertEquals(6.0 + 48.0, concussion.expectedTotalDamage(), EPSILON);
 
-		PreviewMetrics faultLineDetonate = metrics(Blueprint.forged(WordRegistry.FLICK, WordRegistry.QUAKE,
-				List.of(WordRegistry.DETONATE), 0, 0).withMutation(MutationRegistry.FAULT_LINE));
-		assertEquals(2.0 * 1.75 * 4.0, faultLineDetonate.areaBlocks(), EPSILON);
+		PreviewMetrics concussionDetonate = metrics(Blueprint.forged(WordRegistry.FLICK, WordRegistry.QUAKE,
+				List.of(WordRegistry.DETONATE), 0, 0).withMutation(MutationRegistry.CONCUSSION));
+		assertEquals(PI * 9.0, concussionDetonate.areaBlocks(), EPSILON,
+				"Concussion keeps Detonate's additive radius");
 
 		PreviewMetrics coneQuake = metrics(Blueprint.forged(WordRegistry.CONE, WordRegistry.QUAKE));
 		assertEquals(6 + 8, coneQuake.maxTargets());

@@ -4,69 +4,41 @@ import java.util.Objects;
 
 import dev.voicesorcery.blueprint.Blueprint;
 import dev.voicesorcery.config.ServerConfig;
-import dev.voicesorcery.progression.MutationRegistry;
 import dev.voicesorcery.spell.EffectApplier;
 import dev.voicesorcery.spell.SpellContext;
-import dev.voicesorcery.word.WordRegistry;
 
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * Pure Quake pulse shape and containment. Default shape is a sphere centered
- * at the Form's impact point with radius from the shared area-radius formula;
- * the Fault Line mutation switches to a directed corridor using the configured
- * line length and width.
+ * Pure Quake pulse sphere centered at the Form's impact point with radius from
+ * the shared area-radius formula. Every Quake mutation keeps this sphere
+ * shape; Aftershock adds an implosion phase before its delayed pulse and
+ * Concussion changes the stagger/Weakness outcome instead of the geometry.
  */
 public final class QuakePulse {
 	private static final Vec3 FALLBACK_DIRECTION = new Vec3(0.0, 0.0, 1.0);
 	private static final double EPSILON = 1.0E-9;
 
-	public enum Shape {
-		SPHERE,
-		FAULT_LINE
-	}
-
 	public record Pulse(
-			Shape shape,
 			Vec3 center,
 			Vec3 direction,
-			double radius,
-			double length,
-			double halfWidth
+			double radius
 	) {
 		public Pulse {
-			Objects.requireNonNull(shape, "shape");
 			Objects.requireNonNull(center, "center");
 			direction = normalize(direction);
 			radius = sanitize(radius);
-			length = sanitize(length);
-			halfWidth = sanitize(halfWidth);
-		}
-
-		public FaultLineGeometry.Corridor corridor() {
-			return FaultLineGeometry.corridorFromHalfWidth(center, direction, length, halfWidth);
 		}
 
 		public AABB queryBox() {
-			if (shape == Shape.FAULT_LINE) {
-				return corridor().queryBox(2.0);
-			}
 			return new AABB(center, center).inflate(radius + 2.0);
 		}
 
 		public boolean contains(Vec3 targetCenter, double targetWidth, @Nullable AABB targetBox) {
 			if (targetCenter == null) {
 				return false;
-			}
-			if (shape == Shape.FAULT_LINE) {
-				if (targetBox != null) {
-					return corridor().intersects(targetBox);
-				}
-				double reach = halfWidth + Math.max(0.0, targetWidth) * 0.5;
-				return FaultLineGeometry.pointToSegmentDistanceSquared(targetCenter, center, corridor().end())
-						<= reach * reach + EPSILON;
 			}
 			if (radius <= 0.0) {
 				return false;
@@ -82,9 +54,6 @@ public final class QuakePulse {
 		public boolean contains(AABB targetBox) {
 			if (targetBox == null) {
 				return false;
-			}
-			if (shape == Shape.FAULT_LINE) {
-				return corridor().intersects(targetBox);
 			}
 			Vec3 boxCenter = targetBox.getCenter();
 			double width = Math.max(targetBox.getXsize(), targetBox.getZsize());
@@ -105,21 +74,7 @@ public final class QuakePulse {
 		Objects.requireNonNull(center, "center");
 		Vec3 dir = normalize(direction);
 		double radius = EffectApplier.areaRadius(blueprint, config);
-		boolean hasDetonate = blueprint.modifiers().contains(WordRegistry.DETONATE);
-		if (MutationRegistry.FAULT_LINE.equals(blueprint.mutation())) {
-			int index = Math.max(0, Math.min(config.spells.quakeFaultLineLengths.length - 1, blueprint.sizeLevel()));
-			double length = config.spells.quakeFaultLineLengths[index];
-			double halfWidth = config.spells.quakeFaultLineWidth * 0.5;
-			if (hasDetonate) {
-				halfWidth += config.spells.detonateBonusRadius;
-			}
-			return new Pulse(Shape.FAULT_LINE, center, dir, radius, length, halfWidth);
-		}
-		return new Pulse(Shape.SPHERE, center, dir, radius, 0.0, 0.0);
-	}
-
-	public static boolean isFaultLine(Blueprint blueprint) {
-		return blueprint != null && MutationRegistry.FAULT_LINE.equals(blueprint.mutation());
+		return new Pulse(center, dir, radius);
 	}
 
 	private static Vec3 normalize(@Nullable Vec3 direction) {

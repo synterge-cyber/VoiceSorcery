@@ -226,14 +226,16 @@ public final class ServerConfig {
 		public double flareConeHalfAngleBonusDegrees = 10.0;
 		public double quakeDamage = 6.0;
 		public double quakeBaseRadius = 2.0;
-		public double quakeKnockbackHorizontal = 3.0;
-		public double quakeKnockbackUpward = 0.4;
+		public double quakeKnockbackHorizontal = 1.25;
+		public double quakeKnockbackUpward = 0.15;
 		public int quakeStaggerTicks = 30;
 		public int quakeStaggerAmplifier = 0;
 		public int quakeAftershockDelayTicks = 20;
 		public double quakeAftershockPotency = 0.6;
-		public double[] quakeFaultLineLengths = { 4.0, 6.0, 8.0 };
-		public double quakeFaultLineWidth = 1.5;
+		public double quakeAftershockPullStrength = 1.0;
+		public int quakeAftershockPullTicks = 4;
+		public int quakeConcussionBonusStaggerTicks = 20;
+		public int quakeConcussionWeaknessTicks = 60;
 		public double maxAreaRadius = 8.0;
 		public double chainRange = 6.0;
 		public int chainMaxJumps = 2;
@@ -450,8 +452,6 @@ public final class ServerConfig {
 				"spells.coneRanges", 1, 32);
 		spells.coneHalfAnglesDegrees = validateDoubleArray(spells.coneHalfAnglesDegrees,
 				spellDefaults.coneHalfAnglesDegrees, "spells.coneHalfAnglesDegrees", 5.0, 80.0);
-		spells.quakeFaultLineLengths = validateDoubleArray(spells.quakeFaultLineLengths,
-				spellDefaults.quakeFaultLineLengths, "spells.quakeFaultLineLengths", 1.0, 16.0);
 		spells.flickSpeed = clamp(spells.flickSpeed, 0.05, 5.0, "spells.flickSpeed");
 		spells.flickLifetimeTicks = clamp(spells.flickLifetimeTicks, 1, 400, "spells.flickLifetimeTicks");
 		spells.wardDurationTicks = clamp(spells.wardDurationTicks, 1, 1200, "spells.wardDurationTicks");
@@ -522,8 +522,14 @@ public final class ServerConfig {
 				"spells.quakeAftershockDelayTicks");
 		spells.quakeAftershockPotency = clamp(spells.quakeAftershockPotency, 0.0, 2.0,
 				"spells.quakeAftershockPotency");
-		spells.quakeFaultLineWidth = clamp(spells.quakeFaultLineWidth, 0.5, 4.0,
-				"spells.quakeFaultLineWidth");
+		spells.quakeAftershockPullStrength = clamp(spells.quakeAftershockPullStrength, 0.0, 3.0,
+				"spells.quakeAftershockPullStrength");
+		spells.quakeAftershockPullTicks = clamp(spells.quakeAftershockPullTicks, 1, 20,
+				"spells.quakeAftershockPullTicks");
+		spells.quakeConcussionBonusStaggerTicks = clamp(spells.quakeConcussionBonusStaggerTicks, 0, 60,
+				"spells.quakeConcussionBonusStaggerTicks");
+		spells.quakeConcussionWeaknessTicks = clamp(spells.quakeConcussionWeaknessTicks, 0, 200,
+				"spells.quakeConcussionWeaknessTicks");
 		spells.maxAreaRadius = clamp(spells.maxAreaRadius, 1.0, HARD_MAX_AREA_RADIUS_CAP,
 				"spells.maxAreaRadius");
 		spells.chainRange = clamp(spells.chainRange, 0.0, 64.0, "spells.chainRange");

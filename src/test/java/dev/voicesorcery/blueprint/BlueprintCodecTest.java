@@ -76,7 +76,7 @@ class BlueprintCodecTest {
 				Blueprint.forged(WordRegistry.FLICK, WordRegistry.QUAKE, List.of(), 0, 0)
 						.withMutation(MutationRegistry.AFTERSHOCK),
 				Blueprint.forged(WordRegistry.BEAM, WordRegistry.QUAKE, List.of(), 1, 2)
-						.withMutation(MutationRegistry.FAULT_LINE),
+						.withMutation(MutationRegistry.CONCUSSION),
 				Blueprint.forged(WordRegistry.FLICK, WordRegistry.EMBER,
 						List.of(WordRegistry.DETONATE, WordRegistry.CHAIN), 0, 0),
 				Blueprint.forged(WordRegistry.BEAM, WordRegistry.SHOCK,

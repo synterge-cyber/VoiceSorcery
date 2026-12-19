@@ -245,10 +245,12 @@ final class EffectScalingTest {
 		var focused = dev.voicesorcery.spell.effects.QuakeEffect.scaled(spells, adept, PVE);
 		assertEquals(6.0, base.damage(), EPSILON);
 		assertEquals(6.0, focused.damage(), EPSILON);
-		assertEquals(3.0, base.horizontalKnockback(), EPSILON);
-		assertEquals(4.5, focused.horizontalKnockback(), EPSILON);
+		assertEquals(1.25, base.horizontalKnockback(), EPSILON);
+		assertEquals(1.875, focused.horizontalKnockback(), EPSILON);
 		assertEquals(30, base.staggerTicks());
 		assertEquals(45, focused.staggerTicks());
+		assertTrue(config.spells.galeHorizontal > config.spells.quakeKnockbackHorizontal,
+				"Gale remains the dedicated knockback Effect");
 	}
 
 	@Test
