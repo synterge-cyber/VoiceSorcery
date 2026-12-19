@@ -109,6 +109,13 @@ public final class GuideTab extends TableTab {
 						? (keyboard ? "voicesorcery.table.guide.step4.keyboard"
 								: "voicesorcery.table.guide.step4.voice")
 						: "voicesorcery.table.guide.step4.pending")));
+		boolean advancedUnlocked = "adept".equals(sync.wandTier()) || "masters".equals(sync.wandTier());
+		Status step5 = advancedUnlocked ? Status.READY : Status.PENDING;
+		content.addChild(stepCard(font, innerWidth, 5, step5,
+				Component.translatable("voicesorcery.table.guide.step5.title"),
+				Component.translatable(step5 == Status.READY
+						? "voicesorcery.table.guide.step5.ready"
+						: "voicesorcery.table.guide.step5.pending")));
 
 		scrollArea = new TableScrollArea(Minecraft.getInstance(), content, contentWidth, contentHeight);
 		topLevelWidgets.add(scrollArea.container());

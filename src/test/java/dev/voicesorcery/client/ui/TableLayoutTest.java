@@ -181,4 +181,38 @@ class TableLayoutTest {
 		assertTrue(TableDebugFixtures.syntheticWords(WordCategory.EFFECT).size() >= 12);
 		assertTrue(TableDebugFixtures.syntheticWords(WordCategory.MODIFIER).size() >= 12);
 	}
+
+	@Test
+	void sevenTabShellAndAdvancedForgeFitEveryLogicalSize() {
+		assertEquals(7, TableLayout.TAB_COUNT);
+		for (int[] size : SIZES) {
+			for (boolean notice : new boolean[]{false, true}) {
+				TableLayout.Shell shell = TableLayout.shell(size[0], size[1], notice, false);
+				TableLayout.Rect content = shell.content();
+				assertFalse(content.intersects(shell.footer()));
+				assertFalse(content.intersects(shell.tabBar()));
+				TableLayout.AdvancedPlan shortPlan = TableLayout.advanced(content.width(), content.height(),
+						2, 1, 4, 0);
+				assertEquals(TableLayout.scrollContentWidth(content.width()), shortPlan.card().width());
+				assertEquals(0, shortPlan.viewport().x());
+				assertEquals(0, shortPlan.viewport().y());
+				assertEquals(content.width(), shortPlan.viewport().width());
+				assertTrue(shortPlan.card().width() <= content.width());
+				assertTrue(shortPlan.estimatedHeight() > 0);
+				assertEquals(1, shortPlan.nodeRows());
+				assertEquals(4, shortPlan.paramRows());
+				assertEquals(0, shortPlan.errorRows());
+
+				TableLayout.AdvancedPlan longPlan = TableLayout.advanced(content.width(), content.height(),
+						11, 20, 12, 48);
+				assertTrue(longPlan.templateRows() > 0);
+				assertEquals(20, longPlan.nodeRows());
+				assertEquals(240, longPlan.paramRows());
+				assertEquals(32, longPlan.errorRows(), "error rows are bounded");
+				assertTrue(longPlan.scrolls(), "long node/error lists scroll at " + size[0] + "x" + size[1]);
+				assertEquals(TableLayout.scrollContentWidth(content.width()), longPlan.card().width());
+				assertTrue(longPlan.estimatedHeight() > content.height() || content.height() >= 900);
+			}
+		}
+	}
 }

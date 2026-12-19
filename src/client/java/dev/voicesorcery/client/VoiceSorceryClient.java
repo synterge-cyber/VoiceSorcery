@@ -106,7 +106,12 @@ public class VoiceSorceryClient implements ClientModInitializer {
 			});
 		});
 		ClientPlayNetworking.registerGlobalReceiver(AdvancedForgePreviewS2C.TYPE, (payload, context) ->
-				context.client().execute(() -> TableClientState.accept(payload)));
+				context.client().execute(() -> {
+					TableClientState.accept(payload);
+					if (context.client().screen instanceof ArcaneTableScreen tableScreen) {
+						tableScreen.onAdvancedPreview(payload);
+					}
+				}));
 		ClientPlayNetworking.registerGlobalReceiver(SpellFeedbackS2C.TYPE, (payload, context) ->
 				context.client().execute(() -> ParticleTrails.showFeedback(payload)));
 		ClientPlayNetworking.registerGlobalReceiver(VoiceResultS2C.TYPE, (payload, context) ->

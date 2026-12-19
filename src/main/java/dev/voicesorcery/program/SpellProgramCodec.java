@@ -56,6 +56,33 @@ public final class SpellProgramCodec {
 		return encodeCanonicalDocument(ProgramCanonicalizer.canonicalize(program));
 	}
 
+	/**
+	 * Encodes a program with its local node IDs and input order intact for
+	 * client draft previews. Strict canonical bytes/signatures must still use
+	 * {@link #encodeCanonical(SpellProgram)}.
+	 */
+	public static String encodeRaw(SpellProgram program) {
+		Objects.requireNonNull(program, "program");
+		Set<String> ids = new HashSet<>();
+		for (ProgramNode node : program.nodes()) {
+			if (node == null) {
+				throw new IllegalArgumentException("Null node in program");
+			}
+			if (!ids.add(node.id())) {
+				throw new IllegalArgumentException("Duplicate node id: " + node.id());
+			}
+		}
+		if (!ids.contains(program.entryId())) {
+			throw new IllegalArgumentException("Entry references unknown node: " + program.entryId());
+		}
+		for (ProgramEdge edge : program.edges()) {
+			if (!ids.contains(edge.from()) || !ids.contains(edge.to())) {
+				throw new IllegalArgumentException("Edge references unknown node: " + edge.from() + " -> " + edge.to());
+			}
+		}
+		return encodeCanonicalDocument(program);
+	}
+
 	private static String encodeCanonicalDocument(SpellProgram canonical) {
 		JsonObject root = new JsonObject();
 		root.addProperty("schema", SpellProgram.CURRENT_SCHEMA);

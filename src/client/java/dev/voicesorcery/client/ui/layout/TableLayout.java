@@ -57,6 +57,20 @@ public final class TableLayout {
 	public record GridPlan(int columns, int rows, int cellWidth, int totalHeight) {
 	}
 
+	public record AdvancedPlan(
+			Rect viewport,
+			Rect card,
+			int templateRows,
+			int nodeRows,
+			int paramRows,
+			int errorRows,
+			int estimatedHeight,
+			boolean scrolls
+	) {
+	}
+
+	public static final int TAB_COUNT = 7;
+
 	private TableLayout() {
 	}
 
@@ -173,5 +187,36 @@ public final class TableLayout {
 	/** Width available to content widgets inside a ScrollableLayout viewport. */
 	public static int scrollContentWidth(int viewportWidth) {
 		return Math.max(0, viewportWidth - TableStyle.SCROLL_RESERVE);
+	}
+
+	/**
+	 * Pure layout estimate for the Advanced Forge tab at a content viewport.
+	 * The real tab uses measured widgets in one TableScrollArea; this plan
+	 * pins card width, template grid wrapping, and long node/param/error list
+	 * overflow behavior across logical sizes without a client runtime.
+	 */
+	public static AdvancedPlan advanced(int contentWidth, int contentHeight, int templateCount,
+			int nodeCount, int paramRowsPerNode, int errorCount) {
+		int cw = Math.max(0, contentWidth);
+		int ch = Math.max(0, contentHeight);
+		Rect viewport = new Rect(0, 0, cw, ch);
+		int cardWidth = scrollContentWidth(cw);
+		int innerWidth = Math.max(0, cardWidth - 2 * TableStyle.CARD_PAD);
+		GridPlan templates = grid(innerWidth, 116, Math.max(0, templateCount), TableStyle.GAP);
+		int nodes = Math.max(0, nodeCount);
+		int paramsPerNode = Math.max(0, paramRowsPerNode);
+		int paramRows = nodes * paramsPerNode;
+		int errorRows = Math.min(32, Math.max(0, errorCount));
+		int nodeHeight = 34 + paramsPerNode * (TableStyle.BUTTON_HEIGHT + 2) + TableStyle.BUTTON_HEIGHT + 8;
+		int estimated = 24
+				+ templates.totalHeight()
+				+ 48
+				+ 72
+				+ nodes * nodeHeight
+				+ 120
+				+ errorRows * TableStyle.LINE_HEIGHT;
+		Rect card = new Rect(0, 0, cardWidth, estimated);
+		return new AdvancedPlan(viewport, card, templates.rows(), nodes, paramRows, errorRows,
+				estimated, estimated > ch);
 	}
 }

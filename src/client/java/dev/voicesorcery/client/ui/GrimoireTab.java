@@ -118,6 +118,22 @@ public final class GrimoireTab extends TableTab {
 				cooldown, UiKit.seconds(cooldown));
 		body.wrapped(stats, UiKit.COLOR_MUTED);
 		body.wrapped(Component.literal(page.effectSummary()), UiKit.COLOR_INFO);
+		if (page.graph()) {
+			body.wrapped(Component.translatable("voicesorcery.table.grimoire.graph_line",
+					page.rulesVersion(), page.requiredTier().isBlank() ? "-" : page.requiredTier()),
+					UiKit.COLOR_INFO);
+			body.wrapped(Component.translatable("voicesorcery.table.grimoire.graph_budget",
+					page.complexityUsed(), page.complexityLimit(), page.powerUsed(), page.powerLimit()),
+					page.budgetWithin() ? UiKit.COLOR_MUTED : UiKit.COLOR_WARNING);
+			if (page.rulesVersion() == 0) {
+				body.wrapped(Component.translatable("voicesorcery.table.grimoire.legacy_graph"),
+						UiKit.COLOR_WARNING);
+			}
+			if (!page.shareCode().isEmpty()) {
+				body.wrapped(Component.literal(UiKit.fit(font, page.shareCode(), bodyWidth)),
+						UiKit.COLOR_MUTED);
+			}
+		}
 
 		int done = page.completedTrials().size();
 		Component trialHeader = Component.translatable("voicesorcery.table.grimoire.trials_header", done,
@@ -174,7 +190,14 @@ public final class GrimoireTab extends TableTab {
 		}).bounds(0, 0, actionWidth, TableStyle.BUTTON_HEIGHT).build();
 		actions.add(delete);
 
-		boolean showOptions = page.mutation().isEmpty() && !page.mutationOptions().isEmpty() && page.rank() == 0;
+		if (page.graph() && !page.shareCode().isEmpty()) {
+			Button copyCode = Button.builder(Component.translatable("voicesorcery.table.grimoire.copy_code"), button ->
+					Minecraft.getInstance().keyboardHandler.setClipboard(page.shareCode()))
+					.bounds(0, 0, actionWidth, TableStyle.BUTTON_HEIGHT).build();
+			actions.add(copyCode);
+		}
+		boolean showOptions = !page.graph() && page.mutation().isEmpty() && !page.mutationOptions().isEmpty()
+				&& page.rank() == 0;
 		if (!page.mutation().isEmpty()) {
 			Component mutationLine = Component.translatable("voicesorcery.table.grimoire.mutation_line",
 					UiKit.mutationName(page.mutation()), UiKit.mutationDescription(page.mutation()));

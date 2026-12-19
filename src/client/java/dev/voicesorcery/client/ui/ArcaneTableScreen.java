@@ -12,6 +12,9 @@ import dev.voicesorcery.client.ui.widgets.ConfirmationDialog;
 import dev.voicesorcery.client.ui.widgets.TableCardWidget;
 import dev.voicesorcery.client.ui.widgets.TableTextWidget;
 import dev.voicesorcery.client.ui.widgets.UiKit;
+import dev.voicesorcery.network.AdvancedForgeConfirmC2S;
+import dev.voicesorcery.network.AdvancedForgeDraftC2S;
+import dev.voicesorcery.network.AdvancedForgePreviewS2C;
 import dev.voicesorcery.network.ForgeConfirmC2S;
 import dev.voicesorcery.network.ForgeDraftC2S;
 import dev.voicesorcery.network.ForgePreviewS2C;
@@ -60,7 +63,8 @@ public final class ArcaneTableScreen extends Screen {
 		GRIMOIRE("voicesorcery.table.tab.grimoire"),
 		RESEARCH("voicesorcery.table.tab.research"),
 		UPGRADE("voicesorcery.table.tab.upgrade"),
-		GUIDE("voicesorcery.table.tab.guide");
+		GUIDE("voicesorcery.table.tab.guide"),
+		ADVANCED("voicesorcery.table.tab.advanced");
 
 		final String titleKey;
 
@@ -80,6 +84,7 @@ public final class ArcaneTableScreen extends Screen {
 	private final ResearchTab researchTab;
 	private final UpgradeTab upgradeTab;
 	private final GuideTab guideTab;
+	private final AdvancedForgeTab advancedForgeTab;
 	private @Nullable ConfirmationDialog dialog;
 	private int dialogLeft;
 	private int dialogTop;
@@ -105,6 +110,7 @@ public final class ArcaneTableScreen extends Screen {
 		this.researchTab = new ResearchTab(this);
 		this.upgradeTab = new UpgradeTab(this);
 		this.guideTab = new GuideTab(this);
+		this.advancedForgeTab = new AdvancedForgeTab(this);
 		TableSyncS2C resolved = initialSync != null ? initialSync : TableClientState.sync();
 		setSyncInternal(resolved);
 	}
@@ -117,6 +123,7 @@ public final class ArcaneTableScreen extends Screen {
 		researchTab.onSync();
 		upgradeTab.onSync();
 		guideTab.onSync();
+		advancedForgeTab.onSync();
 	}
 
 	@Override
@@ -250,11 +257,11 @@ public final class ArcaneTableScreen extends Screen {
 				.bounds(0, 0, closeWidth, TableStyle.BUTTON_HEIGHT).build();
 		if (hasInscribe) {
 			inscribeButton = Button.builder(Component.translatable("voicesorcery.table.forge.inscribe"),
-					button -> forgeTab.inscribe())
+					button -> activeTabObject().inscribe())
 					.bounds(0, 0, inscribeWidth, TableStyle.BUTTON_HEIGHT).build();
-			boolean show = activeTab == Tab.FORGE;
+			boolean show = activeTab == Tab.FORGE || activeTab == Tab.ADVANCED;
 			inscribeButton.visible = show;
-			inscribeButton.active = show && forgeTab.canInscribe();
+			inscribeButton.active = show && activeTabObject().canInscribe();
 		} else {
 			inscribeButton = null;
 		}
@@ -288,9 +295,10 @@ public final class ArcaneTableScreen extends Screen {
 			footerSummaryWidget.setColor(line.color());
 		}
 		if (inscribeButton != null) {
-			boolean show = activeTab == Tab.FORGE && sync != null && !sync.blocked();
+			boolean show = (activeTab == Tab.FORGE || activeTab == Tab.ADVANCED)
+					&& sync != null && !sync.blocked();
 			inscribeButton.visible = show;
-			inscribeButton.active = show && forgeTab.canInscribe();
+			inscribeButton.active = show && activeTabObject().canInscribe();
 		}
 	}
 
@@ -324,7 +332,7 @@ public final class ArcaneTableScreen extends Screen {
 	}
 
 	private TableTab[] tabObjects() {
-		return new TableTab[]{forgeTab, codexTab, grimoireTab, researchTab, upgradeTab, guideTab};
+		return new TableTab[]{forgeTab, codexTab, grimoireTab, researchTab, upgradeTab, guideTab, advancedForgeTab};
 	}
 
 	private TableTab tabObject(Tab tab) {
@@ -335,6 +343,7 @@ public final class ArcaneTableScreen extends Screen {
 			case RESEARCH -> researchTab;
 			case UPGRADE -> upgradeTab;
 			case GUIDE -> guideTab;
+			case ADVANCED -> advancedForgeTab;
 		};
 	}
 
@@ -404,6 +413,7 @@ public final class ArcaneTableScreen extends Screen {
 			if (pageId != null) {
 				dialog = null;
 				forgeTab.clearDraft();
+				advancedForgeTab.clearDraft();
 				setSyncInternal(payload);
 				openRecordPage(pageId, payload.result().pageName());
 				return;
@@ -433,11 +443,32 @@ public final class ArcaneTableScreen extends Screen {
 		}
 	}
 
+	public void onAdvancedPreview(AdvancedForgePreviewS2C payload) {
+		if (payload == null) {
+			return;
+		}
+		advancedForgeTab.onAdvancedPreview(payload);
+	}
+
+	void onAdvancedPreviewChanged() {
+		if (activeTab == Tab.ADVANCED) {
+			updateChromeState();
+		}
+	}
+
 	public void sendForgeDraft(ForgeDraftC2S payload) {
 		send(payload);
 	}
 
 	public void sendForgeConfirm(ForgeConfirmC2S payload) {
+		send(payload);
+	}
+
+	public void sendAdvancedForgeDraft(AdvancedForgeDraftC2S payload) {
+		send(payload);
+	}
+
+	public void sendAdvancedForgeConfirm(AdvancedForgeConfirmC2S payload) {
 		send(payload);
 	}
 
@@ -495,7 +526,7 @@ public final class ArcaneTableScreen extends Screen {
 		}
 		if (!isTextInputFocused()) {
 			int key = event.key();
-			if (key >= InputConstants.KEY_1 && key <= InputConstants.KEY_6) {
+			if (key >= InputConstants.KEY_1 && key <= InputConstants.KEY_7) {
 				Tab[] values = Tab.values();
 				Tab next = values[key - InputConstants.KEY_1];
 				if (next != activeTab) {

@@ -48,6 +48,13 @@ abstract class TableTab implements Tab {
 	void onPreview(ForgePreviewS2C payload) {
 	}
 
+	boolean canInscribe() {
+		return false;
+	}
+
+	void inscribe() {
+	}
+
 	List<AbstractWidget> footerActions() {
 		return List.of();
 	}

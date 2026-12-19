@@ -571,10 +571,12 @@ public final class ForgeTab extends TableTab {
 		screen.onForgePreviewChanged();
 	}
 
+	@Override
 	boolean canInscribe() {
 		return preview != null && preview.canInscribe();
 	}
 
+	@Override
 	void inscribe() {
 		if (preview != null && preview.canInscribe()) {
 			screen.sendForgeConfirm(new ForgeConfirmC2S(ForgeConfirmC2S.Mode.FORGE, buildDraft(), "", draftName));

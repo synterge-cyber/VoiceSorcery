@@ -59,6 +59,17 @@ public final class TableDebugFixtures {
 		};
 	}
 
+	/** Debug-only Advanced Forge template/page fixtures for layout tests. */
+	public static List<dev.voicesorcery.program.SpellcraftTemplates.Template> advancedTemplates() {
+		return dev.voicesorcery.program.SpellcraftTemplates.all();
+	}
+
+	public static List<dev.voicesorcery.program.SpellProgram> advancedPrograms() {
+		return dev.voicesorcery.program.SpellcraftTemplates.all().stream()
+				.map(dev.voicesorcery.program.SpellcraftTemplates.Template::build)
+				.toList();
+	}
+
 	private static Identifier id(String path) {
 		return Identifier.fromNamespaceAndPath("voicesorcery", path);
 	}

@@ -1,5 +1,6 @@
 package dev.voicesorcery.client.ui;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import dev.voicesorcery.client.ui.layout.TableLayout;
@@ -88,8 +89,12 @@ public final class CodexTab extends TableTab {
 				? Component.translatableWithFallback("voicesorcery.table.codex.graph", "Graph spell")
 				: UiKit.blueprintTitle(entry.blueprint());
 		body.wrapped(entryTitle, UiKit.COLOR_ACCENT);
+		if (entry.graph()) {
+			body.wrapped(Component.translatable("voicesorcery.table.codex.graph_version",
+					entry.rulesVersion()), UiKit.COLOR_INFO);
+		}
 		if (!entry.shareCode().isEmpty()) {
-			body.wrapped(Component.literal(entry.shareCode()), UiKit.COLOR_MUTED);
+			body.wrapped(Component.literal(UiKit.fit(font, entry.shareCode(), bodyWidth)), UiKit.COLOR_MUTED);
 		}
 		Component stats = Component.translatable("voicesorcery.table.card.stats",
 				entry.weight(), entry.castAetherCost(), entry.channelTicks(), UiKit.seconds(entry.channelTicks()),
@@ -146,7 +151,15 @@ public final class CodexTab extends TableTab {
 		}).bounds(0, 0, actionWidth, TableStyle.BUTTON_HEIGHT).build();
 		forget.active = entry.forgetAllowed();
 
-		List<AbstractWidget> actions = List.of(reinscribe, forget);
+		List<AbstractWidget> actions = new ArrayList<>();
+		actions.add(reinscribe);
+		actions.add(forget);
+		if (entry.graph() && !entry.shareCode().isEmpty()) {
+			Button copyCode = Button.builder(Component.translatable("voicesorcery.table.codex.copy_code"), button ->
+					Minecraft.getInstance().keyboardHandler.setClipboard(entry.shareCode()))
+					.bounds(0, 0, actionWidth, TableStyle.BUTTON_HEIGHT).build();
+			actions.add(copyCode);
+		}
 		int actionHeight = TableCardRow.actionColumnHeight(actions);
 		int height = Math.max(body.height(), actionHeight) + 2 * TableStyle.CARD_PAD;
 		return TableCardRow.create(0, 0, rowWidth, height, actionWidth,

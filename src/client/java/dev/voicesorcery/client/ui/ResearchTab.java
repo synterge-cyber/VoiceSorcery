@@ -7,6 +7,7 @@ import dev.voicesorcery.client.ui.layout.TableStyle;
 import dev.voicesorcery.client.ui.widgets.TableCardRow;
 import dev.voicesorcery.client.ui.widgets.TableScrollArea;
 import dev.voicesorcery.client.ui.widgets.TableTextBlock;
+import dev.voicesorcery.client.ui.widgets.TableTextWidget;
 import dev.voicesorcery.client.ui.widgets.UiKit;
 import dev.voicesorcery.network.ResearchC2S;
 import dev.voicesorcery.network.TableSyncS2C;
@@ -59,6 +60,9 @@ public final class ResearchTab extends TableTab {
 		Font font = screen.getFont();
 		int innerWidth = TableLayout.scrollContentWidth(contentWidth);
 		LinearLayout content = LinearLayout.vertical().spacing(TableStyle.SECTION_GAP);
+		content.addChild(TableTextWidget.wrapped(font,
+				Component.translatable("voicesorcery.table.research.proficiency_note"), innerWidth,
+				UiKit.COLOR_MUTED, 3));
 		content.addChild(knownCard(font, innerWidth, sync));
 		for (TableSyncS2C.ResearchView recipe : sync.research()) {
 			content.addChild(recipeRow(font, innerWidth, recipe));

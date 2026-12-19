@@ -36,6 +36,7 @@ public final class PreviewPanel {
 				cursorY += UiKit.wrappedHeight(font, scalingComponent(preview), width, 2);
 			}
 			cursorY += TableStyle.LINE_HEIGHT * 2;
+			cursorY += UiKit.wrappedHeight(font, timingComponent(preview), width, 2);
 			cursorY += UiKit.wrappedHeight(font, effectComponent(preview), width, 3);
 			cursorY += UiKit.wrappedHeight(font, metricsComponent(preview), width, 2);
 			cursorY += 2;
@@ -157,6 +158,14 @@ public final class PreviewPanel {
 			} else {
 				cursorY += TableStyle.LINE_HEIGHT;
 			}
+			Component timing = timingComponent(preview);
+			int timingLines = Math.min(2, UiKit.wrappedLineCount(font, timing, maxWidth));
+			if (fits(cursorY, bottom) && timingLines > 0) {
+				int available = Math.min(bottom - cursorY, 2 * TableStyle.LINE_HEIGHT);
+				UiKit.drawWrappedBounded(graphics, font, timing, cursorX, cursorY, maxWidth, available,
+						UiKit.COLOR_MUTED);
+			}
+			cursorY += timingLines * TableStyle.LINE_HEIGHT;
 			Component summary = effectComponent(preview);
 			int summaryLines = Math.min(3, UiKit.wrappedLineCount(font, summary, maxWidth));
 			if (fits(cursorY, bottom) && summaryLines > 0) {
@@ -277,6 +286,11 @@ public final class PreviewPanel {
 				preview.focusPoints());
 	}
 
+	private static Component timingComponent(ForgePreviewS2C preview) {
+		return Component.translatable("voicesorcery.table.preview.charge_duration",
+				preview.chargeTicks(), preview.durationTicks());
+	}
+
 	private static Component effectComponent(ForgePreviewS2C preview) {
 		return Component.translatable("voicesorcery.table.preview.effect", preview.effectSummary());
 	}
@@ -296,10 +310,13 @@ public final class PreviewPanel {
 		if (!preview.shoutAvailable()) {
 			return Component.translatable("voicesorcery.table.preview.shout_unavailable");
 		}
-		return Component.translatable("voicesorcery.table.preview.shout",
+		return Component.translatable("voicesorcery.table.preview.shout_compare",
 				preview.shoutAetherCost(), preview.shoutCooldownTicks(),
 				String.format(Locale.ROOT, "%.1f", preview.shoutAreaBlocks()),
-				String.format(Locale.ROOT, "%.1f", preview.shoutExpectedDamage()));
+				String.format(Locale.ROOT, "%.1f", preview.shoutExpectedDamage()),
+				preview.castAetherCost(), preview.cooldownTicks(),
+				String.format(Locale.ROOT, "%.1f", preview.areaBlocks()),
+				String.format(Locale.ROOT, "%.1f", preview.expectedTotalDamage()));
 	}
 
 	private static Component metricsComponent(ForgePreviewS2C preview) {
