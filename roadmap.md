@@ -37,8 +37,8 @@ These apply to every milestone unless an explicit decision changes them:
 |---|---|---|---|
 | **v0.1.3** | Complete (2026-12-19) | Damage diversity | Rime is a real cold option; Shock and Rend provide non-fire damage; resistances are visible and testable |
 | **v0.1.4** | Complete (2026-12-19) | Delivery and modifiers | Beam, Cone, Quake, Chain, Pierce, Detonate, and generalized Split create distinct spell shapes |
-| **v0.1.5** | Planned | Composable core | A versioned spell graph, compiler, and bounded timeline runtime replace the single-shot internal path without changing existing pages |
-| **v0.2.0** | Planned | Spellcraft | Zone/Aura/Sigil/Skyfall, Charge/Repeat/Persist/Trigger/Toll, explicit Shout cast mode, Vortex, Master's Wand tier, proficiency budgets, advanced forge, showcase spells, optional experimental LLM authoring |
+| **v0.1.5** | Complete (2026-12-19) | Composable core | Versioned schema-2 graph/codec/validator/compiler/legacy migration and bounded cast-instance timeline/trigger/toll runtime are implemented without changing existing pages, UI, or network payloads |
+| **v0.2.0** | Planned | Spellcraft | Zone/Aura/Sigil/Skyfall, Charge/Repeat/Persist/Trigger/Toll, explicit Shout cast mode, Vortex, Master's Wand tier, proficiency budgets, advanced forge, reference composition fixtures, optional experimental LLM authoring |
 
 Versions are sequential. Do not start the v0.1.5 graph implementation before the
 v0.1.4 vocabulary is settled; doing so would force the graph node contract to
@@ -172,8 +172,11 @@ Charged or persistent casts, zones, triggers, graph authoring, and LLM work.
 
 ## v0.1.5 — Composable Core
 
-**Theme:** build the engine grammar needed for Meteor Storm, charged beams, and
-domain-like spells. Mostly architecture; no broad player-facing content release.
+**Theme:** build a general, bounded spell-program engine whose grammar can express
+arbitrary deterministic combinations of emitters, effects, shapes, timing,
+triggers, and costs. Mostly architecture; no broad player-facing content release.
+Named spells are not engine requirements: any example composition used in tests
+is only a fixture built from the same primitives available to every spell.
 
 ### Architecture
 
@@ -185,28 +188,45 @@ domain-like spells. Mostly architecture; no broad player-facing content release.
   - triggers: on impact, on expiry, on enter, each tick
   - costs: Aether, cooldown, charge time, health toll
 - Add a compiler/validator that turns a graph into an immutable compiled spell.
-  Preview, balance preview, save encoding, and execution must share this
+  Preview, balance preview, save encoding, and execution must share that
   compiled representation.
+- Validation is structural and parameter-based: reject cycles, trigger loops,
+  unreachable or impossible triggers, orphaned nodes, zero/negative intervals,
+  over-budget nodes, unsafe durations, incompatible node combinations, and cap
+  violations before execution. It must never branch on spell names, display
+  names, page IDs, or signatures.
 - Migrate the current `Blueprint` into a one-stage program. Existing simple pages
   and signatures must remain stable; new graph spells need a versioned signature
   scheme.
 - Replace the single-shot executor with a bounded cast instance and deterministic
   game-tick scheduler. Support lifecycle cleanup on death, logout, disconnect,
-  world unload, and server stop.
+  world unload, and server stop. Enforce per-caster and per-server caps for
+  cast instances, persistent emitters, triggers, and scheduled work.
 - Add runtime primitives for timeline nodes (charge, repeat, persist, delay,
   trigger) and cost nodes (toll), even if the player-facing editor does not use
   them yet.
 - Keep the simple forge UI unchanged. Graph authoring can be debug/test-only
   during this release.
-- Provide save/config migration tests and stress tests for multiple persistent
-  cast instances.
+- Provide graph builder/inspector/command tooling so test fixtures can be
+  assembled and inspected without hand-editing serialized data.
+- Provide save/config migration tests, composition-matrix tests across node
+  categories (including combinations not meant to become named spells), and
+  stress tests for multiple persistent cast instances. Test graphs must be
+  constructible programmatically and by swapping their node parameters/effects.
 
 ### Exit gate
 
 - All existing blueprints load, migrate, preview, sign, and cast with identical
   observable results.
-- Graph validation rejects cycles, over-budget nodes, impossible triggers, and
-  unsafe durations before execution.
+- Arbitrary valid graphs compile, preview, sign, save/load, and execute
+  deterministically, including synthetic combinations outside any named example.
+  Behaviour depends only on typed nodes and parameters; renaming or re-ID-ing a
+  graph changes nothing.
+- Graph validation rejects cycles, over-budget nodes, impossible triggers, zero
+  intervals, unsafe durations, incompatible combinations, and cap violations
+  before execution.
+- Lifecycle cleanup is verified on death, logout, disconnect, world unload, and
+  server stop.
 - A 30-second multi-caster stress run with persistent emitters/zones stays within
   entity, tick, and cleanup budgets.
 - Tooling exists to construct and inspect test graphs without hand-editing
@@ -215,12 +235,17 @@ domain-like spells. Mostly architecture; no broad player-facing content release.
 ### Out of scope
 
 Player-facing advanced forge UI, new Forms/Effects beyond what v0.1.4 already
-shipped, proficiency, and LLM authoring.
+shipped, proficiency, LLM authoring, and any commitment to hardcoded or
+special-cased named spells. Named reference compositions are defined later as
+non-normative acceptance fixtures.
 
 ## v0.2.0 — Spellcraft
 
 **Theme:** expose the composable core as a creative spellbuilding release while
-keeping the simple forge as the default path.
+keeping the simple forge as the default path. The primary goal is spell-creation
+freedom: players combine unlocked primitives under proficiency budgets, and named
+reference compositions exist only to prove the grammar works rather than as
+hardcoded spells the engine must ship.
 
 ### New vocabulary
 
@@ -231,8 +256,9 @@ keeping the simple forge as the default path.
   - **Skyfall / Volley** — deterministic multi-projectile pattern or falling
     projectiles.
 - **Effects**
-  - **Vortex** — pulls targets toward a point; setup for Quake, area Ember, and
-    Meteor Storm. Give it two mutations and research/trial integration.
+  - **Vortex** — pulls targets toward a point; combines with area Effects and
+    repeated or triggered emitters. Give it two mutations and research/trial
+    integration.
 - **Behavior/cost properties**
   - **Charge**, **Repeat**, **Persist**, **Trigger**, **Toll**, **Seek**
     (deterministic target lock, never random homing).
@@ -290,24 +316,61 @@ separate Shout version.
     item model/texture, localization, creative-tab entry, Arcane Table upgrade
     path, preview tier display, and progression tests with the tier.
 - Keep the simple forge as the default. Add an **Advanced Forge** for node
-  editing, templates, and shareable spell codes.
+  editing, templates, and shareable spell codes. Every authoring path produces
+  the same validated graph representation and goes through the same deterministic
+  compiler; there are no named-spell shortcuts.
 - Every candidate spell must show a full preview: cost, charge time, area,
   duration, expected damage/control, budget usage, unlocked limits, and the
   normal/Shout comparison when Shout is available.
 
-### Showcase spells
+### Reference compositions and proving creation freedom
 
-These must be assembled from primitives, not implemented as hardcoded special
-cases:
+The reference compositions below are **non-normative acceptance fixtures and
+Advanced Forge templates**. They must be assembled from general primitives, not
+implemented as hardcoded or specially dispatched spells. They may be renamed,
+edited, replaced, or removed as long as the capability coverage and proof checks
+remain. If a composition cannot be built from the general grammar, either add a
+general primitive or drop the composition — never add a hidden special case.
 
-- **Meteor Storm** = Zone + Repeat + Skyfall + Flick + Ember + size.
-- **Charged Beam** = Beam + Charge + Pierce + Ember or Shock.
-- **Domain-lite** = self Aura/Zone + Persist + effects inside the field + Toll.
-- **Frost trap** = Sigil + Rime + Trigger.
-- **Vortex setup** = Vortex + Quake or area Ember.
+| Reference composition | Graph recipe | What it proves |
+|---|---|---|
+| **Meteor Storm** | `Zone + Repeat + Skyfall/Volley + Flick + Ember + size` | Placed persistent emitter, periodic launches, deterministic multi-projectile pattern, area-size budget, entity cleanup |
+| **Charged Beam** | `Beam + Charge + Pierce + Shock or Ember` | Hold/release charge state, beam LOS/geometry, capped pierce ordering and falloff, charge preview/cost, cancellation rules |
+| **Toll Sanctum** *(self-field pattern)* | `Aura + Persist + Repeat + Rime or Ember + Toll` | Self-centered persistent field, periodic area ticks, health-toll preview/cost, cleanup on death/logout, pay-for-power budget |
+| **Frost Trap** | `Sigil + Rime + Trigger(On Enter) + arm delay/expiry` | Placed delayed trap, entry detection with trigger caps, arming/expiry cleanup, one-shot or bounded triggering |
+| **Vortex Crucible** | `Zone + Repeat + Persist + Vortex + Quake + size` | Pull-then-impact ordering, periodic zone pulses, target-count caps, deterministic control/damage interaction |
+| **Seeking Arc** | `Flick + Shock + Chain + Seek` | Deterministic target lock plus nearest-target chain ordering, per-hop falloff, hit caps, friendly-fire/PvP filtering |
+| **Thorn Ward** | `Ward + Trigger(On Hit Taken) + Shock + Chain` | Event-driven damage trigger rather than tick logic, stored Ward power, deterministic chain retaliation, loop protection |
+| **Cluster Shard** | `Flick + Rend + Split + Detonate + size` | Stacked Modifier compatibility, Split children, Detonate burst, modifier combination caps, total-damage/target-count preview |
+| **Tempest Cone** | `Cone + Gale + Charge` with normal/Shout comparison | Cone geometry, control-channel scaling, charged knockback budget, explicit Shout widening/cost preview |
+| **Embedded Trail** *(stretch)* | `Flick + Rend + Persist + Pierce` leaving a short-lived effect trail | Proves `Persist` is a general timing property outside stationary fields; tests trail collision, expiry, cleanup |
 
-A full rule-rewriting Jujutsu-style Domain is not required in v0.2.0. Domain-lite
-is a costly persistent field; rule-changing domains are a later design.
+Full rule-rewriting persistent effects are not required in v0.2.0. The
+self-field pattern is only a costly persistent field around the caster;
+rule-changing effects are a later design.
+
+The release must also prove general freedom beyond these fixtures:
+
+- **Effect-substitution sweep:** Compatible reference compositions are re-tested
+  by swapping their Effect (for example Charged Beam with Ember, Shock, Rime,
+  Rend, Gale, and Quake) and must validate, preview, and execute identically
+  without name-specific branches.
+- **Synthetic non-reference graphs:** Additional programmatically built valid
+  graphs mixing primitives in awkward ways (for example `Cone + Repeat + Toll`,
+  `Sigil + Vortex + Trigger(On Exit)`, `Aura + Charge + Detonate`) must work.
+  The engine cannot pass by special-casing the reference list.
+- **No identity branching:** Runtime and validation behaviour depends only on
+  compiled graph nodes and parameters. Changing display name, page ID, or a
+  graph's cosmetic metadata changes nothing.
+- **Editable authoring path:** Every reference composition is buildable through
+  the Advanced Forge, editable as an ordinary graph/template, and exportable as a
+  shareable spell code with full preview.
+- **Budget proof:** At least one reference composition is legal for an Adept with
+  proficiency, and at least one requires Master's Wand budgets — proving
+  progression gates authoring capacity rather than hiding hardcoded access.
+- **Negative fixtures:** The validator rejects trigger cycles, persist/expiry
+  loops, over-cap Split+Detonate, impossible triggers, zero-interval Repeat, Toll
+  beyond the health floor, and graphs over complexity or power budgets.
 
 ### Optional experimental LLM authoring
 
@@ -318,14 +381,21 @@ Only start this after the graph, validator, compiler, and preview are stable:
 3. Preview of what the spell will do.
 4. Player edits and confirms; the server stores and executes the validated graph.
 
-The LLM never runs during combat and never produces freeform executable code. The
-node editor/templates remain the non-LLM path. If LLM authoring is not reliable by
-release cutoff, it slips to v0.2.1 rather than blocking Spellcraft.
+The LLM never runs during combat and never produces freeform executable code. It
+proposes ordinary graphs through the same schema as the Advanced Forge; it gets
+no named-spell shortcuts or bypasses, and unknown nodes or parameters are
+rejected. The node editor/templates remain the non-LLM path. If LLM authoring is
+not reliable by release cutoff, it slips to v0.2.1 rather than blocking
+Spellcraft.
 
 ### Exit gate
 
-- Every showcase spell is constructible through the advanced forge and via the
-  validated LLM path when that path is enabled.
+- Reference compositions are constructible through the Advanced Forge and via
+  the validated LLM path when that path is enabled, with full previews; the
+  effect-substitution sweep and synthetic non-reference graphs pass without
+  name/ID/signature special casing.
+- Invalid and over-budget graphs (including the negative fixtures above) are
+  rejected deterministically before execution.
 - Shout works through the explicit keyboard and voice controls with identical
   cost/effect, uses server-authoritative cast mode/preview, and never requires
   literal microphone loudness.
@@ -345,7 +415,7 @@ release cutoff, it slips to v0.2.1 rather than blocking Spellcraft.
 - **Mend** and friendly-target healing once ally targeting rules are designed.
 - **Barrier / Wall** persistent collision and territory mechanics.
 - **Conduit / summons / companions** only after entity/AI budget design.
-- Full rule-changing Domains.
+- Full rule-rewriting persistent effects.
 - Random crits as an explicit opt-in system, never default spell variance.
 - PvP balance, only when explicitly prioritized.
 
@@ -374,6 +444,7 @@ For each new Form, Effect, Modifier, or mutation:
 - **v0.1.5:** graph serialization/signature contract; migration of `Blueprint`
   and `SpellSignature`; cleanup boundaries for persistent cast instances.
 - **v0.2.0:** proficiency progression source; Advanced Forge interaction design;
-  Master's Wand upgrade requirements, tier caps, and budget bonuses; Shout input
-  bindings and per-Form effect/cost mapping; cast-mode network contract; LLM
-  provider/privacy model and whether it ships in 0.2.0 or 0.2.1.
+  reference-composition coverage table and template behavior; Master's Wand
+  upgrade requirements, tier caps, and budget bonuses; Shout input bindings and
+  per-Form effect/cost mapping; cast-mode network contract; LLM provider/privacy
+  model and whether it ships in 0.2.0 or 0.2.1.

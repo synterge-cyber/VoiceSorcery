@@ -1,0 +1,1648 @@
+package dev.voicesorcery.spell.runtime;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import dev.voicesorcery.VoiceSorcery;
+import dev.voicesorcery.balance.BalanceDefaults;
+import dev.voicesorcery.balance.SpellPower;
+import dev.voicesorcery.balance.WandTier;
+import dev.voicesorcery.blueprint.Blueprint;
+import dev.voicesorcery.config.ServerConfig;
+import dev.voicesorcery.program.SpellDocument;
+import dev.voicesorcery.program.compile.CompiledOp;
+import dev.voicesorcery.program.compile.CompiledSpell;
+import dev.voicesorcery.program.compile.CompileContext;
+import dev.voicesorcery.program.compile.SpellCompiler;
+import dev.voicesorcery.program.model.EffectNode;
+import dev.voicesorcery.program.model.EmitterKind;
+import dev.voicesorcery.program.model.EmitterNode;
+import dev.voicesorcery.program.model.ProgramPort;
+import dev.voicesorcery.program.model.ShapeKind;
+import dev.voicesorcery.program.model.ShapeNode;
+import dev.voicesorcery.program.model.TimingKind;
+import dev.voicesorcery.program.model.TimingNode;
+import dev.voicesorcery.program.model.TriggerKind;
+import dev.voicesorcery.program.model.TriggerNode;
+import dev.voicesorcery.progression.MutationRegistry;
+import dev.voicesorcery.spell.CastHits;
+import dev.voicesorcery.spell.CastService;
+import dev.voicesorcery.spell.EffectApplier;
+import dev.voicesorcery.spell.FlickProjectile;
+import dev.voicesorcery.spell.SpellContext;
+import dev.voicesorcery.spell.SpellFeedback;
+import dev.voicesorcery.spell.SpellTargeting;
+import dev.voicesorcery.spell.forms.BeamForm;
+import dev.voicesorcery.spell.forms.BlinkForm;
+import dev.voicesorcery.spell.forms.ConeForm;
+import dev.voicesorcery.spell.forms.FlickForm;
+import dev.voicesorcery.spell.forms.WardForm;
+import dev.voicesorcery.spell.geometry.BeamGeometry;
+import dev.voicesorcery.spell.geometry.ConeGeometry;
+import dev.voicesorcery.spell.modifiers.DetonateModifier;
+import dev.voicesorcery.spell.modifiers.PierceModifier;
+import dev.voicesorcery.word.WordRegistry;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
+
+/**
+ * Bounded cast-instance service owning deterministic scheduled work,
+ * persistent anchors, trigger states, toll state, and lifecycle cleanup.
+ * All work runs on the server thread with loaded-only entity queries.
+ */
+public final class CastInstanceService {
+	private final CastService castService;
+	private final ProgramScheduler scheduler = new ProgramScheduler();
+	private final Map<UUID, CastInstance> instances = new LinkedHashMap<>();
+	private final Map<Long, PersistentEmitter> anchors = new LinkedHashMap<>();
+	private final Map<UUID, Map<String, TriggerState>> instanceTriggerStates = new HashMap<>();
+	private long nextAnchorId = 1L;
+	private long instancesStarted;
+	private long instancesCompleted;
+	private long instancesCancelled;
+	private long totalTriggerFires;
+	private long totalTasksExecuted;
+	private int maxInstancesObserved;
+	private int maxAnchorsObserved;
+	private int maxTriggersObserved;
+	private int maxTasksObserved;
+
+	public CastInstanceService(CastService castService) {
+		this.castService = castService;
+	}
+
+	public ProgramScheduler scheduler() {
+		return scheduler;
+	}
+
+	public CastService castService() {
+		return castService;
+	}
+
+	// ---------- Start / cast entry ----------
+
+	public @Nullable CastInstance start(ServerPlayer caster, CompiledSpell compiled, WandTier tier,
+			@Nullable UUID pageId, @Nullable UUID castId) {
+		if (caster == null || compiled == null) {
+			return null;
+		}
+		ServerConfig config = VoiceSorcery.serverConfig();
+		if (config == null) {
+			config = new ServerConfig();
+		}
+		scheduler.setMaxPending(config.caps.maxScheduledProgramTasks);
+		if (caster.isRemoved() || !caster.isAlive() || caster.isSpectator()) {
+			return null;
+		}
+		if (!(caster.level() instanceof ServerLevel level)) {
+			return null;
+		}
+		UUID ownerId = caster.getUUID();
+		int perCaster = countInstancesForCaster(ownerId);
+		if (instances.size() >= config.caps.maxCastInstancesTotal
+				|| perCaster >= config.caps.maxCastInstancesPerCaster) {
+			VoiceSorcery.LOGGER.debug("Cast instance cap reached for {}; rejecting start", ownerId);
+			return null;
+		}
+		double toll = compiled.costPlan().healthToll();
+		if (toll > 0.0) {
+			double floor = config.spells.programMinHealthAfterToll;
+			double current = caster.getHealth();
+			if (!Double.isFinite(toll) || current - toll < floor) {
+				VoiceSorcery.LOGGER.debug("Health toll rejected for {}: health={} toll={} floor={}",
+						ownerId, current, toll, floor);
+				return null;
+			}
+			caster.setHealth((float) Math.max(floor, current - toll));
+		}
+		BalanceDefaults balance = config.toBalanceDefaults();
+		SpellPower power;
+		try {
+			power = SpellPower.of(compiled, tier == null ? WandTier.APPRENTICE : tier, balance);
+		} catch (RuntimeException exception) {
+			return null;
+		}
+		UUID actualCastId = castId == null ? UUID.randomUUID() : castId;
+		if (instances.containsKey(actualCastId)) {
+			return null;
+		}
+		Vec3 direction = caster.getLookAngle();
+		if (direction.lengthSqr() < 1.0E-8) {
+			direction = new Vec3(0.0, 0.0, 1.0);
+		}
+		direction = direction.normalize();
+		CastInstance instance = new CastInstance(
+				actualCastId,
+				ownerId,
+				level.dimension(),
+				compiled,
+				power,
+				caster.getEyePosition(),
+				direction,
+				pageId,
+				level.getGameTime());
+		instance.setCasterRef(caster);
+		instance.setTollPaid(toll);
+		instances.put(actualCastId, instance);
+		instancesStarted++;
+		updateMaxima();
+		ProgramRuntimeContext context = new ProgramRuntimeContext(
+				level, caster, instance, config, balance,
+				instance.origin(), instance.direction(), power, new CastHits(), 0, null, null);
+		try {
+			if (compiled.isLegacyBlueprint()) {
+				executeLegacy(instance, context);
+				if (instance.active()) {
+					instance.setState(CastInstance.State.COMPLETED);
+					removeInstance(instance);
+				}
+			} else {
+				CompiledOpExecutor.execute(this, context, compiled.entryOp());
+				completeIfIdle(instance);
+			}
+		} catch (RuntimeException exception) {
+			VoiceSorcery.LOGGER.warn("Cast instance {} failed: {}", actualCastId, exception.toString());
+			failInstance(instance, CastInstance.State.FAILED);
+		}
+		updateMaxima();
+		return instance;
+	}
+
+	public @Nullable CastInstance startDocument(ServerPlayer caster, SpellDocument document, WandTier tier,
+			@Nullable UUID pageId, @Nullable UUID castId) {
+		ServerConfig config = VoiceSorcery.serverConfig();
+		CompileResultHolder holder = compile(document, config);
+		if (holder.compiled() == null) {
+			VoiceSorcery.LOGGER.debug("Debug graph cast rejected by validation: {}", holder.errors());
+			return null;
+		}
+		return start(caster, holder.compiled(), tier, pageId, castId);
+	}
+
+	private record CompileResultHolder(@Nullable CompiledSpell compiled, String errors) {
+	}
+
+	private static CompileResultHolder compile(SpellDocument document, ServerConfig config) {
+		ServerConfig cfg = config == null ? new ServerConfig() : config;
+		var result = SpellCompiler.compile(document, new CompileContext(cfg.toBalanceDefaults(), cfg, null));
+		return new CompileResultHolder(result.compiled(), result.errors().toString());
+	}
+
+	private void executeLegacy(CastInstance instance, ProgramRuntimeContext context) {
+		CompiledSpell compiled = instance.compiledSpell();
+		Blueprint blueprint = compiled.legacyBlueprint();
+		if (blueprint == null) {
+			return;
+		}
+		Blueprint canonical = blueprint.canonical();
+		SpellContext spellContext = new SpellContext(
+				context.level(), context.caster(), canonical, context.balance(), context.config(),
+				context.origin(), context.direction(), context.power(), instance.pageId(), instance.castId(),
+				new CastHits());
+		CompiledOp root = compiled.entryOp();
+		if (root instanceof CompiledOp.TimingOp timingRoot
+				&& containsTrigger(timingRoot, TriggerKind.ON_DAMAGE_TAKEN)) {
+			new WardForm().cast(spellContext);
+			return;
+		}
+		CompiledOp.EmitterOp emitter = findFirstEmitter(root);
+		if (emitter == null) {
+			return;
+		}
+		switch (emitter.node().kind()) {
+			case PROJECTILE -> new FlickForm().cast(spellContext);
+			case BEAM -> new BeamForm().cast(spellContext);
+			case CONE -> new ConeForm().cast(spellContext);
+			case TELEPORT -> new BlinkForm().cast(spellContext);
+			default -> {
+			}
+		}
+	}
+
+	private static boolean containsTrigger(CompiledOp op, TriggerKind kind) {
+		if (op instanceof CompiledOp.TriggerOp trigger && trigger.node().kind() == kind) {
+			return true;
+		}
+		for (CompiledOp.Child child : op.children()) {
+			if (containsTrigger(child.op(), kind)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static @Nullable CompiledOp.EmitterOp findFirstEmitter(CompiledOp op) {
+		if (op instanceof CompiledOp.EmitterOp emitter) {
+			return emitter;
+		}
+		for (CompiledOp.Child child : op.children()) {
+			CompiledOp.EmitterOp found = findFirstEmitter(child.op());
+			if (found != null) {
+				return found;
+			}
+		}
+		return null;
+	}
+
+	// ---------- Tick / timers / anchors ----------
+
+	public void tick(MinecraftServer server, long now) {
+		if (server == null) {
+			return;
+		}
+		ServerConfig config = VoiceSorcery.serverConfig();
+		if (config == null) {
+			config = new ServerConfig();
+		}
+		scheduler.setMaxPending(config.caps.maxScheduledProgramTasks);
+		scheduler.drainDue(now, Math.max(1, config.caps.maxProgramTasksPerTick), task -> {
+			CastInstance instance = instances.get(task.castId());
+			if (instance == null || !instance.active()) {
+				return;
+			}
+			totalTasksExecuted++;
+			try {
+				task.action().run(now);
+			} catch (RuntimeException exception) {
+				VoiceSorcery.LOGGER.warn("Scheduled program task failed for {}: {}", instance.castId(),
+						exception.toString());
+				failInstance(instance, CastInstance.State.FAILED);
+			}
+			completeIfIdle(instance);
+		});
+		tickAnchors(server, now, config);
+		upkeepInstances(server, now);
+		updateMaxima();
+	}
+
+	private void tickAnchors(MinecraftServer server, long now, ServerConfig config) {
+		if (anchors.isEmpty()) {
+			return;
+		}
+		List<PersistentEmitter> snapshot = new ArrayList<>(anchors.values());
+		for (PersistentEmitter anchor : snapshot) {
+			if (!anchor.active()) {
+				continue;
+			}
+			CastInstance instance = instances.get(anchor.castId());
+			if (instance == null || !instance.active()) {
+				removeAnchor(anchor, false);
+				continue;
+			}
+			ServerLevel level = server.getLevel(anchor.dimension());
+			if (level == null) {
+				removeAnchor(anchor, false);
+				continue;
+			}
+			ServerPlayer owner = resolveOwner(server, instance);
+			if (owner == null || owner.level() != level) {
+				cancelInstance(instance.castId(), CastInstance.State.CANCELLED, false);
+				continue;
+			}
+			if (anchor.kind() == EmitterKind.ZONE) {
+				Vec3 fixed = anchor.fixedCenter();
+				if (fixed == null || !level.hasChunkAt(BlockPos.containing(fixed))) {
+					removeAnchor(anchor, false);
+					continue;
+				}
+			}
+			if (now >= anchor.expiryTick()) {
+				fireAnchorExpiry(server, instance, owner, anchor, level, now, config);
+				removeAnchor(anchor, false);
+				completeIfIdle(instance);
+				continue;
+			}
+			if (now >= anchor.nextPulseTick()) {
+				runAnchorPulse(server, instance, owner, anchor, level, now, config);
+				long next = anchor.nextPulseTick() + anchor.intervalTicks();
+				if (next <= now) {
+					next = now + anchor.intervalTicks();
+				}
+				anchor.setNextPulseTick(next);
+			}
+		}
+	}
+
+	private void upkeepInstances(MinecraftServer server, long now) {
+		List<CastInstance> snapshot = new ArrayList<>(instances.values());
+		for (CastInstance instance : snapshot) {
+			if (!instance.active()) {
+				removeInstance(instance);
+				continue;
+			}
+			ServerPlayer owner = resolveOwner(server, instance);
+			if (owner == null) {
+				cancelInstance(instance.castId(), CastInstance.State.CANCELLED, false);
+				continue;
+			}
+			completeIfIdle(instance);
+		}
+	}
+
+	private void completeIfIdle(CastInstance instance) {
+		if (instance == null || !instance.active()) {
+			return;
+		}
+		boolean hasAnchor = anchors.values().stream().anyMatch(anchor -> anchor.active()
+				&& instance.castId().equals(anchor.castId()));
+		boolean hasTask = scheduler.pendingForCast(instance.castId()) > 0;
+		if (!hasAnchor && !hasTask) {
+			instance.setActiveTriggers(0);
+			instance.setState(CastInstance.State.COMPLETED);
+			instancesCompleted++;
+			removeInstance(instance);
+			instanceTriggerStates.remove(instance.castId());
+		}
+	}
+
+	private void removeInstance(CastInstance instance) {
+		instances.remove(instance.castId(), instance);
+	}
+
+	private void failInstance(CastInstance instance, CastInstance.State state) {
+		cancelInstance(instance.castId(), state, false);
+	}
+
+	public boolean cancelInstance(UUID castId, CastInstance.State state, boolean fireExpiry) {
+		if (castId == null) {
+			return false;
+		}
+		CastInstance instance = instances.remove(castId);
+		if (instance == null) {
+			return false;
+		}
+		instance.setActiveTriggers(0);
+		instance.setState(state);
+		scheduler.clearForCast(castId);
+		List<PersistentEmitter> owned = new ArrayList<>();
+		for (PersistentEmitter anchor : anchors.values()) {
+			if (castId.equals(anchor.castId())) {
+				owned.add(anchor);
+			}
+		}
+		for (PersistentEmitter anchor : owned) {
+			removeAnchor(anchor, fireExpiry);
+		}
+		instanceTriggerStates.remove(castId);
+		if (state == CastInstance.State.CANCELLED || state == CastInstance.State.EXPIRED) {
+			instancesCancelled++;
+		}
+		return true;
+	}
+
+	private void removeAnchor(PersistentEmitter anchor, boolean fireExpiry) {
+		if (anchor == null || !anchor.active()) {
+			return;
+		}
+		anchor.deactivate();
+		anchors.remove(anchor.anchorId(), anchor);
+		anchor.triggerStates().clear();
+	}
+
+	private boolean schedule(CastInstance instance, long dueTick, ScheduledProgramTask.ProgramTask task) {
+		if (instance == null || !instance.active()) {
+			return false;
+		}
+		scheduler.setMaxPending(instance.compiledSpell().limits().maxScheduledProgramTasks());
+		boolean accepted = scheduler.schedule(dueTick, instance.castId(), task);
+		if (!accepted) {
+			VoiceSorcery.LOGGER.debug("Program task budget rejected schedule for {} due={}", instance.castId(), dueTick);
+			failInstance(instance, CastInstance.State.FAILED);
+			return false;
+		}
+		updateMaxima();
+		return true;
+	}
+
+	// ---------- Op execution ----------
+
+	public void executeCompiled(ProgramRuntimeContext context, CompiledOp op) {
+		executeOp(context, op, null, null, 1);
+	}
+
+	private void executeOp(ProgramRuntimeContext ctx, CompiledOp op, @Nullable ShapeNode activeShape,
+			@Nullable Vec3 anchorCenter, int targetCap) {
+		if (ctx == null || op == null || ctx.instance() == null || !ctx.instance().active()) {
+			return;
+		}
+		if (ctx.depth() > ctx.instance().compiledSpell().limits().maxTriggerDepth() + 4) {
+			VoiceSorcery.LOGGER.debug("Program depth cap reached for {}", ctx.instance().castId());
+			return;
+		}
+		ctx.instance().incrementExecutedOps();
+		switch (op) {
+			case CompiledOp.CostOp ignored -> {
+			}
+			case CompiledOp.TriggerOp ignored -> {
+				// Trigger actions only fire from their source event.
+			}
+			case CompiledOp.ShapeOp shapeOp -> {
+				ShapeNode shape = shapeOp.node();
+				Vec3 center = anchorCenter != null ? anchorCenter : defaultCenter(ctx, shape);
+				int shapeCap = shapeTargetCap(shape, ctx.config(), targetCap);
+				for (CompiledOp.Child child : shapeOp.children()) {
+					if (child.port() == ProgramPort.ACTION || child.port() == ProgramPort.NEXT) {
+						executeOp(ctx, child.op(), shape, center, shapeCap);
+					}
+				}
+			}
+			case CompiledOp.EffectOp effectOp -> executeEffect(ctx, effectOp, activeShape, anchorCenter, targetCap);
+			case CompiledOp.TimingOp timingOp -> executeTiming(ctx, timingOp, activeShape, anchorCenter, targetCap);
+			case CompiledOp.EmitterOp emitterOp -> executeEmitter(ctx, emitterOp, activeShape, anchorCenter, targetCap);
+		}
+	}
+
+	private Vec3 defaultCenter(ProgramRuntimeContext ctx, ShapeNode shape) {
+		if (shape.kind() == ShapeKind.SELF) {
+			return EffectApplier.bodyCenter(ctx.caster());
+		}
+		return ctx.origin();
+	}
+
+	private void executeEmitter(ProgramRuntimeContext ctx, CompiledOp.EmitterOp emitterOp,
+			@Nullable ShapeNode inheritedShape, @Nullable Vec3 anchorCenter, int targetCap) {
+		EmitterNode emitter = emitterOp.node();
+		CompiledOp.ShapeOp shapeChild = findShapeChild(emitterOp);
+		ShapeNode shape = shapeChild != null ? shapeChild.node() : inheritedShape;
+		ShapeNode effectiveShape = shape != null ? shape : defaultShapeFor(emitter);
+		Vec3 center = anchorCenter != null ? anchorCenter : ctx.origin();
+		int effectiveTargetCap = Math.max(1, targetCap <= 1 ? emitter.maxTargets() : targetCap);
+		switch (emitter.kind()) {
+			case PROJECTILE -> {
+				CompiledOp.TimingOp persist = findPersistTiming(emitterOp);
+				if (persist != null) {
+					createAnchor(ctx, emitterOp, shapeChild, persist, null, effectiveShape, effectiveTargetCap);
+				} else {
+					executeProjectile(ctx, emitterOp, shapeChild, effectiveShape, effectiveTargetCap);
+				}
+			}
+			case BEAM, CONE -> {
+				for (CompiledOp.Child child : emitterOp.children()) {
+					if (child.port() == ProgramPort.TIMING && child.op() instanceof CompiledOp.TimingOp timing
+							&& timing.node().kind() != TimingKind.PERSIST) {
+						executeOp(ctx, timing, effectiveShape, center, effectiveTargetCap);
+					}
+				}
+				List<CompiledOp> actions = collectActions(emitterOp, shapeChild, null);
+				for (CompiledOp action : actions) {
+					executeOp(ctx, action, effectiveShape, center, effectiveTargetCap);
+				}
+				fireImpactTriggers(ctx, emitterOp, shapeChild, effectiveShape, center, null);
+			}
+			case ZONE, AURA -> {
+				CompiledOp.TimingOp persist = findPersistTiming(emitterOp);
+				createAnchor(ctx, emitterOp, shapeChild, persist, null, effectiveShape, effectiveTargetCap);
+			}
+			case SKYFALL -> executeSkyfall(ctx, emitterOp, shapeChild, effectiveShape, effectiveTargetCap);
+			case TELEPORT -> executeTeleport(ctx, emitterOp, shapeChild, effectiveTargetCap);
+		}
+	}
+
+	private ShapeNode defaultShapeFor(EmitterNode emitter) {
+		return switch (emitter.kind()) {
+			case BEAM -> new ShapeNode("shape", ShapeKind.LINE, emitter.radius(),
+					emitter.range() > 0.0 ? emitter.range() : 12.0, 0.0,
+					emitter.range() > 0.0 ? emitter.range() : 12.0,
+					Math.max(0.35, emitter.hitRadius() * 2.0), "aim");
+			case CONE -> new ShapeNode("shape", ShapeKind.CONE, emitter.radius(),
+					emitter.range() > 0.0 ? emitter.range() : 4.0,
+					emitter.halfAngleDegrees() > 0.0 ? emitter.halfAngleDegrees() : 30.0,
+					emitter.range() > 0.0 ? emitter.range() : 4.0, 0.0, "aim");
+			case ZONE, SKYFALL -> new ShapeNode("shape", ShapeKind.SPHERE,
+					emitter.radius() > 0.0 ? emitter.radius() : 2.0, 0.0, 0.0, 0.0, 0.0, "aim");
+			case AURA -> new ShapeNode("shape", ShapeKind.SELF,
+					emitter.radius() > 0.0 ? emitter.radius() : 3.0, 0.0, 0.0, 0.0, 0.0, "self");
+			case TELEPORT -> new ShapeNode("shape", ShapeKind.SELF, emitter.radius(), 0.0, 0.0, 0.0, 0.0, "self");
+			case PROJECTILE -> new ShapeNode("shape", ShapeKind.POINT, emitter.radius(), 0.0, 0.0, 0.0, 0.0, "aim");
+		};
+	}
+
+	private void executeTiming(ProgramRuntimeContext ctx, CompiledOp.TimingOp timingOp, @Nullable ShapeNode activeShape,
+			@Nullable Vec3 anchorCenter, int targetCap) {
+		TimingNode timing = timingOp.node();
+		Vec3 center = anchorCenter != null ? anchorCenter : ctx.origin();
+		List<CompiledOp> actions = new ArrayList<>();
+		for (CompiledOp.Child child : timingOp.children()) {
+			if (child.port() == ProgramPort.NEXT || child.port() == ProgramPort.ACTION) {
+				actions.add(child.op());
+			}
+		}
+		long now = ctx.level().getGameTime();
+		switch (timing.kind()) {
+			case INSTANT -> {
+				for (CompiledOp action : actions) {
+					executeOp(ctx, action, activeShape, center, targetCap);
+				}
+			}
+			case DELAY, CHARGE -> {
+				long due = now + Math.max(1, timing.ticks());
+				scheduleForContext(ctx, due, activeShape, center, targetCap, actions);
+			}
+			case REPEAT -> {
+				int count = Math.max(1, timing.count());
+				int interval = Math.max(1, timing.intervalTicks());
+				ProgramRuntimeContext first = ctx.withHits(new CastHits());
+				for (CompiledOp action : actions) {
+					executeOp(first, action, activeShape, center, targetCap);
+				}
+				for (int i = 1; i < count; i++) {
+					long due = now + (long) i * interval;
+					if (!scheduleForContext(ctx, due, activeShape, center, targetCap, actions)) {
+						break;
+					}
+				}
+			}
+			case PERSIST -> {
+				createAnchor(ctx, timingOp, findShapeChild(timingOp), null, timing, activeShape, targetCap);
+			}
+		}
+	}
+
+	private boolean scheduleForContext(ProgramRuntimeContext ctx, long due, @Nullable ShapeNode activeShape,
+			Vec3 center, int targetCap, List<CompiledOp> actions) {
+		CastInstance instance = ctx.instance();
+		ProgramRuntimeContext base = ctx;
+		return schedule(instance, due, nowTick -> {
+			CastInstance current = instances.get(instance.castId());
+			if (current == null || !current.active()) {
+				return;
+			}
+			ServerPlayer caster = current.casterRef();
+			if (caster == null || caster.isRemoved() || !caster.isAlive() || caster.isSpectator()) {
+				cancelInstance(current.castId(), CastInstance.State.CANCELLED, false);
+				return;
+			}
+			if (!(caster.level() instanceof ServerLevel level) || !level.dimension().equals(current.dimension())) {
+				cancelInstance(current.castId(), CastInstance.State.CANCELLED, false);
+				return;
+			}
+			ServerConfig config = VoiceSorcery.serverConfig();
+			ProgramRuntimeContext fresh = new ProgramRuntimeContext(
+					level, caster, current, config, config.toBalanceDefaults(),
+					base.origin(), base.direction(), base.power(), new CastHits(), base.depth(),
+					base.eventTarget(), base.anchor());
+			for (CompiledOp action : actions) {
+				executeOp(fresh, action, activeShape, center, targetCap);
+			}
+		});
+	}
+
+	private void executeSkyfall(ProgramRuntimeContext ctx, CompiledOp.EmitterOp emitterOp,
+			@Nullable CompiledOp.ShapeOp shapeChild, ShapeNode shape, int targetCap) {
+		EmitterNode emitter = emitterOp.node();
+		int count = Math.max(1, Math.min(emitter.count(), ctx.config().caps.maxProgramTasksPerTick));
+		Vec3 aim = resolveAimPoint(ctx, emitter, shape);
+		if (aim == null) {
+			return;
+		}
+		List<CompiledOp> actions = collectActions(emitterOp, shapeChild, null);
+		long now = ctx.level().getGameTime();
+		for (int i = 0; i < count; i++) {
+			double angle = count <= 1 ? 0.0 : (Math.PI * 2.0 * i / count);
+			double radius = Math.max(0.0, emitter.radius());
+			Vec3 impact = aim.add(Math.cos(angle) * radius * 0.5, 0.0, Math.sin(angle) * radius * 0.5);
+			long due = now + (long) i * Math.max(1, (int) Math.round(Math.max(1.0, emitter.spacing())));
+			if (i == 0) {
+				executeSkyfallImpact(ctx, actions, shape, impact, targetCap);
+			} else if (!scheduleForContext(ctx, due, shape, impact, targetCap, actions)) {
+				break;
+			}
+		}
+	}
+
+	private void executeSkyfallImpact(ProgramRuntimeContext ctx, List<CompiledOp> actions, ShapeNode shape,
+			Vec3 impact, int targetCap) {
+		ProgramRuntimeContext fresh = ctx.withHits(new CastHits()).withOriginDirection(impact, new Vec3(0.0, -1.0, 0.0));
+		for (CompiledOp action : actions) {
+			executeOp(fresh, action, shape, impact, targetCap);
+		}
+		if (fresh.level().hasChunkAt(BlockPos.containing(impact))) {
+			SpellFeedback.send(fresh.level(), impact, "quake_pulse", WordRegistry.QUAKE);
+		}
+	}
+
+	private void executeTeleport(ProgramRuntimeContext ctx, CompiledOp.EmitterOp emitterOp,
+			@Nullable CompiledOp.ShapeOp shapeChild, int targetCap) {
+		EmitterNode emitter = emitterOp.node();
+		ServerLevel level = ctx.level();
+		ServerPlayer caster = ctx.caster();
+		double distance = emitter.distance() > 0.0 ? emitter.distance() : Math.max(1.0, emitter.range());
+		Blueprint template = synthesizeBlueprint(emitter, null, ctx.config());
+		SpellContext spellContext = new SpellContext(level, caster, template, ctx.balance(), ctx.config(),
+				ctx.origin(), ctx.direction(), ctx.power(), ctx.instance().pageId(), ctx.instance().castId(),
+				new CastHits());
+		Vec3 landing = BlinkForm.findLanding(spellContext, distance);
+		if (landing == null) {
+			VoiceSorcery.LOGGER.debug("Teleport found no safe landing for {}", caster.getUUID());
+			return;
+		}
+		boolean moved = caster.teleportTo(level, landing.x, landing.y, landing.z, Set.of(),
+				caster.getYRot(), caster.getXRot(), true);
+		if (!moved) {
+			return;
+		}
+		caster.setDeltaMovement(Vec3.ZERO);
+		caster.resetFallDistance();
+		SpellFeedback.send(level, caster.position(), "blink", null);
+		ProgramRuntimeContext arrival = ctx.withHits(new CastHits())
+				.withOriginDirection(caster.getEyePosition(), caster.getLookAngle());
+		List<CompiledOp> actions = collectActions(emitterOp, shapeChild, null);
+		for (CompiledOp action : actions) {
+			executeOp(arrival, action, shapeChild != null ? shapeChild.node() : null,
+					EffectApplier.bodyCenter(caster), targetCap);
+		}
+	}
+
+	private void executeProjectile(ProgramRuntimeContext ctx, CompiledOp.EmitterOp emitterOp,
+			@Nullable CompiledOp.ShapeOp shapeChild, ShapeNode shape, int targetCap) {
+		EmitterNode emitter = emitterOp.node();
+		List<CompiledOp> actions = collectActions(emitterOp, shapeChild, null);
+		EffectNode primaryEffect = findFirstEffect(actions);
+		Blueprint blueprint = synthesizeBlueprint(emitter, primaryEffect, ctx.config());
+		SpellPower scaledPower = primaryEffect == null ? ctx.power()
+				: ctx.power().scale(Math.max(0.01, primaryEffect.potency()));
+		Vec3 look = ctx.caster().getLookAngle();
+		if (look.lengthSqr() < 1.0E-8) {
+			look = new Vec3(0.0, 0.0, 1.0);
+		}
+		look = look.normalize();
+		Vec3 spawn = ctx.caster().getEyePosition().add(look.scale(0.6));
+		double speed = emitter.speed() > 0.0 ? emitter.speed() : ctx.config().spells.flickSpeed;
+		Vec3 velocity = look.scale(speed);
+		int lifetime = emitter.lifetimeTicks() > 0 ? emitter.lifetimeTicks() : ctx.config().spells.flickLifetimeTicks;
+		boolean canSplit = emitter.splitChildren() > 0;
+		CastInstance instance = ctx.instance();
+		FlickProjectile.ImpactHook hook = (serverLevel, caster, directHit, impactPosition, direction) -> {
+			if (!instance.active()) {
+				return;
+			}
+			ProgramRuntimeContext impactCtx = new ProgramRuntimeContext(
+					serverLevel, caster, instance, VoiceSorcery.serverConfig(),
+					VoiceSorcery.serverConfig().toBalanceDefaults(),
+					impactPosition, direction, instance.power(), new CastHits(), 0, directHit, null);
+			fireImpactTriggers(impactCtx, emitterOp, shapeChild, shape, impactPosition, directHit);
+		};
+		FlickProjectile projectile = FlickProjectile.spawnWithHook(
+				ctx.level(), ctx.caster(), blueprint, scaledPower, canSplit, lifetime,
+				spawn, velocity, ctx.instance().pageId(), ctx.instance().castId(), hook);
+		if (projectile != null) {
+			SpellFeedback.send(ctx.level(), spawn, "flick_cast",
+					primaryEffect == null ? null : primaryEffect.effect());
+			long due = ctx.level().getGameTime() + Math.max(1, lifetime);
+			schedule(instance, due, nowTick -> { });
+		} else {
+			cancelInstance(instance.castId(), CastInstance.State.CANCELLED, false);
+		}
+	}
+
+	private static @Nullable EffectNode findFirstEffect(List<CompiledOp> actions) {
+		for (CompiledOp action : actions) {
+			if (action instanceof CompiledOp.EffectOp effect) {
+				return effect.node();
+			}
+		}
+		return null;
+	}
+
+	private Blueprint synthesizeBlueprint(EmitterNode emitter, @Nullable EffectNode effect, ServerConfig config) {
+		Identifier form = switch (emitter.kind()) {
+			case PROJECTILE, ZONE, AURA, SKYFALL -> WordRegistry.FLICK;
+			case BEAM -> WordRegistry.BEAM;
+			case CONE -> WordRegistry.CONE;
+			case TELEPORT -> WordRegistry.BLINK;
+		};
+		List<Identifier> modifiers = new ArrayList<>();
+		if (emitter.splitChildren() > 0) {
+			modifiers.add(WordRegistry.SPLIT);
+		}
+		if (emitter.chainJumps() > 0) {
+			modifiers.add(WordRegistry.CHAIN);
+		}
+		if (emitter.maxTargets() > 1) {
+			modifiers.add(WordRegistry.PIERCE);
+		}
+		if (emitter.detonateRadius() > 0.0) {
+			modifiers.add(WordRegistry.DETONATE);
+		}
+		int rangeLevel = 0;
+		if (emitter.kind() == EmitterKind.BEAM) {
+			int[] ranges = config.spells.beamRanges;
+			rangeLevel = closestIntIndex(ranges, emitter.range());
+		} else if (emitter.kind() == EmitterKind.CONE) {
+			int[] ranges = config.spells.coneRanges;
+			rangeLevel = closestIntIndex(ranges, emitter.range());
+		} else if (emitter.kind() == EmitterKind.TELEPORT) {
+			int[] distances = config.spells.blinkDistances;
+			rangeLevel = closestIntIndex(distances, emitter.distance());
+		}
+		int sizeLevel = 0;
+		if (emitter.kind() == EmitterKind.CONE) {
+			int[] angles = IntAngles.of(config.spells.coneHalfAnglesDegrees);
+			sizeLevel = closestIntIndex(angles, emitter.halfAngleDegrees());
+		}
+		return new Blueprint(1, form, effect == null ? null : effect.effect(), modifiers, rangeLevel, sizeLevel,
+				effect == null ? null : effect.mutation());
+	}
+
+	private record IntAngles(int[] values) {
+		static int[] of(double[] source) {
+			int[] result = new int[source.length];
+			for (int i = 0; i < source.length; i++) {
+				result[i] = (int) Math.round(source[i]);
+			}
+			return result;
+		}
+	}
+
+	private static int closestIntIndex(int[] values, double target) {
+		if (values == null || values.length == 0) {
+			return 0;
+		}
+		int best = 0;
+		double bestDistance = Double.MAX_VALUE;
+		for (int i = 0; i < values.length; i++) {
+			double distance = Math.abs(values[i] - target);
+			if (distance < bestDistance) {
+				bestDistance = distance;
+				best = i;
+			}
+		}
+		return best;
+	}
+
+	// ---------- Generic effect/shape targeting ----------
+
+	private void executeEffect(ProgramRuntimeContext ctx, CompiledOp.EffectOp effectOp, @Nullable ShapeNode activeShape,
+			@Nullable Vec3 anchorCenter, int targetCap) {
+		EffectNode effect = effectOp.node();
+		if (effect.effect() == null) {
+			return;
+		}
+		ServerPlayer caster = ctx.caster();
+		if (caster.isRemoved() || !caster.isAlive() || caster.isSpectator()) {
+			return;
+		}
+		ServerConfig config = ctx.config();
+		BalanceDefaults balance = ctx.balance();
+		Blueprint blueprint = synthesizeBlueprintForEffect(effect, config);
+		SpellPower scaledPower = ctx.power().scale(Math.max(0.01, effect.potency()));
+		if (ctx.eventTarget() != null && activeShape == null) {
+			LivingEntity target = ctx.eventTarget();
+			if (target.isAlive() && !target.isRemoved() && !target.isSpectator()
+					&& SpellTargeting.isEligible(caster, target, config)) {
+				SpellContext spellContext = new SpellContext(ctx.level(), caster, blueprint, balance, config,
+						ctx.origin(), ctx.direction(), scaledPower, ctx.instance().pageId(),
+						ctx.instance().castId(), ctx.hits());
+				EffectApplier.applyTo(spellContext, target, effect.primary());
+			}
+			return;
+		}
+		ShapeNode shape = activeShape != null ? activeShape : new ShapeNode("shape", ShapeKind.SPHERE, 2.0,
+				0.0, 0.0, 0.0, 0.0, "aim");
+		Vec3 center = anchorCenter != null ? anchorCenter
+				: (ctx.anchor() != null && ctx.anchor().fixedCenter() != null ? ctx.anchor().fixedCenter()
+				: (shape.kind() == ShapeKind.SELF ? EffectApplier.bodyCenter(caster) : ctx.origin()));
+		Vec3 direction = ctx.direction();
+		List<LivingEntity> targets = selectShapeTargets(ctx, shape, center, direction, targetCap);
+		SpellContext spellContext = new SpellContext(ctx.level(), caster, blueprint, balance, config,
+				center, direction, scaledPower, ctx.instance().pageId(), ctx.instance().castId(), ctx.hits());
+		boolean primary = effect.primary();
+		for (int i = 0; i < targets.size(); i++) {
+			LivingEntity target = targets.get(i);
+			if (ctx.hits().isReservedOrApplied(target.getUUID())) {
+				continue;
+			}
+			EffectApplier.applyTo(spellContext, target, primary && i == 0);
+		}
+	}
+
+	private Blueprint synthesizeBlueprintForEffect(EffectNode effect, ServerConfig config) {
+		return new Blueprint(1, WordRegistry.FLICK, effect.effect(), List.of(), 0, 0, effect.mutation());
+	}
+
+	private List<LivingEntity> selectShapeTargets(ProgramRuntimeContext ctx, ShapeNode shape, Vec3 center,
+			Vec3 direction, int targetCap) {
+		ServerLevel level = ctx.level();
+		ServerPlayer caster = ctx.caster();
+		ServerConfig config = ctx.config();
+		int candidateCap = Math.max(1, config.caps.maxCandidateEntitiesPerHit);
+		Vec3 dir = direction.lengthSqr() > 1.0E-8 ? direction.normalize() : new Vec3(0.0, 0.0, 1.0);
+		Blueprint template = new Blueprint(1, WordRegistry.FLICK, null, List.of(), 0, 0, null);
+		SpellContext spellContext = new SpellContext(level, caster, template, ctx.balance(), config,
+				center, dir, ctx.power(), ctx.instance().pageId(), ctx.instance().castId(), ctx.hits());
+		if (shape.kind() == ShapeKind.CONE) {
+			double range = Math.max(0.1, shape.range() > 0.0 ? shape.range() : 4.0);
+			double halfAngle = Math.toRadians(Math.max(0.0, Math.min(89.0,
+					shape.halfAngleDegrees() > 0.0 ? shape.halfAngleDegrees() : 30.0)));
+			AABB query = ConeGeometry.queryBox(center, dir, range, halfAngle, 2.0);
+			int[] evaluated = { 0 };
+			Map<UUID, LivingEntity> entities = new HashMap<>();
+			List<ConeGeometry.Target> candidates = new ArrayList<>();
+			List<Entity> found = level.getEntities(caster, query, entity -> {
+				if (evaluated[0] >= candidateCap) {
+					return false;
+				}
+				evaluated[0]++;
+				return entity instanceof LivingEntity living && eligible(caster, living, config);
+			});
+			for (Entity entity : found) {
+				if (entity instanceof LivingEntity living && entities.putIfAbsent(living.getUUID(), living) == null) {
+					candidates.add(new ConeGeometry.Target(living.getUUID(), EffectApplier.bodyCenter(living),
+							living.getBbWidth()));
+				}
+			}
+			int limit = Math.max(1, Math.min(Math.min(targetCap <= 0 ? config.caps.maxConeTargets : targetCap,
+					config.caps.maxConeTargets), ServerConfig.HARD_MAX_CONE_TARGETS));
+			List<ConeGeometry.Target> selected = ConeGeometry.selectTargets(center, dir, range, halfAngle,
+					candidates, candidateCap, limit, target -> {
+						LivingEntity living = entities.get(target.id());
+						return living != null && EffectApplier.hasLineOfSight(spellContext, center, living);
+					});
+			List<LivingEntity> result = new ArrayList<>();
+			for (ConeGeometry.Target target : selected) {
+				LivingEntity living = entities.get(target.id());
+				if (living != null) {
+					result.add(living);
+				}
+			}
+			return result;
+		}
+		if (shape.kind() == ShapeKind.LINE) {
+			double length = Math.max(0.1, shape.length() > 0.0 ? shape.length() : shape.range() > 0.0 ? shape.range() : 12.0);
+			double hitRadius = Math.max(0.05, shape.width() > 0.0 ? shape.width() * 0.5 : 0.35);
+			Vec3 end = center.add(dir.scale(length));
+			AABB sweep = new AABB(center, end).inflate(hitRadius + 1.0E-4);
+			int[] evaluated = { 0 };
+			Map<UUID, LivingEntity> entities = new HashMap<>();
+			List<BeamGeometry.Target> candidates = new ArrayList<>();
+			List<Entity> found = level.getEntities(caster, sweep, entity -> {
+				if (evaluated[0] >= candidateCap) {
+					return false;
+				}
+				evaluated[0]++;
+				return entity instanceof LivingEntity living && eligible(caster, living, config);
+			});
+			for (Entity entity : found) {
+				if (entity instanceof LivingEntity living && entities.putIfAbsent(living.getUUID(), living) == null) {
+					candidates.add(new BeamGeometry.Target(living.getUUID(), EffectApplier.bodyCenter(living),
+							living.getBoundingBox()));
+				}
+			}
+			int limit = Math.max(1, Math.min(targetCap <= 0 ? 1 : targetCap,
+					Math.min(config.caps.maxPierceTargets, ServerConfig.HARD_MAX_PIERCE_TARGETS)));
+			List<BeamGeometry.Hit> hits = BeamGeometry.selectTargets(center, dir, length, hitRadius,
+					candidates, candidateCap, limit);
+			List<LivingEntity> result = new ArrayList<>();
+			for (BeamGeometry.Hit hit : hits) {
+				LivingEntity living = entities.get(hit.id());
+				if (living != null) {
+					result.add(living);
+				}
+			}
+			return result;
+		}
+		// SPHERE / ZONE / POINT / SELF
+		double radius;
+		AABB box;
+		Vec3 effectiveCenter = center;
+		if (shape.kind() == ShapeKind.SELF) {
+			effectiveCenter = EffectApplier.bodyCenter(caster);
+			radius = Math.max(0.0, shape.radius());
+			box = caster.getBoundingBox().inflate(Math.max(radius, 0.05));
+		} else if (shape.kind() == ShapeKind.POINT) {
+			radius = shape.radius() > 0.0 ? shape.radius() : 1.5;
+			box = new AABB(effectiveCenter, effectiveCenter).inflate(radius);
+		} else {
+			radius = Math.max(0.01, shape.radius() > 0.0 ? shape.radius() : 2.0);
+			box = new AABB(effectiveCenter, effectiveCenter).inflate(radius);
+		}
+		double capRadius = Math.min(ServerConfig.HARD_MAX_AREA_RADIUS_CAP,
+				Math.max(0.0, config.spells.maxAreaRadius));
+		if (radius > capRadius && shape.kind() != ShapeKind.SELF) {
+			radius = capRadius;
+			box = new AABB(effectiveCenter, effectiveCenter).inflate(radius);
+		}
+		final double effectiveRadius = radius;
+		final Vec3 queryCenter = effectiveCenter;
+		int[] evaluated = { 0 };
+		Vec3 sightOrigin = EffectApplier.burstSightOrigin(spellContext, queryCenter);
+		List<LivingEntity> found = new ArrayList<>();
+		List<Entity> entities = level.getEntities(caster, box, entity -> {
+			if (evaluated[0] >= candidateCap) {
+				return false;
+			}
+			evaluated[0]++;
+			if (!(entity instanceof LivingEntity living) || !eligible(caster, living, config)) {
+				return false;
+			}
+			if (ctx.hits().isReservedOrApplied(living.getUUID())) {
+				return false;
+			}
+			if (shape.kind() == ShapeKind.SELF && effectiveRadius <= 0.0) {
+				if (!living.getBoundingBox().intersects(caster.getBoundingBox())) {
+					return false;
+				}
+			} else {
+				double reach = effectiveRadius + living.getBbWidth() * 0.5;
+				if (EffectApplier.bodyCenter(living).distanceToSqr(queryCenter) > reach * reach) {
+					return false;
+				}
+			}
+			return EffectApplier.hasLineOfSight(spellContext, sightOrigin, living);
+		});
+		for (Entity entity : entities) {
+			if (entity instanceof LivingEntity living) {
+				found.add(living);
+			}
+		}
+		found.sort(Comparator
+				.comparingDouble((LivingEntity target) -> EffectApplier.bodyCenter(target).distanceToSqr(queryCenter))
+				.thenComparing(Entity::getUUID));
+		int cap = shape.kind() == ShapeKind.POINT ? 1
+				: Math.max(1, Math.min(targetCap <= 0 ? config.caps.maxDetonateTargets : targetCap,
+						Math.min(config.caps.maxDetonateTargets, ServerConfig.HARD_MAX_DETONATE_TARGETS)));
+		if (shape.kind() == ShapeKind.SELF && targetCap <= 1) {
+			cap = Math.max(1, Math.min(config.caps.maxDetonateTargets, ServerConfig.HARD_MAX_DETONATE_TARGETS));
+		}
+		List<LivingEntity> result = new ArrayList<>();
+		for (LivingEntity target : found) {
+			if (result.size() >= cap) {
+				break;
+			}
+			result.add(target);
+		}
+		return result;
+	}
+
+	private static boolean eligible(ServerPlayer caster, LivingEntity living, ServerConfig config) {
+		return living != caster && living.isAlive() && !living.isRemoved() && !living.isSpectator()
+				&& SpellTargeting.isEligible(caster, living, config);
+	}
+
+	private static int shapeTargetCap(ShapeNode shape, ServerConfig config, int targetCap) {
+		return switch (shape.kind()) {
+			case POINT -> 1;
+			case SELF -> Math.max(1, targetCap <= 1 ? config.caps.maxDetonateTargets : targetCap);
+			case SPHERE, ZONE -> Math.max(1, Math.min(targetCap <= 1 ? config.caps.maxDetonateTargets : targetCap,
+					Math.min(config.caps.maxDetonateTargets, ServerConfig.HARD_MAX_DETONATE_TARGETS)));
+			case CONE -> Math.max(1, Math.min(targetCap <= 1 ? config.caps.maxConeTargets : targetCap,
+					Math.min(config.caps.maxConeTargets, ServerConfig.HARD_MAX_CONE_TARGETS)));
+			case LINE -> Math.max(1, Math.min(targetCap <= 1 ? config.caps.maxPierceTargets : targetCap,
+					Math.min(config.caps.maxPierceTargets, ServerConfig.HARD_MAX_PIERCE_TARGETS)));
+		};
+	}
+
+	// ---------- Persistent anchors and triggers ----------
+
+	private @Nullable CompiledOp.ShapeOp findShapeChild(CompiledOp op) {
+		for (CompiledOp.Child child : op.children()) {
+			if (child.port() == ProgramPort.SHAPE && child.op() instanceof CompiledOp.ShapeOp shape) {
+				return shape;
+			}
+		}
+		return null;
+	}
+
+	private @Nullable CompiledOp.TimingOp findPersistTiming(CompiledOp op) {
+		for (CompiledOp.Child child : op.children()) {
+			if (child.op() instanceof CompiledOp.TimingOp timing && timing.node().kind() == TimingKind.PERSIST) {
+				return timing;
+			}
+			if (child.port() == ProgramPort.SHAPE && child.op() instanceof CompiledOp.ShapeOp shape) {
+				for (CompiledOp.Child shapeChild : shape.children()) {
+					if (shapeChild.op() instanceof CompiledOp.TimingOp timing
+							&& timing.node().kind() == TimingKind.PERSIST) {
+						return timing;
+					}
+				}
+			}
+		}
+		return null;
+	}
+
+	private List<CompiledOp> collectActions(CompiledOp source, @Nullable CompiledOp.ShapeOp shapeChild,
+			@Nullable CompiledOp.TimingOp persist) {
+		LinkedHashMap<String, CompiledOp> actions = new LinkedHashMap<>();
+		for (CompiledOp.Child child : source.children()) {
+			if (child.port() == ProgramPort.ACTION && !(child.op() instanceof CompiledOp.TimingOp timing
+					&& timing.node().kind() == TimingKind.PERSIST)) {
+				actions.putIfAbsent(child.op().nodeId(), child.op());
+			}
+		}
+		if (shapeChild != null) {
+			for (CompiledOp.Child child : shapeChild.children()) {
+				if (child.port() == ProgramPort.ACTION && !(child.op() instanceof CompiledOp.TriggerOp)
+						&& !(child.op() instanceof CompiledOp.TimingOp timing
+						&& timing.node().kind() == TimingKind.PERSIST)) {
+					actions.putIfAbsent(child.op().nodeId(), child.op());
+				}
+			}
+		}
+		if (persist != null) {
+			for (CompiledOp.Child child : persist.children()) {
+				if ((child.port() == ProgramPort.NEXT || child.port() == ProgramPort.ACTION)
+						&& !(child.op() instanceof CompiledOp.TriggerOp)
+						&& !(child.op() instanceof CompiledOp.TimingOp timing
+						&& timing.node().kind() == TimingKind.PERSIST)) {
+					actions.putIfAbsent(child.op().nodeId(), child.op());
+				}
+			}
+		}
+		return List.copyOf(actions.values());
+	}
+
+	private void createAnchor(ProgramRuntimeContext ctx, CompiledOp sourceOp, @Nullable CompiledOp.ShapeOp shapeChild,
+			@Nullable CompiledOp.TimingOp persistTiming, @Nullable TimingNode explicitTiming,
+			@Nullable ShapeNode fallbackShape, int targetCap) {
+		CastInstance instance = ctx.instance();
+		if (!instance.active()) {
+			return;
+		}
+		ServerConfig config = ctx.config();
+		ServerLevel level = ctx.level();
+		EmitterNode emitter = sourceOp instanceof CompiledOp.EmitterOp emitterOp ? emitterOp.node() : null;
+		TimingNode timing = explicitTiming != null ? explicitTiming
+				: persistTiming != null ? persistTiming.node() : null;
+		int duration = timing != null && timing.durationTicks() > 0 ? timing.durationTicks()
+				: Math.min(config.spells.programMaxDurationTicks, Math.max(20, config.spells.wardDurationTicks));
+		int interval = timing != null && timing.intervalTicks() > 0 ? timing.intervalTicks() : 20;
+		EmitterKind kind;
+		Vec3 fixedCenter;
+		ShapeNode shape;
+		if (emitter != null) {
+			kind = emitter.kind();
+			shape = shapeChild != null ? shapeChild.node() : fallbackShape != null ? fallbackShape : defaultShapeFor(emitter);
+			if (kind == EmitterKind.ZONE) {
+				fixedCenter = resolveAimPoint(ctx, emitter, shape);
+				if (fixedCenter == null) {
+					cancelInstance(instance.castId(), CastInstance.State.CANCELLED, false);
+					return;
+				}
+			} else {
+				fixedCenter = null;
+			}
+		} else {
+			// Owner-bound PERSIST timing anchor (for Ward-style ON_DAMAGE_TAKEN).
+			kind = EmitterKind.AURA;
+			shape = fallbackShape != null ? fallbackShape : new ShapeNode("shape", ShapeKind.SELF, 2.0,
+					0.0, 0.0, 0.0, 0.0, "self");
+			fixedCenter = null;
+		}
+		// Trigger states and caps are checked before creating any anchor state.
+		List<CompiledOp> triggerOps = collectTriggerOps(sourceOp, shapeChild, persistTiming);
+		Map<String, TriggerState> states = new LinkedHashMap<>();
+		int insideCap = Math.max(64, config.caps.maxCandidateEntitiesPerHit);
+		for (CompiledOp triggerOp : triggerOps) {
+			if (!(triggerOp instanceof CompiledOp.TriggerOp trigger)) {
+				continue;
+			}
+			TriggerNode node = trigger.node();
+			int maxFires = Math.max(0, Math.min(node.maxFires(), config.caps.maxTriggerFiresPerNode));
+			states.put(node.id(), new TriggerState(node.id(), node.kind(), maxFires, insideCap));
+		}
+		if (states.size() > config.caps.maxActiveTriggersPerCast
+				|| instance.activeTriggers() + states.size() > config.caps.maxActiveTriggersPerCast
+				|| activeTriggerCount() + states.size() > config.caps.maxActiveTriggersTotal) {
+			VoiceSorcery.LOGGER.debug("Active trigger cap reached for {}; cancelling cast", instance.castId());
+			cancelInstance(instance.castId(), CastInstance.State.CANCELLED, false);
+			return;
+		}
+		if (countPersistentForCaster(instance.ownerId()) >= config.caps.maxPersistentEmittersPerCaster
+				|| anchors.size() >= config.caps.maxPersistentEmittersTotal) {
+			VoiceSorcery.LOGGER.debug("Persistent emitter cap reached for {}; cancelling cast", instance.castId());
+			cancelInstance(instance.castId(), CastInstance.State.CANCELLED, false);
+			return;
+		}
+		List<CompiledOp> actionOps = collectActions(sourceOp, shapeChild, persistTiming);
+		if (timing != null && sourceOp instanceof CompiledOp.TimingOp timingSource) {
+			actionOps = collectActions(timingSource, shapeChild, timingSource);
+		}
+		long now = level.getGameTime();
+		PersistentEmitter anchor = new PersistentEmitter(
+				nextAnchorId++,
+				instance.castId(),
+				instance.ownerId(),
+				instance.dimension(),
+				kind,
+				sourceOp,
+				shapeChild,
+				actionOps,
+				states,
+				interval,
+				now + Math.max(1, duration),
+				fixedCenter,
+				now + interval);
+		anchors.put(anchor.anchorId(), anchor);
+		instance.setActiveTriggers(instance.activeTriggers() + states.size());
+		updateMaxima();
+	}
+
+	private List<CompiledOp> collectTriggerOps(CompiledOp source, @Nullable CompiledOp.ShapeOp shapeChild,
+			@Nullable CompiledOp.TimingOp persistTiming) {
+		LinkedHashMap<String, CompiledOp> triggers = new LinkedHashMap<>();
+		collectDirectTriggers(source, triggers);
+		if (shapeChild != null) {
+			collectDirectTriggers(shapeChild, triggers);
+		}
+		if (persistTiming != null) {
+			collectDirectTriggers(persistTiming, triggers);
+		}
+		return List.copyOf(triggers.values());
+	}
+
+	private static void collectDirectTriggers(CompiledOp op, Map<String, CompiledOp> out) {
+		for (CompiledOp.Child child : op.children()) {
+			if (child.port() == ProgramPort.TRIGGER && child.op() instanceof CompiledOp.TriggerOp trigger) {
+				out.putIfAbsent(trigger.nodeId(), trigger);
+			}
+		}
+	}
+
+	private Vec3 resolveAimPoint(ProgramRuntimeContext ctx, EmitterNode emitter, ShapeNode shape) {
+		ServerLevel level = ctx.level();
+		ServerPlayer caster = ctx.caster();
+		Vec3 eye = caster.getEyePosition();
+		if (!level.hasChunkAt(BlockPos.containing(eye))) {
+			return null;
+		}
+		Vec3 direction = caster.getLookAngle();
+		if (direction.lengthSqr() < 1.0E-8) {
+			direction = new Vec3(0.0, 0.0, 1.0);
+		}
+		direction = direction.normalize();
+		double requested = Math.max(0.5, Math.max(shape.range(), emitter.range() > 0.0 ? emitter.range() : 8.0));
+		double loadedMax = 0.0;
+		for (double d = 0.0; d <= requested + 1.0E-6; d += 0.5) {
+			Vec3 point = eye.add(direction.scale(d));
+			if (!level.hasChunkAt(BlockPos.containing(point))) {
+				break;
+			}
+			loadedMax = Math.min(d, requested);
+		}
+		if (loadedMax <= 0.0) {
+			return null;
+		}
+		Vec3 end = eye.add(direction.scale(loadedMax));
+		BlockHitResult hit = level.clip(new ClipContext(eye, end, ClipContext.Block.COLLIDER,
+				ClipContext.Fluid.NONE, caster));
+		if (hit.getType() != HitResult.Type.MISS) {
+			return hit.getLocation();
+		}
+		return end;
+	}
+
+	private void runAnchorPulse(MinecraftServer server, CastInstance instance, ServerPlayer owner,
+			PersistentEmitter anchor, ServerLevel level, long now, ServerConfig config) {
+		Vec3 center = anchorCenter(anchor, owner);
+		Vec3 direction = anchor.kind() == EmitterKind.AURA ? owner.getLookAngle() : instance.direction();
+		if (direction.lengthSqr() < 1.0E-8) {
+			direction = new Vec3(0.0, 0.0, 1.0);
+		}
+		ShapeNode shape = anchor.shapeOp() != null ? anchor.shapeOp().node() : null;
+		int targetCap = anchor.sourceOp() instanceof CompiledOp.EmitterOp emitter ? emitter.node().maxTargets() : 8;
+		ProgramRuntimeContext ctx = new ProgramRuntimeContext(level, owner, instance, config,
+				config.toBalanceDefaults(), center, direction, instance.power(), new CastHits(), 0, null, anchor);
+		// Non-trigger pulse actions
+		for (CompiledOp action : anchor.actionOps()) {
+			executeOp(ctx.withHits(new CastHits()), action, shape, center, targetCap);
+		}
+		// ON_ENTER newly entered targets based on current eligible targets in shape.
+		List<CompiledOp> triggerOps = anchor.triggerOps();
+		List<LivingEntity> insideEntities = triggerOps.stream().anyMatch(op ->
+				op instanceof CompiledOp.TriggerOp trigger && trigger.node().kind() == TriggerKind.ON_ENTER)
+				? selectAnchorInsideEntities(ctx, shape != null ? shape : defaultAnchorShape(anchor), center, config)
+				: List.of();
+		Set<UUID> presentIds = new HashSet<>();
+		for (LivingEntity living : insideEntities) {
+			presentIds.add(living.getUUID());
+		}
+		for (CompiledOp triggerOp : triggerOps) {
+			if (!(triggerOp instanceof CompiledOp.TriggerOp trigger)) {
+				continue;
+			}
+			TriggerState state = anchor.triggerStates().get(trigger.nodeId());
+			if (state == null) {
+				continue;
+			}
+			switch (trigger.node().kind()) {
+				case ON_ENTER -> {
+					state.retainInside(presentIds);
+					for (LivingEntity target : insideEntities) {
+						if (!state.canFire()) {
+							break;
+						}
+						if (state.markEntered(target.getUUID())) {
+							fireTrigger(ctx, instance, anchor, trigger, state, target, center, direction);
+						}
+					}
+				}
+				case EACH_TICK -> {
+					if (state.canFire()) {
+						fireTrigger(ctx, instance, anchor, trigger, state, null, center, direction);
+					}
+				}
+				default -> {
+				}
+			}
+		}
+		instance.setActiveTriggers(activeTriggersForInstance(instance.castId()));
+	}
+
+	private ShapeNode defaultAnchorShape(PersistentEmitter anchor) {
+		if (anchor.kind() == EmitterKind.AURA) {
+			return new ShapeNode("shape", ShapeKind.SELF, 3.0, 0.0, 0.0, 0.0, 0.0, "self");
+		}
+		return new ShapeNode("shape", ShapeKind.SPHERE, 3.0, 0.0, 0.0, 0.0, 0.0, "aim");
+	}
+
+	private Vec3 anchorCenter(PersistentEmitter anchor, ServerPlayer owner) {
+		if (anchor.kind() == EmitterKind.AURA || anchor.fixedCenter() == null) {
+			return EffectApplier.bodyCenter(owner);
+		}
+		return anchor.fixedCenter();
+	}
+
+	private List<LivingEntity> selectAnchorInsideEntities(ProgramRuntimeContext ctx, ShapeNode shape, Vec3 center,
+			ServerConfig config) {
+		// Reuse target selection with no hit exclusion by using a fresh guard.
+		ProgramRuntimeContext clean = ctx.withHits(new CastHits());
+		return selectShapeTargets(clean, shape, center, ctx.direction(), Math.max(1, config.caps.maxCandidateEntitiesPerHit));
+	}
+
+	private void fireAnchorExpiry(MinecraftServer server, CastInstance instance, ServerPlayer owner,
+			PersistentEmitter anchor, ServerLevel level, long now, ServerConfig config) {
+		Vec3 center = anchorCenter(anchor, owner);
+		Vec3 direction = instance.direction();
+		ProgramRuntimeContext ctx = new ProgramRuntimeContext(level, owner, instance, config,
+				config.toBalanceDefaults(), center, direction, instance.power(), new CastHits(), 0, null, anchor);
+		for (CompiledOp triggerOp : anchor.triggerOps()) {
+			if (!(triggerOp instanceof CompiledOp.TriggerOp trigger)
+					|| trigger.node().kind() != TriggerKind.ON_EXPIRY) {
+				continue;
+			}
+			TriggerState state = anchor.triggerStates().get(trigger.nodeId());
+			if (state != null && state.canFire()) {
+				fireTrigger(ctx, instance, anchor, trigger, state, null, center, direction);
+			}
+		}
+	}
+
+	private void fireImpactTriggers(ProgramRuntimeContext ctx, CompiledOp sourceOp,
+			@Nullable CompiledOp.ShapeOp shapeChild, ShapeNode shape, Vec3 center, @Nullable LivingEntity eventTarget) {
+		CastInstance instance = ctx.instance();
+		if (!instance.active()) {
+			return;
+		}
+		LinkedHashMap<String, CompiledOp> triggers = new LinkedHashMap<>();
+		collectDirectTriggers(sourceOp, triggers);
+		if (shapeChild != null) {
+			collectDirectTriggers(shapeChild, triggers);
+		}
+		if (triggers.isEmpty()) {
+			return;
+		}
+		Map<String, TriggerState> states = instanceTriggerStates.computeIfAbsent(instance.castId(),
+				ignored -> new LinkedHashMap<>());
+		for (CompiledOp triggerOp : triggers.values()) {
+			if (!(triggerOp instanceof CompiledOp.TriggerOp trigger)
+					|| trigger.node().kind() != TriggerKind.ON_IMPACT) {
+				continue;
+			}
+			TriggerNode node = trigger.node();
+			TriggerState state = states.computeIfAbsent(node.id(), id -> new TriggerState(id, node.kind(),
+					Math.max(0, Math.min(node.maxFires(), ctx.config().caps.maxTriggerFiresPerNode)),
+					Math.max(64, ctx.config().caps.maxCandidateEntitiesPerHit)));
+			if (state.canFire()) {
+				fireTrigger(ctx, instance, null, trigger, state, eventTarget, center, ctx.direction());
+			}
+		}
+		instanceTriggerStates.put(instance.castId(), states);
+		instance.setActiveTriggers(activeTriggersForInstance(instance.castId()));
+	}
+
+	private void fireTrigger(ProgramRuntimeContext baseCtx, CastInstance instance, @Nullable PersistentEmitter anchor,
+			CompiledOp.TriggerOp triggerOp, TriggerState state, @Nullable LivingEntity eventTarget,
+			Vec3 center, Vec3 direction) {
+		ServerConfig config = baseCtx.config();
+		if (baseCtx.depth() + 1 > config.caps.maxTriggerDepth
+				|| baseCtx.depth() + 1 > instance.compiledSpell().limits().maxTriggerDepth() + 2) {
+			VoiceSorcery.LOGGER.debug("Trigger depth cap reached for {}", instance.castId());
+			return;
+		}
+		if (!state.fire()) {
+			return;
+		}
+		instance.incrementTriggerFires();
+		totalTriggerFires++;
+		Vec3 effectiveCenter = eventTarget != null ? EffectApplier.bodyCenter(eventTarget) : center;
+		Vec3 effectiveDirection = eventTarget != null
+				? eventTarget.getEyePosition().subtract(baseCtx.caster().getEyePosition()) : direction;
+		if (effectiveDirection.lengthSqr() < 1.0E-8) {
+			effectiveDirection = direction;
+		}
+		ProgramRuntimeContext ctx = new ProgramRuntimeContext(
+				baseCtx.level(), baseCtx.caster(), instance, config, baseCtx.balance(),
+				effectiveCenter, effectiveDirection, baseCtx.power(), new CastHits(),
+				baseCtx.depth() + 1, eventTarget, anchor);
+		ShapeNode shape = anchor != null && anchor.shapeOp() != null ? anchor.shapeOp().node() : null;
+		int targetCap = anchor != null && anchor.sourceOp() instanceof CompiledOp.EmitterOp emitter
+				? emitter.node().maxTargets() : 1;
+		for (CompiledOp.Child child : triggerOp.children()) {
+			if (child.port() != ProgramPort.ACTION) {
+				continue;
+			}
+			CompiledOp action = child.op();
+			if (eventTarget != null && action instanceof CompiledOp.EffectOp effectOp) {
+				executeEffect(ctx, effectOp, null, null, 1);
+			} else {
+				executeOp(ctx.withHits(new CastHits()), action, shape, effectiveCenter, targetCap);
+			}
+		}
+		if (anchor != null) {
+			instance.setActiveTriggers(activeTriggersForInstance(instance.castId()));
+		}
+	}
+
+	// ---------- Damage event hook ----------
+
+	public void onDamageTaken(ServerPlayer player, DamageSource source) {
+		if (player == null || source == null) {
+			return;
+		}
+		Entity direct = source.getDirectEntity();
+		if (!(direct instanceof LivingEntity attacker) || attacker == player) {
+			return;
+		}
+		ServerConfig config = VoiceSorcery.serverConfig();
+		if (!SpellTargeting.isEligible(player, attacker, config)) {
+			return;
+		}
+		List<PersistentEmitter> snapshot = new ArrayList<>(anchors.values());
+		for (PersistentEmitter anchor : snapshot) {
+			if (!anchor.active() || !player.getUUID().equals(anchor.ownerId())) {
+				continue;
+			}
+			CastInstance instance = instances.get(anchor.castId());
+			if (instance == null || !instance.active()) {
+				continue;
+			}
+			for (CompiledOp triggerOp : anchor.triggerOps()) {
+				if (!(triggerOp instanceof CompiledOp.TriggerOp trigger)
+						|| trigger.node().kind() != TriggerKind.ON_DAMAGE_TAKEN) {
+					continue;
+				}
+				TriggerState state = anchor.triggerStates().get(trigger.nodeId());
+				if (state == null || !state.canFire()) {
+					continue;
+				}
+				Vec3 look = player.getLookAngle();
+				ProgramRuntimeContext ctx = new ProgramRuntimeContext(
+						player.level() instanceof ServerLevel serverLevel ? serverLevel : null,
+						player, instance, config, config.toBalanceDefaults(),
+						player.getEyePosition(),
+						attacker.getEyePosition().subtract(player.getEyePosition()).lengthSqr() > 1.0E-8
+								? attacker.getEyePosition().subtract(player.getEyePosition()) : look,
+						instance.power(), new CastHits(), 0, attacker, anchor);
+				if (ctx.level() == null) {
+					continue;
+				}
+				fireTrigger(ctx, instance, anchor, trigger, state, attacker,
+						EffectApplier.bodyCenter(player), ctx.direction());
+				if (state.kind() == TriggerKind.ON_DAMAGE_TAKEN && !state.canFire()) {
+					// Legacy Ward-style end when consumed.
+					removeAnchor(anchor, false);
+					completeIfIdle(instance);
+				}
+			}
+		}
+	}
+
+	// ---------- Lifecycle cleanup ----------
+
+	public void onOwnerRemoved(UUID ownerId) {
+		if (ownerId == null) {
+			return;
+		}
+		List<CastInstance> owned = new ArrayList<>();
+		for (CastInstance instance : instances.values()) {
+			if (ownerId.equals(instance.ownerId())) {
+				owned.add(instance);
+			}
+		}
+		for (CastInstance instance : owned) {
+			cancelInstance(instance.castId(), CastInstance.State.CANCELLED, false);
+		}
+		for (PersistentEmitter anchor : new ArrayList<>(anchors.values())) {
+			if (ownerId.equals(anchor.ownerId())) {
+				removeAnchor(anchor, false);
+			}
+		}
+	}
+
+	public void onEntityUnload(Entity entity) {
+		if (entity != null) {
+			onOwnerRemoved(entity.getUUID());
+		}
+	}
+
+	public void onWorldUnload(ResourceKey<Level> dimension) {
+		if (dimension == null) {
+			return;
+		}
+		List<CastInstance> inWorld = new ArrayList<>();
+		for (CastInstance instance : instances.values()) {
+			if (dimension.equals(instance.dimension())) {
+				inWorld.add(instance);
+			}
+		}
+		for (CastInstance instance : inWorld) {
+			cancelInstance(instance.castId(), CastInstance.State.CANCELLED, false);
+		}
+	}
+
+	public void reset() {
+		instances.clear();
+		anchors.clear();
+		instanceTriggerStates.clear();
+		scheduler.clear();
+		instancesStarted = 0;
+		instancesCompleted = 0;
+		instancesCancelled = 0;
+		totalTriggerFires = 0;
+		totalTasksExecuted = 0;
+		maxInstancesObserved = 0;
+		maxAnchorsObserved = 0;
+		maxTriggersObserved = 0;
+		maxTasksObserved = 0;
+		nextAnchorId = 1L;
+	}
+
+	// ---------- Diagnostics ----------
+
+	public int activeCastInstanceCount() {
+		return (int) instances.values().stream().filter(CastInstance::active).count();
+	}
+
+	public int activePersistentEmitterCount() {
+		return (int) anchors.values().stream().filter(PersistentEmitter::active).count();
+	}
+
+	public int activeTriggerCount() {
+		int count = 0;
+		for (PersistentEmitter anchor : anchors.values()) {
+			if (!anchor.active()) {
+				continue;
+			}
+			for (TriggerState state : anchor.triggerStates().values()) {
+				if (state.canFire()) {
+					count++;
+				}
+			}
+		}
+		for (Map<String, TriggerState> states : instanceTriggerStates.values()) {
+			for (TriggerState state : states.values()) {
+				if (state.canFire()) {
+					count++;
+				}
+			}
+		}
+		return count;
+	}
+
+	public int pendingProgramTaskCount() {
+		return scheduler.pendingCount();
+	}
+
+	public int activeCastInstanceCountFor(UUID ownerId) {
+		return countInstancesForCaster(ownerId);
+	}
+
+	public int activePersistentEmitterCountFor(UUID ownerId) {
+		return countPersistentForCaster(ownerId);
+	}
+
+	public long instancesStarted() {
+		return instancesStarted;
+	}
+
+	public long instancesCompleted() {
+		return instancesCompleted;
+	}
+
+	public long instancesCancelled() {
+		return instancesCancelled;
+	}
+
+	public long totalTriggerFires() {
+		return totalTriggerFires;
+	}
+
+	public long totalTasksExecuted() {
+		return totalTasksExecuted;
+	}
+
+	public int maxInstancesObserved() {
+		return maxInstancesObserved;
+	}
+
+	public int maxAnchorsObserved() {
+		return maxAnchorsObserved;
+	}
+
+	public int maxTriggersObserved() {
+		return maxTriggersObserved;
+	}
+
+	public int maxTasksObserved() {
+		return maxTasksObserved;
+	}
+
+	private int countInstancesForCaster(UUID ownerId) {
+		int count = 0;
+		for (CastInstance instance : instances.values()) {
+			if (ownerId != null && ownerId.equals(instance.ownerId()) && instance.active()) {
+				count++;
+			}
+		}
+		return count;
+	}
+
+	private int countPersistentForCaster(UUID ownerId) {
+		int count = 0;
+		for (PersistentEmitter anchor : anchors.values()) {
+			if (anchor.active() && ownerId != null && ownerId.equals(anchor.ownerId())) {
+				count++;
+			}
+		}
+		return count;
+	}
+
+	private int activeTriggersForInstance(UUID castId) {
+		int count = 0;
+		for (PersistentEmitter anchor : anchors.values()) {
+			if (anchor.active() && castId.equals(anchor.castId())) {
+				for (TriggerState state : anchor.triggerStates().values()) {
+					if (state.canFire()) {
+						count++;
+					}
+				}
+			}
+		}
+		Map<String, TriggerState> states = instanceTriggerStates.get(castId);
+		if (states != null) {
+			for (TriggerState state : states.values()) {
+				if (state.canFire()) {
+					count++;
+				}
+			}
+		}
+		return count;
+	}
+
+	private void updateMaxima() {
+		maxInstancesObserved = Math.max(maxInstancesObserved, activeCastInstanceCount());
+		maxAnchorsObserved = Math.max(maxAnchorsObserved, activePersistentEmitterCount());
+		maxTriggersObserved = Math.max(maxTriggersObserved, activeTriggerCount());
+		maxTasksObserved = Math.max(maxTasksObserved, scheduler.pendingCount());
+	}
+
+	private @Nullable ServerPlayer resolveOwner(MinecraftServer server, CastInstance instance) {
+		if (server == null || instance == null) {
+			return null;
+		}
+		ServerPlayer player = server.getPlayerList().getPlayer(instance.ownerId());
+		if (player == null) {
+			player = instance.casterRef();
+		}
+		if (player == null || player.isRemoved() || !player.isAlive() || player.isSpectator()) {
+			return null;
+		}
+		if (!player.level().dimension().equals(instance.dimension())) {
+			return null;
+		}
+		return player;
+	}
+}

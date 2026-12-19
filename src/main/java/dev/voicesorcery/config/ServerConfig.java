@@ -50,6 +50,26 @@ public final class ServerConfig {
 	public static final int HARD_MAX_CHAIN_JUMPS = 4;
 	public static final int HARD_MAX_PENDING_AFTERSHOCKS = 256;
 	public static final double HARD_MAX_AREA_RADIUS_CAP = 16.0;
+	public static final int HARD_MAX_PROGRAM_NODES = 64;
+	public static final int HARD_MAX_PROGRAM_EDGES = 128;
+	public static final int HARD_MAX_COMPILED_OPS = 256;
+	public static final int HARD_MAX_CAST_INSTANCES_PER_CASTER = 16;
+	public static final int HARD_MAX_CAST_INSTANCES_TOTAL = 256;
+	public static final int HARD_MAX_PERSISTENT_EMITTERS_PER_CASTER = 16;
+	public static final int HARD_MAX_PERSISTENT_EMITTERS_TOTAL = 128;
+	public static final int HARD_MAX_ACTIVE_TRIGGERS_PER_CAST = 32;
+	public static final int HARD_MAX_ACTIVE_TRIGGERS_TOTAL = 256;
+	public static final int HARD_MAX_SCHEDULED_PROGRAM_TASKS = 4096;
+	public static final int HARD_MAX_PROGRAM_TASKS_PER_TICK = 1024;
+	public static final int HARD_MAX_TRIGGER_FIRES_PER_NODE = 256;
+	public static final int HARD_MAX_TRIGGER_DEPTH = 8;
+	public static final int HARD_MAX_PROGRAM_DURATION_TICKS = 1200;
+	public static final int HARD_MAX_PROGRAM_DELAY_TICKS = 200;
+	public static final int HARD_MAX_PROGRAM_CHARGE_TICKS = 200;
+	public static final int HARD_MAX_PROGRAM_INTERVAL_TICKS = 200;
+	public static final int HARD_MAX_PROGRAM_REPEAT_COUNT = 64;
+	public static final double HARD_MAX_PROGRAM_TOLL_HP = 50.0;
+	public static final double HARD_MAX_PROGRAM_MIN_HEALTH = 20.0;
 
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
 
@@ -81,6 +101,19 @@ public final class ServerConfig {
 		public int maxPierceTargets = 3;
 		public int maxDetonateTargets = 8;
 		public int maxPendingAftershocks = 128;
+		public int maxProgramNodes = 32;
+		public int maxProgramEdges = 64;
+		public int maxCompiledOps = 128;
+		public int maxCastInstancesPerCaster = 8;
+		public int maxCastInstancesTotal = 128;
+		public int maxPersistentEmittersPerCaster = 8;
+		public int maxPersistentEmittersTotal = 64;
+		public int maxActiveTriggersPerCast = 16;
+		public int maxActiveTriggersTotal = 128;
+		public int maxScheduledProgramTasks = 1024;
+		public int maxProgramTasksPerTick = 256;
+		public int maxTriggerFiresPerNode = 64;
+		public int maxTriggerDepth = 4;
 	}
 
 	public static final class WandCapsData {
@@ -248,6 +281,13 @@ public final class ServerConfig {
 		public double damageDelayPerDamage = 2.5;
 		public double aetherRegenPerSecond = 4.0;
 		public int aetherRegenDelayTicks = 40;
+		public int programMaxDurationTicks = 400;
+		public int programMaxDelayTicks = 100;
+		public int programMaxChargeTicks = 100;
+		public int programMaxIntervalTicks = 100;
+		public int programMaxRepeatCount = 16;
+		public double programMaxTollHp = 10.0;
+		public double programMinHealthAfterToll = 1.0;
 	}
 
 	public static Path configPath() {
@@ -413,6 +453,28 @@ public final class ServerConfig {
 				"caps.maxDetonateTargets");
 		caps.maxPendingAftershocks = clamp(caps.maxPendingAftershocks, 0, HARD_MAX_PENDING_AFTERSHOCKS,
 				"caps.maxPendingAftershocks");
+		caps.maxProgramNodes = clamp(caps.maxProgramNodes, 1, HARD_MAX_PROGRAM_NODES, "caps.maxProgramNodes");
+		caps.maxProgramEdges = clamp(caps.maxProgramEdges, 0, HARD_MAX_PROGRAM_EDGES, "caps.maxProgramEdges");
+		caps.maxCompiledOps = clamp(caps.maxCompiledOps, 1, HARD_MAX_COMPILED_OPS, "caps.maxCompiledOps");
+		caps.maxCastInstancesPerCaster = clamp(caps.maxCastInstancesPerCaster, 1, HARD_MAX_CAST_INSTANCES_PER_CASTER,
+				"caps.maxCastInstancesPerCaster");
+		caps.maxCastInstancesTotal = clamp(caps.maxCastInstancesTotal, 1, HARD_MAX_CAST_INSTANCES_TOTAL,
+				"caps.maxCastInstancesTotal");
+		caps.maxPersistentEmittersPerCaster = clamp(caps.maxPersistentEmittersPerCaster, 0,
+				HARD_MAX_PERSISTENT_EMITTERS_PER_CASTER, "caps.maxPersistentEmittersPerCaster");
+		caps.maxPersistentEmittersTotal = clamp(caps.maxPersistentEmittersTotal, 0,
+				HARD_MAX_PERSISTENT_EMITTERS_TOTAL, "caps.maxPersistentEmittersTotal");
+		caps.maxActiveTriggersPerCast = clamp(caps.maxActiveTriggersPerCast, 0, HARD_MAX_ACTIVE_TRIGGERS_PER_CAST,
+				"caps.maxActiveTriggersPerCast");
+		caps.maxActiveTriggersTotal = clamp(caps.maxActiveTriggersTotal, 0, HARD_MAX_ACTIVE_TRIGGERS_TOTAL,
+				"caps.maxActiveTriggersTotal");
+		caps.maxScheduledProgramTasks = clamp(caps.maxScheduledProgramTasks, 1, HARD_MAX_SCHEDULED_PROGRAM_TASKS,
+				"caps.maxScheduledProgramTasks");
+		caps.maxProgramTasksPerTick = clamp(caps.maxProgramTasksPerTick, 1, HARD_MAX_PROGRAM_TASKS_PER_TICK,
+				"caps.maxProgramTasksPerTick");
+		caps.maxTriggerFiresPerNode = clamp(caps.maxTriggerFiresPerNode, 1, HARD_MAX_TRIGGER_FIRES_PER_NODE,
+				"caps.maxTriggerFiresPerNode");
+		caps.maxTriggerDepth = clamp(caps.maxTriggerDepth, 1, HARD_MAX_TRIGGER_DEPTH, "caps.maxTriggerDepth");
 		if (voice == null) {
 			voice = new Voice();
 		}
@@ -545,6 +607,20 @@ public final class ServerConfig {
 		spells.damageDelayPerDamage = clamp(spells.damageDelayPerDamage, 0.0, 100.0, "spells.damageDelayPerDamage");
 		spells.aetherRegenPerSecond = clamp(spells.aetherRegenPerSecond, 0.0, 1000.0, "spells.aetherRegenPerSecond");
 		spells.aetherRegenDelayTicks = clamp(spells.aetherRegenDelayTicks, 0, 1200, "spells.aetherRegenDelayTicks");
+		spells.programMaxDurationTicks = clamp(spells.programMaxDurationTicks, 1, HARD_MAX_PROGRAM_DURATION_TICKS,
+				"spells.programMaxDurationTicks");
+		spells.programMaxDelayTicks = clamp(spells.programMaxDelayTicks, 1, HARD_MAX_PROGRAM_DELAY_TICKS,
+				"spells.programMaxDelayTicks");
+		spells.programMaxChargeTicks = clamp(spells.programMaxChargeTicks, 1, HARD_MAX_PROGRAM_CHARGE_TICKS,
+				"spells.programMaxChargeTicks");
+		spells.programMaxIntervalTicks = clamp(spells.programMaxIntervalTicks, 1, HARD_MAX_PROGRAM_INTERVAL_TICKS,
+				"spells.programMaxIntervalTicks");
+		spells.programMaxRepeatCount = clamp(spells.programMaxRepeatCount, 1, HARD_MAX_PROGRAM_REPEAT_COUNT,
+				"spells.programMaxRepeatCount");
+		spells.programMaxTollHp = clamp(spells.programMaxTollHp, 0.0, HARD_MAX_PROGRAM_TOLL_HP,
+				"spells.programMaxTollHp");
+		spells.programMinHealthAfterToll = clamp(spells.programMinHealthAfterToll, 1.0,
+				HARD_MAX_PROGRAM_MIN_HEALTH, "spells.programMinHealthAfterToll");
 		if (balance == null) {
 			balance = BalanceData.defaults();
 		}

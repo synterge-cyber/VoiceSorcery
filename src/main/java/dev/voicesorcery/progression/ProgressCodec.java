@@ -17,6 +17,9 @@ import com.mojang.serialization.codecs.RecordCodecBuilder;
 import dev.voicesorcery.VoiceSorcery;
 import dev.voicesorcery.blueprint.Blueprint;
 import dev.voicesorcery.blueprint.BlueprintCodec;
+import dev.voicesorcery.blueprint.SpellDocumentCodec;
+import dev.voicesorcery.program.SpellDocument;
+import dev.voicesorcery.program.SpellProgram;
 
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
@@ -101,8 +104,8 @@ public final class ProgressCodec {
 			return new PageData(
 					page.id().toString(),
 					page.displayName(),
-					BlueprintCodec.encode(page.blueprint()),
-					BlueprintCodec.encode(page.effectiveBlueprint()),
+					SpellDocumentCodec.encode(page.source()),
+					SpellDocumentCodec.encode(page.effectiveSource()),
 					page.rank(),
 					page.trials().stream().map(Identifier::toString).toList(),
 					completed,
@@ -120,50 +123,94 @@ public final class ProgressCodec {
 				VoiceSorcery.LOGGER.warn("Skipping invalid page UUID in player progress: {}", id);
 				return null;
 			}
-			Blueprint base = tryDecodeBlueprint(blueprint);
+			SpellDocument base = tryDecodeDocument(blueprint);
 			if (base == null) {
 				VoiceSorcery.LOGGER.warn("Skipping invalid page blueprint in player progress: {}", blueprint);
 				return null;
 			}
-			Blueprint canonicalBase = base.canonical();
 			Identifier mutationId = tryParseId(mutation);
-			Blueprint effective = tryDecodeBlueprint(effectiveBlueprint);
-			if (effective == null || effective.form() == null) {
-				effective = mutationId == null ? canonicalBase : canonicalBase.withMutation(mutationId);
+			SpellDocument effective = tryDecodeDocument(effectiveBlueprint);
+			if (base instanceof Blueprint canonicalBase) {
+				if (effective != null && !(effective instanceof Blueprint)) {
+					effective = null;
+				}
+				Blueprint effectiveBlueprintDoc = effective instanceof Blueprint b ? b : null;
+				if (effectiveBlueprintDoc == null || effectiveBlueprintDoc.form() == null) {
+					effectiveBlueprintDoc = mutationId == null ? canonicalBase : canonicalBase.withMutation(mutationId);
+				}
+				effectiveBlueprintDoc = effectiveBlueprintDoc.canonical();
+				if (mutationId == null) {
+					mutationId = effectiveBlueprintDoc.mutation();
+				}
+				List<Identifier> assigned = new ArrayList<>();
+				for (String raw : trials) {
+					Identifier trial = tryParseId(raw);
+					if (trial != null && TrialDefinition.byId(trial) != null && !assigned.contains(trial)) {
+						assigned.add(trial);
+					}
+				}
+				if (assigned.isEmpty()) {
+					assigned = TrialService.selectTrials(uuid, canonicalBase);
+				}
+				Set<Identifier> completed = new LinkedHashSet<>();
+				for (String raw : completedTrials) {
+					Identifier trial = tryParseId(raw);
+					if (trial != null && assigned.contains(trial)) {
+						completed.add(trial);
+					}
+				}
+				return new GrimoirePage(
+						uuid,
+						canonicalBase,
+						effectiveBlueprintDoc,
+						name == null ? "" : name,
+						Math.max(0, rank),
+						assigned,
+						completed,
+						mutationId,
+						tryParseId(forgeBiome),
+						Math.max(0L, createdAt)
+				);
 			}
-			effective = effective.canonical();
-			if (mutationId == null) {
-				mutationId = effective.mutation();
-			}
-			List<Identifier> assigned = new ArrayList<>();
-			for (String raw : trials) {
-				Identifier trial = tryParseId(raw);
-				if (trial != null && TrialDefinition.byId(trial) != null && !assigned.contains(trial)) {
-					assigned.add(trial);
+			if (base instanceof SpellProgram baseProgram) {
+				if (effective != null && !(effective instanceof SpellProgram)) {
+					effective = null;
+				}
+				SpellDocument effectiveDocument = effective == null ? baseProgram : effective;
+				List<Identifier> assigned = new ArrayList<>();
+				for (String raw : trials) {
+					Identifier trial = tryParseId(raw);
+					if (trial != null && TrialDefinition.byId(trial) != null && !assigned.contains(trial)) {
+						assigned.add(trial);
+					}
+				}
+				Set<Identifier> completed = new LinkedHashSet<>();
+				for (String raw : completedTrials) {
+					Identifier trial = tryParseId(raw);
+					if (trial != null && assigned.contains(trial)) {
+						completed.add(trial);
+					}
+				}
+				try {
+					return new GrimoirePage(
+							uuid,
+							baseProgram,
+							effectiveDocument,
+							name == null ? "" : name,
+							Math.max(0, rank),
+							assigned,
+							completed,
+							mutationId,
+							tryParseId(forgeBiome),
+							Math.max(0L, createdAt)
+					);
+				} catch (RuntimeException exception) {
+					VoiceSorcery.LOGGER.warn("Skipping malformed schema-2 page in player progress: {}",
+							exception.getMessage());
+					return null;
 				}
 			}
-			if (assigned.isEmpty()) {
-				assigned = TrialService.selectTrials(uuid, canonicalBase);
-			}
-			Set<Identifier> completed = new LinkedHashSet<>();
-			for (String raw : completedTrials) {
-				Identifier trial = tryParseId(raw);
-				if (trial != null && assigned.contains(trial)) {
-					completed.add(trial);
-				}
-			}
-			return new GrimoirePage(
-					uuid,
-					canonicalBase,
-					effective,
-					name == null ? "" : name,
-					Math.max(0, rank),
-					assigned,
-					completed,
-					mutationId,
-					tryParseId(forgeBiome),
-					Math.max(0L, createdAt)
-			);
+			return null;
 		}
 	}
 
@@ -374,6 +421,17 @@ public final class ProgressCodec {
 		}
 		try {
 			return BlueprintCodec.decode(json);
+		} catch (RuntimeException exception) {
+			return null;
+		}
+	}
+
+	private static @Nullable SpellDocument tryDecodeDocument(String json) {
+		if (json == null || json.isBlank()) {
+			return null;
+		}
+		try {
+			return SpellDocumentCodec.decode(json);
 		} catch (RuntimeException exception) {
 			return null;
 		}

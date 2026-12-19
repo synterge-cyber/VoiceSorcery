@@ -16,6 +16,12 @@ import dev.voicesorcery.blueprint.BlueprintCodec;
 import dev.voicesorcery.blueprint.BlueprintValidator;
 import dev.voicesorcery.config.ServerConfig;
 import dev.voicesorcery.debug.Phase3SelfTest;
+import dev.voicesorcery.debug.ProgramFixtures;
+import dev.voicesorcery.program.SpellProgramInspector;
+import dev.voicesorcery.program.compile.CompileContext;
+import dev.voicesorcery.program.compile.CompiledSpell;
+import dev.voicesorcery.program.compile.SpellCompiler;
+import dev.voicesorcery.spell.runtime.CastInstanceService;
 import dev.voicesorcery.progression.CodexEntry;
 import dev.voicesorcery.progression.GrimoirePage;
 import dev.voicesorcery.progression.MutationService;
@@ -396,8 +402,156 @@ public final class DebugCommands {
 									.executes(context -> dev.voicesorcery.debug.Phase9SelfTest.start(context.getSource()))
 									.then(Commands.literal("status").executes(context ->
 											dev.voicesorcery.debug.Phase9SelfTest.status(context.getSource()))))
+							.then(Commands.literal("phase10selftest")
+									.executes(context -> dev.voicesorcery.debug.Phase10SelfTest.start(context.getSource()))
+									.then(Commands.literal("status").executes(context ->
+											dev.voicesorcery.debug.Phase10SelfTest.status(context.getSource()))))
+							.then(programCommand())
 							.then(stressCommand())));
 		});
+	}
+
+	private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> programCommand() {
+		return Commands.literal("program")
+				.then(Commands.literal("list").executes(context -> {
+					if (!debugEnabled(context.getSource())) {
+						return 0;
+					}
+					StringBuilder builder = new StringBuilder("Program fixtures:");
+					for (String name : ProgramFixtures.allNames()) {
+						builder.append(' ').append(name);
+					}
+					String text = builder.toString();
+					context.getSource().sendSuccess(() -> Component.literal(text), false);
+					return 1;
+				}))
+				.then(Commands.literal("inspect")
+						.then(Commands.argument("fixture", StringArgumentType.word()).executes(context -> {
+							if (!debugEnabled(context.getSource())) {
+								return 0;
+							}
+							String name = StringArgumentType.getString(context, "fixture");
+							ProgramFixtures.Fixture fixture = ProgramFixtures.find(name).orElse(null);
+							if (fixture == null) {
+								context.getSource().sendFailure(Component.literal("Unknown program fixture: " + name));
+								return 0;
+							}
+							SpellProgramInspector.Inspection inspection = SpellProgramInspector.inspect(
+									fixture.document(), CompileContext.of(VoiceSorcery.serverConfig()), WandTier.APPRENTICE);
+							String rendered = inspection.render();
+							for (String line : rendered.split("\n")) {
+								context.getSource().sendSuccess(() -> Component.literal(line), false);
+							}
+							return inspection.valid() ? 1 : 0;
+						})))
+				.then(Commands.literal("validate")
+						.executes(context -> {
+							if (!debugEnabled(context.getSource())) {
+								return 0;
+							}
+							boolean allValid = true;
+							for (ProgramFixtures.Fixture fixture : ProgramFixtures.all()) {
+								SpellProgramInspector.Inspection inspection = SpellProgramInspector.inspect(
+										fixture.document(), CompileContext.of(VoiceSorcery.serverConfig()),
+										WandTier.APPRENTICE);
+								String text = "validate " + fixture.name() + " valid=" + inspection.valid()
+										+ (inspection.valid() ? "" : " errors=" + inspection.errors());
+								context.getSource().sendSuccess(() -> Component.literal(text), false);
+								allValid &= inspection.valid();
+							}
+							for (ProgramFixtures.Fixture fixture : ProgramFixtures.allInvalid()) {
+								SpellProgramInspector.Inspection inspection = SpellProgramInspector.inspect(
+										fixture.document(), CompileContext.of(VoiceSorcery.serverConfig()),
+										WandTier.APPRENTICE);
+								String text = "validate " + fixture.name() + " valid=" + inspection.valid()
+										+ " errors=" + inspection.errors().stream()
+										.map(error -> error.code().code()).toList();
+								context.getSource().sendSuccess(() -> Component.literal(text), false);
+								allValid &= !inspection.valid();
+							}
+							return allValid ? 1 : 0;
+						})
+						.then(Commands.argument("fixture", StringArgumentType.word()).executes(context -> {
+							if (!debugEnabled(context.getSource())) {
+								return 0;
+							}
+							String name = StringArgumentType.getString(context, "fixture");
+							ProgramFixtures.Fixture fixture = ProgramFixtures.find(name).orElse(null);
+							if (fixture == null) {
+								context.getSource().sendFailure(Component.literal("Unknown program fixture: " + name));
+								return 0;
+							}
+							SpellProgramInspector.Inspection inspection = SpellProgramInspector.inspect(
+									fixture.document(), CompileContext.of(VoiceSorcery.serverConfig()), WandTier.APPRENTICE);
+							String text = "validate " + name + " valid=" + inspection.valid()
+									+ " errors=" + inspection.errors().stream()
+									.map(error -> error.code().code()).toList();
+							if (inspection.valid()) {
+								context.getSource().sendSuccess(() -> Component.literal(text), false);
+								return 1;
+							}
+							context.getSource().sendFailure(Component.literal(text));
+							return 0;
+						})))
+				.then(Commands.literal("cast")
+						.then(Commands.argument("fixture", StringArgumentType.word())
+								.executes(context -> debugProgramCast(context.getSource(), StringArgumentType.getString(context, "fixture"), null))
+								.then(Commands.argument("tier", StringArgumentType.word()).executes(context ->
+										debugProgramCast(context.getSource(),
+												StringArgumentType.getString(context, "fixture"),
+												StringArgumentType.getString(context, "tier"))))));
+	}
+
+	private static int debugProgramCast(CommandSourceStack source, String name, String tierName) {
+		if (!debugEnabled(source)) {
+			return 0;
+		}
+		ProgramFixtures.Fixture fixture = ProgramFixtures.findValid(name).orElse(null);
+		if (fixture == null) {
+			source.sendFailure(Component.literal("Unknown valid program fixture: " + name));
+			return 0;
+		}
+		WandTier tier = WandTier.APPRENTICE;
+		if (tierName != null) {
+			if (tierName.equalsIgnoreCase("adept")) {
+				tier = WandTier.ADEPT;
+			} else if (!tierName.equalsIgnoreCase("apprentice")) {
+				source.sendFailure(Component.literal("Unknown wand tier: " + tierName));
+				return 0;
+			}
+		}
+		ServerPlayer player;
+		try {
+			player = source.getPlayerOrException();
+		} catch (Exception exception) {
+			source.sendFailure(Component.literal("Program cast requires a player source"));
+			return 0;
+		}
+		ServerConfig config = VoiceSorcery.serverConfig();
+		var result = SpellCompiler.compile(fixture.document(), new CompileContext(config.toBalanceDefaults(), config, null));
+		if (!result.success()) {
+			source.sendFailure(Component.literal("Program validation failed: " + result.errors()));
+			return 0;
+		}
+		CompiledSpell compiled = result.orThrow();
+		CastInstanceService instances = VoiceSorcery.castService().instances();
+		var instance = instances.start(player, compiled, tier, null, null);
+		if (instance == null) {
+			source.sendFailure(Component.literal("Program cast rejected (caps, health toll, or caster invalid)"));
+			return 0;
+		}
+		String text = "Program cast " + name + " castId=" + instance.castId()
+				+ " weight=" + compiled.costPlan().weight()
+				+ " aether=" + compiled.costPlan().aetherCost()
+				+ " channel=" + compiled.costPlan().channelTicks()
+				+ " cooldown=" + compiled.costPlan().cooldownTicks()
+				+ " toll=" + compiled.costPlan().healthToll()
+				+ " activeInstances=" + instances.activeCastInstanceCount()
+				+ " anchors=" + instances.activePersistentEmitterCount()
+				+ " triggers=" + instances.activeTriggerCount()
+				+ " tasks=" + instances.pendingProgramTaskCount();
+		source.sendSuccess(() -> Component.literal(text), false);
+		return 1;
 	}
 
 	private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> stressCommand() {

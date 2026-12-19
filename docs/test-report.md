@@ -138,3 +138,23 @@ Verification after revision: `./gradlew build test` **Pass** (220/220 JUnit test
 ### v0.1.4 post-release Detonate block-impact fix (2026-12-19)
 
 Area bursts centered on a struck block surface (Flick/Beam + Detonate) previously started their LOS ray inside the struck block's collision shape, so a target beside that block could be self-occluded around the corner. `EffectApplier` now backs the burst sight origin up to `0.75` blocks along the incoming cast path when the center lies on a solid block before running LOS; targets behind an intervening or struck wall remain blocked. Added two Phase 9 regressions (side-adjacent target hit, target behind struck wall blocked), increasing Phase 9 to **56/56**.
+
+
+---
+
+## v0.1.5 Verification Report (2026-12-19)
+
+Scope: composable core (schema-2 program model/codec/canonicalizer/validator/compiler/migrator, shared compiled cost/preview/power, persistence schema dispatch, bounded cast-instance runtime/scheduler/anchors/triggers/toll/lifecycle, debug tooling, docs/version). No player-facing catalogue/UI/network field changes.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Unit suite | **Pass** | `./gradlew build test` / `./gradlew test --tests 'dev.voicesorcery.*'` — **267/267** JUnit tests passed across **56** suites (existing 220 preserved plus new schema-2 codec/validator/compiler/migration/composition/cost-preview/runtime/policy tests). |
+| Build/release artifact | **Pass** | `./gradlew build test`; `build/libs/voicesorcery-0.1.5.jar` produced (2,278,794 bytes, SHA-256 `dae268b19e96035032576fb0e6c32cb042d6650fdf8455666b1fc7455cef1003`); `git diff --check` clean. |
+| Phase 3 cast-engine selftest | **Pass** | `python3 scripts/phase3-selftest.py` — 35 checks. |
+| Existing Phase 4–9 selftests | **Pass** | Sequentially rerun on v0.1.5: Phase 4 `88`, Phase 5 `51`, Phase 6 `62`, Phase 8 `35`, Phase 9 `56` checks — all PASS with legacy checks intact; no dedicated-server log contained `VoiceSorcery client initializing`. |
+| Phase 10 graph/legacy/lifecycle selftest | **Pass** | `python3 scripts/phase10-selftest.py` — 95 checks: legacy canonical/signature/cost/preview/power equivalence, legacy world cast retention, graph canonicalization/save-load/inspector/cap fixtures/negative fixtures, zone ON_ENTER, aura ON_DAMAGE_TAKEN + toll deduction/floor rejection, charge/repeat beam timeline, zone expiry ON_EXPIRY, skyfall/teleport casts, lifecycle cleanups (owner removed/entity unload/world unload/cancel/reset), zero leaks, no client class load, and source policy scan. |
+| Phase 7 stress (schema-2 + legacy rotation) | **Pass** | `python3 scripts/phase7-stress.py 30 8` passed **22 checks**: `castsCompleted=173`, `graphCasts=856`, `maxSessions=8`, `maxTrackedProjectiles=4`, `maxActualProjectiles=4`, `maxActiveStatuses=5`, `maxPendingPulses=2`, `maxCastInstances=64`, `maxPersistentEmitters=64`, `maxActiveTriggers=64`, `maxProgramTasks=28`, `avgTickMs=2.53`, `earlyAvgMs=3.39`, `lateAvgMs=1.67`, `maxTickMs=23.93`; zero leaked sessions/projectiles/instances/anchors/triggers/tasks/statuses/pulses. |
+| Simple Forge/protocol compatibility | **Pass** | `BlueprintCodecTest`, `SpellSignatureTest` legacy pins, `CostModelTest`, `PreviewMetricsTest`, `SpellPowerTest`, `BlueprintValidatorTest`, `CastPayloadCodecTest`, `TableLayoutTest`, `ProgressCodecTest` schema-1 pins remain green; `ForgePreviewS2C`/`TableSyncS2C`/`GrimoireSyncS2C` field layouts unchanged. |
+| Config compatibility | **Pass** | `ServerConfigDefaultsTest`/`ServerConfigMergeTest` pin new additive v0.1.5 defaults/clamps and old config merge preservation; schema remains `1`. |
+
+Notes: Existing custom ignored `run/config/voicesorcery/server.json` overrides (for example custom Ember damage) were preserved/restored by the selftest scripts; fixtures/tests assert relative outcomes so they work with operator overrides. Dedicated server logs contain no `VoiceSorcery client initializing` marker.

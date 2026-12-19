@@ -3,6 +3,11 @@ package dev.voicesorcery.balance;
 import java.util.Objects;
 
 import dev.voicesorcery.blueprint.Blueprint;
+import dev.voicesorcery.program.compile.CompiledSpell;
+import dev.voicesorcery.program.compile.CompileContext;
+import dev.voicesorcery.program.compile.SpellCompiler;
+import dev.voicesorcery.program.SpellDocument;
+import dev.voicesorcery.config.ServerConfig;
 import dev.voicesorcery.word.WordRegistry;
 
 /**
@@ -39,11 +44,24 @@ public record SpellPower(WandTier tier, double damage, double control, int focus
 			// path; carry a harmless uniform power so the context stays valid.
 			return new SpellPower(tier, 1.0, 1.0, 0);
 		}
-		int focus = focusPoints(blueprint, balance);
-		WandTier.Power tierPower = balance.power(tier);
-		double damage = tierPower.damage() * (1.0 + focus * balance.focusDamageBonusPerPoint());
-		double control = tierPower.control() * (1.0 + focus * balance.focusControlBonusPerPoint());
-		return new SpellPower(tier, damage, control, focus);
+		CompiledSpell compiled = SpellCompiler.compile(blueprint,
+				new CompileContext(balance, new ServerConfig(), null)).orThrow();
+		return of(compiled, tier, balance);
+	}
+
+	/** Shared compiled overload; legacy focus is exact, schema-2 focus is 0 in v0.1.5. */
+	public static SpellPower of(CompiledSpell compiled, WandTier tier, BalanceDefaults balance) {
+		Objects.requireNonNull(compiled, "compiled");
+		Objects.requireNonNull(tier, "tier");
+		Objects.requireNonNull(balance, "balance");
+		return compiled.powerPlan().resolve(tier, balance);
+	}
+
+	public static SpellPower of(SpellDocument document, WandTier tier, BalanceDefaults balance, ServerConfig config) {
+		Objects.requireNonNull(document, "document");
+		CompiledSpell compiled = SpellCompiler.compile(document,
+				new CompileContext(balance, config == null ? new ServerConfig() : config, null)).orThrow();
+		return of(compiled, tier, balance);
 	}
 
 	/**

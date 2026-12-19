@@ -5,6 +5,12 @@ import java.util.Locale;
 import java.util.Objects;
 
 import dev.voicesorcery.blueprint.Blueprint;
+import dev.voicesorcery.config.ServerConfig;
+import dev.voicesorcery.program.SpellDocument;
+import dev.voicesorcery.program.compile.CompiledSpell;
+import dev.voicesorcery.program.compile.CompileContext;
+import dev.voicesorcery.program.compile.CostPlan;
+import dev.voicesorcery.program.compile.SpellCompiler;
 import dev.voicesorcery.progression.MutationRegistry;
 import dev.voicesorcery.word.EffectWord;
 import dev.voicesorcery.word.FormWord;
@@ -40,16 +46,32 @@ public final class CostModel {
 
 	public Preview preview(Blueprint blueprint) {
 		Objects.requireNonNull(blueprint, "blueprint");
-		Blueprint canonical = blueprint.canonical();
-		int weight = weight(canonical);
-		boolean cantrip = canonical.isCantrip();
-		int aetherCost = cantrip
-				? balance.cantripAetherCost()
-				: weight * balance.aetherPerWeight();
-		int channelTicks = balance.channelBaseTicks() + balance.channelTicksPerWeight() * weight;
-		int cooldownTicks = balance.formCooldownBaseTicks(canonical.form())
-				+ balance.cooldownTicksPerWeight() * weight;
-		return new Preview(weight, aetherCost, channelTicks, cooldownTicks, summarize(canonical, weight, cantrip));
+		CompiledSpell compiled = SpellCompiler.compile(blueprint,
+				new CompileContext(balance, new ServerConfig(), null)).orThrow();
+		return preview(compiled);
+	}
+
+	/** Preview from the shared compiled representation. */
+	public Preview preview(CompiledSpell compiled) {
+		Objects.requireNonNull(compiled, "compiled");
+		CostPlan plan = compiled.costPlan();
+		Blueprint blueprint = compiled.legacyBlueprint();
+		String summary = blueprint == null
+				? graphSummary(compiled, plan)
+				: summarize(blueprint, plan.weight(), blueprint.isCantrip());
+		return new Preview(plan.weight(), plan.aetherCost(), plan.channelTicks(), plan.cooldownTicks(), summary);
+	}
+
+	public Preview preview(SpellDocument document) {
+		Objects.requireNonNull(document, "document");
+		CompiledSpell compiled = SpellCompiler.compile(document,
+				new CompileContext(balance, new ServerConfig(), null)).orThrow();
+		return preview(compiled);
+	}
+
+	private static String graphSummary(CompiledSpell compiled, CostPlan plan) {
+		return "Graph spell: weight " + plan.weight() + ", " + compiled.opCount()
+				+ " compiled ops" + (plan.hasHealthToll() ? ", health toll " + plan.healthToll() : "") + ".";
 	}
 
 	/**
@@ -58,32 +80,14 @@ public final class CostModel {
 	 */
 	public int weight(Blueprint blueprint) {
 		Objects.requireNonNull(blueprint, "blueprint");
-		Blueprint canonical = blueprint.canonical();
-		FormWord form = WordRegistry.form(canonical.form())
-				.orElseThrow(() -> new IllegalArgumentException("Unknown or non-Form word: " + canonical.form()));
-		int weight = balance.wordWeight(form.id());
+		CompiledSpell compiled = SpellCompiler.compile(blueprint,
+				new CompileContext(balance, new ServerConfig(), null)).orThrow();
+		return compiled.costPlan().weight();
+	}
 
-		if (canonical.effect() != null) {
-			EffectWord effect = WordRegistry.effect(canonical.effect())
-					.orElseThrow(() -> new IllegalArgumentException("Unknown or non-Effect word: " + canonical.effect()));
-			weight += balance.wordWeight(effect.id());
-		}
-
-		for (Identifier modifierId : canonical.modifiers()) {
-			ModifierWord modifier = WordRegistry.modifier(modifierId)
-					.orElseThrow(() -> new IllegalArgumentException("Unknown or non-Modifier word: " + modifierId));
-			weight += balance.wordWeight(modifier.id());
-		}
-
-		weight += canonical.rangeLevel() * balance.rangeSurchargePerLevel();
-		if (canonical.effect() != null) {
-			weight += canonical.sizeLevel() * balance.sizeSurchargePerLevel()
-					* balance.effectAreaFactor(canonical.effect());
-		}
-		if (canonical.mutation() != null) {
-			weight += balance.mutationWeight(canonical.mutation());
-		}
-		return weight;
+	public int weight(CompiledSpell compiled) {
+		Objects.requireNonNull(compiled, "compiled");
+		return compiled.costPlan().weight();
 	}
 
 	private String summarize(Blueprint blueprint, int weight, boolean cantrip) {

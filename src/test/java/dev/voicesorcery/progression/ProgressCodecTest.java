@@ -225,6 +225,80 @@ class ProgressCodecTest {
 		assertEquals(1, page.rank());
 	}
 
+	@Test
+	void schemaTwoDebugPageRoundTripsWithoutProgressSchemaBump() {
+		PlayerProgress progress = new PlayerProgress();
+		progress.setFirstAttunementComplete(true);
+		progress.setAether(50);
+		dev.voicesorcery.program.SpellDocument program = dev.voicesorcery.program.SpellProgramBuilder.program()
+				.entryEmitter(dev.voicesorcery.program.SpellProgramBuilder.Kind.BEAM)
+				.shape(dev.voicesorcery.program.model.ShapeKind.LINE)
+				.effect(WordRegistry.EMBER)
+				.build();
+		GrimoirePage page = GrimoirePage.createDocument(PAGE_A, program, "Debug Graph",
+				List.of(), FORGE_BIOME, 555L);
+		progress.addPage(page);
+		progress.addAttuned(PAGE_A);
+		CompoundTag encoded = encode(progress);
+		assertEquals(PlayerProgress.CURRENT_SCHEMA_VERSION, encoded.getIntOr("schema_version", -1));
+		PlayerProgress decoded = decode(encoded);
+		assertFalse(decoded.isBlocked());
+		assertEquals(PlayerProgress.CURRENT_SCHEMA_VERSION, decoded.schemaVersion());
+		GrimoirePage loaded = decoded.page(PAGE_A);
+		assertNotNull(loaded);
+		assertFalse(loaded.isLegacyBlueprint());
+		assertNull(loaded.blueprint());
+		assertNull(loaded.effectiveBlueprint());
+		assertTrue(loaded.source() instanceof dev.voicesorcery.program.SpellProgram);
+		assertEquals(SpellSignatureOf(program), loaded.baseSignature());
+		assertEquals(SpellSignatureOf(program), loaded.signature());
+		assertEquals(dev.voicesorcery.program.SpellProgramCodec.encodeCanonical(
+				(dev.voicesorcery.program.SpellProgram) program),
+				((dev.voicesorcery.program.SpellProgram) loaded.source()).canonicalJson());
+	}
+
+	private static String SpellSignatureOf(dev.voicesorcery.program.SpellDocument document) {
+		return dev.voicesorcery.blueprint.SpellSignature.of(document);
+	}
+
+	@Test
+	void schemaOneSaveJsonRemainsExactForLegacyPages() {
+		Blueprint fireDart = Blueprint.forged(WordRegistry.FLICK, WordRegistry.EMBER, List.of(), 1, 0);
+		GrimoirePage page = GrimoirePage.create(PAGE_A, fireDart, "Fire Dart", List.of(), FORGE_BIOME, 10L);
+		PlayerProgress progress = new PlayerProgress();
+		progress.addPage(page);
+		CompoundTag encoded = encode(progress);
+		CompoundTag pageTag = encoded.getListOrEmpty("pages").getCompoundOrEmpty(0);
+		assertEquals("{\"schema\":1,\"form\":\"voicesorcery:flick\",\"effect\":\"voicesorcery:ember\","
+						+ "\"modifiers\":[],\"range\":1,\"size\":0}",
+				pageTag.getStringOr("blueprint", ""));
+	}
+
+	@Test
+	void unknownDocumentSchemaPagesAreSkippedNotFatal() {
+		Blueprint fireDart = Blueprint.forged(WordRegistry.FLICK, WordRegistry.EMBER, List.of(), 1, 0);
+		CompoundTag root = new CompoundTag();
+		root.putInt("schema_version", 1);
+		net.minecraft.nbt.ListTag pages = new net.minecraft.nbt.ListTag();
+		CompoundTag bad = new CompoundTag();
+		bad.putString("id", PAGE_A.toString());
+		bad.putString("name", "Future Graph");
+		bad.putString("blueprint", "{\"schema\":99,\"entry\":\"main\"}");
+		bad.putString("effective_blueprint", "{\"schema\":99,\"entry\":\"main\"}");
+		pages.add(bad);
+		CompoundTag good = new CompoundTag();
+		good.putString("id", PAGE_B.toString());
+		good.putString("name", "Good Legacy");
+		good.putString("blueprint", BlueprintCodec.encode(fireDart));
+		good.putString("effective_blueprint", BlueprintCodec.encode(fireDart));
+		pages.add(good);
+		root.put("pages", pages);
+		PlayerProgress decoded = decode(root);
+		assertFalse(decoded.isBlocked());
+		assertNull(decoded.page(PAGE_A));
+		assertNotNull(decoded.page(PAGE_B));
+	}
+
 	private static CompoundTag encode(PlayerProgress progress) {
 		DataResult<Tag> result = ProgressCodec.CODEC.encodeStart(NbtOps.INSTANCE, progress);
 		Tag tag = result.getOrThrow();

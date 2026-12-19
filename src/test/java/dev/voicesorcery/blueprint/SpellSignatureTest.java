@@ -67,4 +67,34 @@ class SpellSignatureTest {
 		assertNotEquals(SpellSignature.of(base), SpellSignature.of(cinder));
 		assertNotEquals(SpellSignature.of(cinder), SpellSignature.of(flare));
 	}
+
+	@Test
+	void v2SignatureIsDomainSeparatedAndCosmeticIndependent() {
+		var program = dev.voicesorcery.program.SpellProgramBuilder.program()
+				.entryEmitter(dev.voicesorcery.program.SpellProgramBuilder.Kind.BEAM)
+				.shape(dev.voicesorcery.program.model.ShapeKind.LINE)
+				.effect(WordRegistry.EMBER)
+				.build();
+		String signature = SpellSignature.of(program);
+		assertEquals(64, signature.length());
+		assertTrue(signature.matches("[0-9a-f]{64}"));
+		assertEquals(signature, SpellSignature.of(program));
+		assertEquals(signature, SpellSignature.of((dev.voicesorcery.program.SpellDocument) program));
+		assertNotEquals(signature, SpellSignature.ofCanonicalJson(program.canonicalJson()),
+				"v2 program signatures must include the domain/version prefix");
+		assertNotEquals(signature, SpellSignature.of(Blueprint.forged(WordRegistry.BEAM, WordRegistry.EMBER)));
+		var mutated = dev.voicesorcery.program.SpellProgramBuilder.from(program)
+				.withParam("beam", "maxTargets", 3).build();
+		assertNotEquals(signature, SpellSignature.of(mutated));
+		var config = new dev.voicesorcery.config.ServerConfig();
+		config.spells.programMaxDurationTicks = 123;
+		config.caps.maxProgramNodes = 7;
+		var compiledA = dev.voicesorcery.program.compile.SpellCompiler.compile(program,
+				new dev.voicesorcery.program.compile.CompileContext(
+						dev.voicesorcery.balance.BalanceDefaults.defaults(), new dev.voicesorcery.config.ServerConfig(), null)).orThrow();
+		var compiledB = dev.voicesorcery.program.compile.SpellCompiler.compile(program,
+				new dev.voicesorcery.program.compile.CompileContext(config.toBalanceDefaults(), config, null)).orThrow();
+		assertEquals(compiledA.sourceSignature(), compiledB.sourceSignature());
+		assertEquals(signature, compiledA.sourceSignature());
+	}
 }

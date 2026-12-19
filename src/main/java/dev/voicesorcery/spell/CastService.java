@@ -23,6 +23,7 @@ import dev.voicesorcery.progression.ProgressionService;
 import dev.voicesorcery.progression.TrialService;
 import dev.voicesorcery.registry.ModItems;
 import dev.voicesorcery.spell.status.CombatStatusService;
+import dev.voicesorcery.spell.runtime.CastInstanceService;
 
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
@@ -30,6 +31,8 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerWorldEvents;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
@@ -65,6 +68,7 @@ public final class CastService {
 	private final WardManager wards = new WardManager();
 	private final CombatStatusService statuses = new CombatStatusService();
 	private final PendingPulseService pendingPulses = new PendingPulseService();
+	private final CastInstanceService instances = new CastInstanceService(this);
 	private final SpellExecutor executor = new SpellExecutor(this);
 	private final Map<UUID, CastSession> activeSessions = new HashMap<>();
 	private final Map<UUID, Integer> liveProjectiles = new HashMap<>();
@@ -92,6 +96,26 @@ public final class CastService {
 		return pendingPulses;
 	}
 
+	public CastInstanceService instances() {
+		return instances;
+	}
+
+	public int activeCastInstanceCount() {
+		return instances.activeCastInstanceCount();
+	}
+
+	public int activePersistentEmitterCount() {
+		return instances.activePersistentEmitterCount();
+	}
+
+	public int activeTriggerCount() {
+		return instances.activeTriggerCount();
+	}
+
+	public int pendingProgramTaskCount() {
+		return instances.pendingProgramTaskCount();
+	}
+
 	public int pendingPulseCount() {
 		return pendingPulses.pendingCount();
 	}
@@ -106,6 +130,7 @@ public final class CastService {
 		wards.clear();
 		statuses.clear();
 		pendingPulses.clear();
+		instances.reset();
 		liveProjectiles.clear();
 		lastOutcomes.clear();
 		lastRegenSyncTick.clear();
@@ -131,6 +156,7 @@ public final class CastService {
 			}
 			service.onPlayerDamaged(player, baseDamageTaken, damageTaken, blocked);
 			service.wards.tryTrigger(player, source);
+			service.instances.onDamageTaken(player, source);
 		});
 		ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
 			CastService service = VoiceSorcery.castService();
@@ -139,6 +165,7 @@ public final class CastService {
 			}
 			service.statuses.onDeath(entity);
 			service.pendingPulses.cancelOwnedBy(entity.getUUID());
+			service.instances.onOwnerRemoved(entity.getUUID());
 			if (entity instanceof ServerPlayer player) {
 				service.cancel(player);
 				service.wards.onDeath(player);
@@ -151,6 +178,13 @@ public final class CastService {
 				service.wards.onDeath(player);
 				service.statuses.onPlayerLeave(player);
 				service.pendingPulses.cancelOwnedBy(player.getUUID());
+				service.instances.onOwnerRemoved(player.getUUID());
+			}
+		});
+		ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
+			CastService service = VoiceSorcery.castService();
+			if (service != null) {
+				service.instances.onOwnerRemoved(handler.getPlayer().getUUID());
 			}
 		});
 		ServerEntityEvents.ENTITY_LOAD.register((entity, world) -> {
@@ -164,6 +198,13 @@ public final class CastService {
 			if (service != null) {
 				service.statuses.onUnload(entity);
 				service.pendingPulses.cancelOwnedBy(entity.getUUID());
+				service.instances.onEntityUnload(entity);
+			}
+		});
+		ServerWorldEvents.UNLOAD.register((server, world) -> {
+			CastService service = VoiceSorcery.castService();
+			if (service != null) {
+				service.instances.onWorldUnload(world.dimension());
 			}
 		});
 		ServerLifecycleEvents.SERVER_STARTING.register(server -> VoiceSorcery.reloadServerConfig());
@@ -200,6 +241,9 @@ public final class CastService {
 		boolean cantrip = PlayerProgress.CANTRIP_PAGE_ID.equals(pageId);
 		GrimoirePage page = rejectReason == null ? progress.resolveCastablePage(pageId) : null;
 		if (rejectReason == null && page == null) {
+			rejectReason = "page_not_found";
+		}
+		if (rejectReason == null && page != null && !page.isLegacyBlueprint()) {
 			rejectReason = "page_not_found";
 		}
 		if (rejectReason == null && !cantrip && !progress.isAttunedActive(pageId, balance.caps(tier).attunedPages())) {
@@ -349,6 +393,7 @@ public final class CastService {
 				&& tier != null
 				&& canHold(session.blueprint(), tier, balance)
 				&& page != null
+				&& page.isLegacyBlueprint()
 				&& attuned
 				&& page.effectiveBlueprint().canonical().equals(session.blueprint())
 				&& progress.aether() >= session.preview().aetherCost();
@@ -430,6 +475,7 @@ public final class CastService {
 
 	public void tick(MinecraftServer server) {
 		long now = server.overworld().getGameTime();
+		instances.tick(server, now);
 		scheduler.tick(now);
 		wards.tick(now);
 		statuses.tick(server, now);

@@ -9,19 +9,22 @@ import java.util.UUID;
 
 import dev.voicesorcery.blueprint.Blueprint;
 import dev.voicesorcery.blueprint.SpellSignature;
+import dev.voicesorcery.program.ProgramCanonicalizer;
+import dev.voicesorcery.program.SpellDocument;
+import dev.voicesorcery.program.SpellProgram;
 
 import net.minecraft.resources.Identifier;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * One owned forged page. The base blueprint never changes; Rank 1 mutation
- * selection updates {@code effectiveBlueprint} and therefore the evolved
- * signature, while display name, rank, trials and timestamps stay on the page.
+ * One owned forged page. Schema-1 Blueprint pages keep the exact v0.1.4 base
+ * and effective blueprint behavior; schema-2 SpellProgram pages are debug/test
+ * documents with their own versioned signatures.
  */
 public final class GrimoirePage {
 	private final UUID id;
-	private final Blueprint blueprint;
-	private Blueprint effectiveBlueprint;
+	private final SpellDocument source;
+	private SpellDocument effectiveSource;
 	private String displayName;
 	private int rank;
 	private List<Identifier> trials;
@@ -42,9 +45,27 @@ public final class GrimoirePage {
 			@Nullable Identifier forgeBiome,
 			long createdAt
 	) {
+		this(id,
+				(SpellDocument) Objects.requireNonNull(blueprint, "blueprint").canonical(),
+				(SpellDocument) (effectiveBlueprint == null ? null : effectiveBlueprint.canonical()),
+				displayName, rank, trials, completedTrials, mutation, forgeBiome, createdAt);
+	}
+
+	public GrimoirePage(
+			UUID id,
+			SpellDocument source,
+			@Nullable SpellDocument effectiveSource,
+			String displayName,
+			int rank,
+			List<Identifier> trials,
+			Set<Identifier> completedTrials,
+			@Nullable Identifier mutation,
+			@Nullable Identifier forgeBiome,
+			long createdAt
+	) {
 		this.id = Objects.requireNonNull(id, "id");
-		this.blueprint = Objects.requireNonNull(blueprint, "blueprint").canonical();
-		this.effectiveBlueprint = (effectiveBlueprint == null ? this.blueprint : effectiveBlueprint).canonical();
+		this.source = canonicalize(Objects.requireNonNull(source, "source"));
+		this.effectiveSource = canonicalize(effectiveSource == null ? this.source : effectiveSource);
 		this.displayName = displayName == null ? "" : displayName;
 		this.rank = Math.max(0, rank);
 		this.trials = List.copyOf(trials == null ? List.of() : trials);
@@ -58,6 +79,16 @@ public final class GrimoirePage {
 		this.mutation = mutation;
 		this.forgeBiome = forgeBiome;
 		this.createdAt = createdAt;
+	}
+
+	private static SpellDocument canonicalize(SpellDocument document) {
+		if (document instanceof Blueprint blueprint) {
+			return blueprint.canonical();
+		}
+		if (document instanceof SpellProgram program) {
+			return ProgramCanonicalizer.canonicalize(program);
+		}
+		throw new IllegalArgumentException("Unknown spell document: " + document);
 	}
 
 	public static GrimoirePage create(
@@ -83,6 +114,18 @@ public final class GrimoirePage {
 		);
 	}
 
+	public static GrimoirePage createDocument(
+			UUID id,
+			SpellDocument source,
+			String displayName,
+			List<Identifier> trials,
+			@Nullable Identifier forgeBiome,
+			long createdAt
+	) {
+		SpellDocument canonical = canonicalize(Objects.requireNonNull(source, "source"));
+		return new GrimoirePage(id, canonical, canonical, displayName, 0, trials, Set.of(), null, forgeBiome, createdAt);
+	}
+
 	public static GrimoirePage cantripTemplate() {
 		return new GrimoirePage(
 				PlayerProgress.CANTRIP_PAGE_ID,
@@ -102,12 +145,27 @@ public final class GrimoirePage {
 		return id;
 	}
 
-	public Blueprint blueprint() {
-		return blueprint;
+	/** Versioned schema-1 Blueprint or schema-2 SpellProgram source document. */
+	public SpellDocument source() {
+		return source;
 	}
 
-	public Blueprint effectiveBlueprint() {
-		return effectiveBlueprint;
+	public SpellDocument effectiveSource() {
+		return effectiveSource;
+	}
+
+	public boolean isLegacyBlueprint() {
+		return source instanceof Blueprint;
+	}
+
+	/** Schema-1 compatibility accessor; null for schema-2 debug pages. */
+	public @Nullable Blueprint blueprint() {
+		return source instanceof Blueprint blueprint ? blueprint : null;
+	}
+
+	/** Schema-1 compatibility accessor; null for schema-2 debug pages. */
+	public @Nullable Blueprint effectiveBlueprint() {
+		return effectiveSource instanceof Blueprint blueprint ? blueprint : null;
 	}
 
 	public String displayName() {
@@ -143,10 +201,6 @@ public final class GrimoirePage {
 		return trialId != null && completedTrials.contains(trialId);
 	}
 
-	/**
-	 * Marks one assigned trial complete. Unknown or already-completed trials
-	 * return false, so each trial counts at most once per page.
-	 */
 	public boolean markTrialCompleted(Identifier trialId) {
 		if (trialId == null || !trials.contains(trialId) || completedTrials.contains(trialId)) {
 			return false;
@@ -159,7 +213,6 @@ public final class GrimoirePage {
 		return completedTrials.size();
 	}
 
-	/** Completing any two assigned trials satisfies the Rank 1 requirement. */
 	public boolean hasCompletedTrialRequirement() {
 		return completedTrials.size() >= 2;
 	}
@@ -188,21 +241,19 @@ public final class GrimoirePage {
 		return mutation != null;
 	}
 
-	/** Signature of the base forged blueprint. */
 	public String baseSignature() {
-		return SpellSignature.of(blueprint);
+		return SpellSignature.of(source);
 	}
 
-	/** Signature of the effective (possibly evolved) blueprint. */
 	public String signature() {
-		return SpellSignature.of(effectiveBlueprint);
+		return SpellSignature.of(effectiveSource);
 	}
 
 	public void applyMutation(Identifier mutationId, Blueprint evolved, int newRank) {
 		Objects.requireNonNull(mutationId, "mutationId");
 		Blueprint evolvedCanonical = Objects.requireNonNull(evolved, "evolved").canonical();
 		this.mutation = mutationId;
-		this.effectiveBlueprint = evolvedCanonical;
+		this.effectiveSource = evolvedCanonical;
 		this.rank = Math.max(0, newRank);
 	}
 

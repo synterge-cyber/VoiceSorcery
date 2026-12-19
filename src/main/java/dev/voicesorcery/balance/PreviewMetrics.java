@@ -4,6 +4,18 @@ import java.util.Objects;
 
 import dev.voicesorcery.blueprint.Blueprint;
 import dev.voicesorcery.config.ServerConfig;
+import dev.voicesorcery.program.SpellDocument;
+import dev.voicesorcery.program.compile.CompiledOp;
+import dev.voicesorcery.program.compile.CompiledSpell;
+import dev.voicesorcery.program.compile.CompileContext;
+import dev.voicesorcery.program.compile.SpellCompiler;
+import dev.voicesorcery.program.model.EffectNode;
+import dev.voicesorcery.program.model.EmitterNode;
+import dev.voicesorcery.program.model.ShapeKind;
+import dev.voicesorcery.program.model.ShapeNode;
+import dev.voicesorcery.program.model.TimingKind;
+import dev.voicesorcery.program.model.TimingNode;
+import dev.voicesorcery.program.model.TriggerNode;
 import dev.voicesorcery.progression.MutationRegistry;
 import dev.voicesorcery.spell.CastHits;
 import dev.voicesorcery.spell.EffectApplier;
@@ -68,12 +80,50 @@ public record PreviewMetrics(int maxTargets, double areaBlocks, double expectedT
 		if (canonical.isCantrip() || canonical.effect() == null || canonical.form() == null) {
 			return new PreviewMetrics(0, 0.0, 0.0);
 		}
+		if (WordRegistry.form(canonical.form()).isEmpty() || WordRegistry.effect(canonical.effect()).isEmpty()) {
+			return new PreviewMetrics(0, 0.0, 0.0);
+		}
+		var result = SpellCompiler.compile(canonical, new CompileContext(config.toBalanceDefaults(), config, null));
+		if (!result.success()) {
+			return new PreviewMetrics(0, 0.0, 0.0);
+		}
+		return compute(result.orThrow(), config, tier);
+	}
+
+	/** Shared compiled representation overload. Legacy programs keep exact v0.1.4 metrics. */
+	public static PreviewMetrics compute(CompiledSpell compiled, ServerConfig config, WandTier tier) {
+		Objects.requireNonNull(compiled, "compiled");
+		Objects.requireNonNull(config, "config");
+		Objects.requireNonNull(tier, "tier");
+		Blueprint legacy = compiled.legacyBlueprint();
+		if (legacy != null) {
+			return computeLegacy(legacy, config, tier);
+		}
+		return computeGraph(compiled, config, tier);
+	}
+
+	public static PreviewMetrics compute(SpellDocument document, ServerConfig config, WandTier tier) {
+		Objects.requireNonNull(document, "document");
+		Objects.requireNonNull(config, "config");
+		Objects.requireNonNull(tier, "tier");
+		var result = SpellCompiler.compile(document, new CompileContext(config.toBalanceDefaults(), config, null));
+		if (!result.success()) {
+			return new PreviewMetrics(0, 0.0, 0.0);
+		}
+		return compute(result.orThrow(), config, tier);
+	}
+
+	private static PreviewMetrics computeLegacy(Blueprint blueprint, ServerConfig config, WandTier tier) {
+		Blueprint canonical = blueprint.canonical();
+		if (canonical.isCantrip() || canonical.effect() == null || canonical.form() == null) {
+			return new PreviewMetrics(0, 0.0, 0.0);
+		}
 		FormWord form = WordRegistry.form(canonical.form()).orElse(null);
 		if (form == null || WordRegistry.effect(canonical.effect()).isEmpty()) {
 			return new PreviewMetrics(0, 0.0, 0.0);
 		}
 		BalanceDefaults balance = config.toBalanceDefaults();
-		SpellPower power = SpellPower.of(canonical, tier, balance);
+		SpellPower power = compiledPower(canonical, tier, balance);
 		ServerConfig.Spells spells = config.spells;
 		Identifier formId = form.id();
 		Identifier effectId = canonical.effect();
@@ -148,6 +198,182 @@ public record PreviewMetrics(int maxTargets, double areaBlocks, double expectedT
 		return new PreviewMetrics(acc.targets, area, acc.damage);
 	}
 
+	private static SpellPower compiledPower(Blueprint canonical, WandTier tier, BalanceDefaults balance) {
+		if (canonical.isCantrip()) {
+			return new SpellPower(tier, 1.0, 1.0, 0);
+		}
+		int focus = SpellPower.focusPoints(canonical, balance);
+		WandTier.Power tierPower = balance.power(tier);
+		return new SpellPower(tier,
+				tierPower.damage() * (1.0 + focus * balance.focusDamageBonusPerPoint()),
+				tierPower.control() * (1.0 + focus * balance.focusControlBonusPerPoint()),
+				focus);
+	}
+
+	/** Generic schema-2 walker: sums per-action/target capped applications and nominal direct damage. */
+	private static PreviewMetrics computeGraph(CompiledSpell compiled, ServerConfig config, WandTier tier) {
+		BalanceDefaults balance = config.toBalanceDefaults();
+		SpellPower power = SpellPower.of(compiled, tier, balance);
+		GraphWalk walk = new GraphWalk(config, power);
+		walk.visit(compiled.entryOp(), 1, 1);
+		double area = graphArea(compiled.entryOp(), config);
+		return new PreviewMetrics(Math.min(CastHits.HARD_CAP, walk.targets), area, walk.damage);
+	}
+
+	private static double graphArea(CompiledOp op, ServerConfig config) {
+		double largest = 0.0;
+		if (op instanceof CompiledOp.ShapeOp shapeOp) {
+			ShapeNode shape = shapeOp.node();
+			largest = Math.max(largest, shapeArea(shape));
+			if (shape.kind() == ShapeKind.SPHERE || shape.kind() == ShapeKind.ZONE) {
+				double cap = Math.min(ServerConfig.HARD_MAX_AREA_RADIUS_CAP, config.spells.maxAreaRadius);
+				double radius = Math.min(cap, Math.max(0.0, shape.radius()));
+				largest = Math.max(largest, Math.PI * radius * radius);
+			}
+		}
+		for (CompiledOp.Child child : op.children()) {
+			largest = Math.max(largest, graphArea(child.op(), config));
+		}
+		return sanitizeNonNegative(largest);
+	}
+
+	private static double shapeArea(ShapeNode shape) {
+		return switch (shape.kind()) {
+			case SPHERE, ZONE -> Math.PI * shape.radius() * shape.radius();
+			case CONE -> Math.toRadians(Math.max(0.0, shape.halfAngleDegrees())) * shape.range() * shape.range();
+			case LINE -> Math.max(0.0, shape.length()) * Math.max(0.0, shape.width());
+			case POINT, SELF -> 0.0;
+		};
+	}
+
+	private static final class GraphWalk {
+		final ServerConfig config;
+		final SpellPower power;
+		int targets;
+		double damage;
+
+		GraphWalk(ServerConfig config, SpellPower power) {
+			this.config = config;
+			this.power = power;
+		}
+
+		void visit(CompiledOp op, int invocations, int targetCap) {
+			if (targets >= CastHits.HARD_CAP) {
+				return;
+			}
+			switch (op) {
+				case CompiledOp.EmitterOp emitterOp -> {
+					EmitterNode emitter = emitterOp.node();
+					int cap = Math.max(1, emitter.maxTargets());
+					int shapeCap = emitterShapeCap(emitterOp);
+					int effectiveCap = Math.max(1, Math.min(cap, shapeCap));
+					for (CompiledOp.Child child : emitterOp.children()) {
+						if (child.port() == dev.voicesorcery.program.model.ProgramPort.COST) {
+							continue;
+						}
+						visit(child.op(), invocations, effectiveCap);
+					}
+				}
+				case CompiledOp.ShapeOp shapeOp -> {
+					int cap = shapeCap(shapeOp.node(), config, targetCap);
+					for (CompiledOp.Child child : shapeOp.children()) {
+						visit(child.op(), invocations, Math.min(cap, targetCap <= 0 ? cap : cap));
+					}
+				}
+				case CompiledOp.TimingOp timingOp -> {
+					TimingNode timing = timingOp.node();
+					long multiplier = switch (timing.kind()) {
+						case INSTANT, DELAY, CHARGE -> 1L;
+						case REPEAT -> Math.max(0, timing.count());
+						case PERSIST -> Math.max(0, timing.intervalTicks()) > 0
+								? (timing.durationTicks() + timing.intervalTicks() - 1) / timing.intervalTicks() : 0L;
+					};
+					int bounded = (int) Math.min(Integer.MAX_VALUE / 64L, Math.max(0L, multiplier)) * invocations;
+					for (CompiledOp.Child child : timingOp.children()) {
+						visit(child.op(), Math.max(0, bounded), targetCap);
+					}
+				}
+				case CompiledOp.TriggerOp triggerOp -> {
+					TriggerNode trigger = triggerOp.node();
+					int fires = Math.max(0, Math.min(trigger.maxFires(), config.caps.maxTriggerFiresPerNode));
+					int bounded = (int) Math.min(Integer.MAX_VALUE / 64L, (long) invocations * fires);
+					for (CompiledOp.Child child : triggerOp.children()) {
+						visit(child.op(), Math.max(0, bounded), targetCap);
+					}
+				}
+				case CompiledOp.EffectOp effectOp -> {
+					EffectNode effect = effectOp.node();
+					long applications = (long) Math.max(0, invocations) * Math.max(1, targetCap);
+					for (long i = 0; i < applications && targets < CastHits.HARD_CAP; i++) {
+						GraphEffectResult result = graphEffectDamage(effect, config, power);
+						targets++;
+						if (result.damage() > 0.0) {
+							damage += result.damage();
+						}
+					}
+					for (CompiledOp.Child child : effectOp.children()) {
+						if (child.op() instanceof CompiledOp.EffectOp) {
+							visit(child.op(), invocations, 1);
+						}
+					}
+				}
+				case CompiledOp.CostOp costOp -> {
+				}
+			}
+		}
+
+		private int emitterShapeCap(CompiledOp.EmitterOp emitterOp) {
+			for (CompiledOp.Child child : emitterOp.children()) {
+				if (child.port() == dev.voicesorcery.program.model.ProgramPort.SHAPE
+						&& child.op() instanceof CompiledOp.ShapeOp shapeOp) {
+					return shapeCap(shapeOp.node(), config, emitterOp.node().maxTargets());
+				}
+			}
+			return Math.max(1, emitterOp.node().maxTargets());
+		}
+	}
+
+	private record GraphEffectResult(double damage) {
+	}
+
+	private static int shapeCap(ShapeNode shape, ServerConfig config, int emitterCap) {
+		return switch (shape.kind()) {
+			case POINT, SELF -> 1;
+			case SPHERE, ZONE -> Math.min(Math.max(1, emitterCap), DetonateModifier.maxTargets(config));
+			case CONE -> Math.max(1, Math.min(config.caps.maxConeTargets, ServerConfig.HARD_MAX_CONE_TARGETS));
+			case LINE -> Math.max(1, Math.min(config.caps.maxPierceTargets, ServerConfig.HARD_MAX_PIERCE_TARGETS));
+		};
+	}
+
+	private static GraphEffectResult graphEffectDamage(EffectNode effect, ServerConfig config, SpellPower power) {
+		Identifier effectId = effect.effect();
+		if (effectId == null) {
+			return new GraphEffectResult(0.0);
+		}
+		ServerConfig.Spells spells = config.spells;
+		SpellPower scaled = power.scale(Math.max(0.0, effect.potency()));
+		Identifier mutation = effect.mutation();
+		double damage;
+		if (WordRegistry.EMBER.equals(effectId)) {
+			damage = EmberEffect.scaled(spells, scaled, PVE,
+					MutationRegistry.CINDER.equals(mutation)).directDamage();
+		} else if (WordRegistry.RIME.equals(effectId)) {
+			damage = RimeEffect.scaled(spells, scaled, PVE,
+					MutationRegistry.DEEP_CHILL.equals(mutation),
+					MutationRegistry.FROSTBITE.equals(mutation), false).damage();
+		} else if (WordRegistry.SHOCK.equals(effectId)) {
+			boolean overload = effect.primary() && MutationRegistry.OVERLOAD.equals(mutation);
+			damage = ShockEffect.scaled(spells, scaled, PVE, overload).damage();
+		} else if (WordRegistry.REND.equals(effectId)) {
+			damage = RendEffect.directDamage(spells, scaled, PVE);
+		} else if (WordRegistry.QUAKE.equals(effectId)) {
+			damage = QuakeEffect.directDamage(spells, scaled, PVE);
+		} else {
+			damage = 0.0;
+		}
+		return new GraphEffectResult(Double.isFinite(damage) && damage > 0.0 ? damage : 0.0);
+	}
+
 	/** Square-block footprint of the largest relevant area/shape, or 0. */
 	public static double areaBlocks(Blueprint blueprint, ServerConfig config) {
 		Objects.requireNonNull(blueprint, "blueprint");
@@ -191,6 +417,16 @@ public record PreviewMetrics(int maxTargets, double areaBlocks, double expectedT
 			}
 		}
 		return sanitizeNonNegative(largest);
+	}
+
+	public static double areaBlocks(CompiledSpell compiled, ServerConfig config) {
+		Objects.requireNonNull(compiled, "compiled");
+		Objects.requireNonNull(config, "config");
+		Blueprint legacy = compiled.legacyBlueprint();
+		if (legacy != null) {
+			return areaBlocks(legacy, config);
+		}
+		return graphArea(compiled.entryOp(), config);
 	}
 
 	private static int initialTargets(

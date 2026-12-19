@@ -1,0 +1,137 @@
+package dev.voicesorcery.program.compile;
+
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+import dev.voicesorcery.balance.PreviewMetrics;
+import dev.voicesorcery.balance.WandTier;
+import dev.voicesorcery.config.ServerConfig;
+import dev.voicesorcery.program.SpellProgram;
+import dev.voicesorcery.program.model.EmitterKind;
+import dev.voicesorcery.program.model.EmitterNode;
+import dev.voicesorcery.program.model.ProgramNode;
+import dev.voicesorcery.program.model.TimingKind;
+import dev.voicesorcery.program.model.TimingNode;
+import dev.voicesorcery.program.model.TriggerNode;
+
+/** Debug/preview record for compiled programs with budget usage and toll. */
+public record ProgramPreview(
+		int maxTargets,
+		double areaBlocks,
+		double expectedTotalDamage,
+		double healthToll,
+		int totalDurationTicks,
+		int chargeTicks,
+		int maxRepeatCount,
+		int persistentEmitterCount,
+		int triggerCount,
+		int nodeCount,
+		int opCount,
+		int scheduledTaskEstimate,
+		Map<String, Integer> budgetUsage,
+		boolean withinBudget
+) {
+	public ProgramPreview {
+		budgetUsage = Collections.unmodifiableMap(new LinkedHashMap<>(budgetUsage == null ? Map.of() : budgetUsage));
+	}
+
+	public static ProgramPreview compute(CompiledSpell compiled, ServerConfig config, WandTier tier) {
+		ServerConfig cfg = config == null ? new ServerConfig() : config;
+		WandTier actualTier = tier == null ? WandTier.APPRENTICE : tier;
+		PreviewMetrics metrics = PreviewMetrics.compute(compiled, cfg, actualTier);
+		ProgramLimits limits = compiled.limits();
+		SpellProgram program = compiled.canonicalProgram();
+		int anchorEmitters = 0;
+		int persistTimings = 0;
+		int triggers = 0;
+		int maxRepeat = 0;
+		int duration = 0;
+		int scheduled = 0;
+		if (program != null) {
+			for (ProgramNode node : program.nodes()) {
+				if (node instanceof EmitterNode emitter
+						&& (emitter.kind() == EmitterKind.ZONE || emitter.kind() == EmitterKind.AURA)) {
+					anchorEmitters++;
+				}
+				if (node instanceof TriggerNode) {
+					triggers++;
+				}
+				if (node instanceof TimingNode timing) {
+					switch (timing.kind()) {
+						case CHARGE, DELAY -> {
+							scheduled += 1;
+							duration += timing.ticks();
+						}
+						case REPEAT -> {
+							scheduled += Math.max(0, timing.count());
+							maxRepeat = Math.max(maxRepeat, timing.count());
+							duration += Math.max(0, (timing.count() - 1) * timing.intervalTicks());
+						}
+						case PERSIST -> {
+							persistTimings++;
+							duration += Math.max(0, timing.durationTicks());
+							if (timing.intervalTicks() > 0) {
+								scheduled += (timing.durationTicks() + timing.intervalTicks() - 1) / timing.intervalTicks();
+							}
+						}
+						case INSTANT -> {
+						}
+					}
+				}
+				if (node instanceof TriggerNode trigger) {
+					duration = Math.max(duration, Math.max(0, trigger.durationTicks()));
+				}
+			}
+		}
+		// Account for Delay/Charge nested inside compiled op tree in addition to nodes.
+		int nestedDuration = maxTimelineDuration(compiled.entryOp());
+		duration = Math.max(duration, nestedDuration);
+		CostPlan plan = compiled.costPlan();
+		double toll = plan.healthToll();
+		int persistent = anchorEmitters > 0 ? anchorEmitters : persistTimings;
+		Map<String, Integer> budget = new LinkedHashMap<>();
+		budget.put("nodes", compiled.nodeCount());
+		budget.put("edges", program == null ? 0 : program.edges().size());
+		budget.put("compiledOps", compiled.opCount());
+		budget.put("triggers", triggers);
+		budget.put("persistentEmitters", persistent);
+		budget.put("scheduledTasks", scheduled);
+		budget.put("durationTicks", duration);
+		budget.put("healthToll", (int) Math.ceil(toll));
+		boolean within = compiled.nodeCount() <= limits.maxNodes()
+				&& (program == null || program.edges().size() <= limits.maxEdges())
+				&& compiled.opCount() <= limits.maxCompiledOps()
+				&& triggers <= limits.maxActiveTriggersPerCast()
+				&& persistent <= limits.maxPersistentEmittersPerCaster()
+				&& scheduled <= limits.maxScheduledProgramTasks()
+				&& duration <= limits.maxDurationTicks()
+				&& toll <= limits.maxTollHp();
+		return new ProgramPreview(
+				metrics.maxTargets(), metrics.areaBlocks(), metrics.expectedTotalDamage(), toll,
+				duration, plan.chargeTicks(), maxRepeat, persistent, triggers,
+				compiled.nodeCount(), compiled.opCount(), scheduled, budget, within);
+	}
+
+	private static int maxTimelineDuration(CompiledOp op) {
+		if (op instanceof CompiledOp.TimingOp timingOp) {
+			TimingNode timing = timingOp.node();
+			int self = switch (timing.kind()) {
+				case INSTANT -> 0;
+				case CHARGE, DELAY -> Math.max(0, timing.ticks());
+				case REPEAT -> Math.max(0, (timing.count() - 1) * timing.intervalTicks());
+				case PERSIST -> Math.max(0, timing.durationTicks());
+			};
+			int childMax = 0;
+			for (CompiledOp.Child child : timingOp.children()) {
+				childMax = Math.max(childMax, maxTimelineDuration(child.op()));
+			}
+			return self + childMax;
+		}
+		int max = 0;
+		for (CompiledOp.Child child : op.children()) {
+			max = Math.max(max, maxTimelineDuration(child.op()));
+		}
+		return max;
+	}
+}

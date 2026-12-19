@@ -62,6 +62,17 @@ Automated coverage is recorded in PROGRESS.md, `docs/test-report.md`, and `scrip
 - [ ] Old v0.1.3 pages (including Ember+Flare, Flick+Split, Shock+Chain mutation, and Rime/Rend mutations) load without migration or signature changes and cast identically; old `server.json` values load additively and a regenerated config shows v0.1.4 defaults (Beam/Cone cooldowns, Quake/Chain/Pierce/Detonate fields and caps).
 - [ ] Dedicated server with two clients: Beam/Cone/Quake/modifier casts, Aftershock pulses, and statuses never crash; no client-only class loads server-side; `/voicesorcery reload` applies config changes and pending pulses clear cleanly on logout/reset.
 
+## v0.1.5 composable-core manual/debug checklist
+
+Automated coverage is recorded in PROGRESS.md, `docs/test-report.md`, `scripts/phase10-selftest.py`, and updated `scripts/phase7-stress.py`; these checks are the manual follow-up for operators/testers with a real client session:
+
+- [ ] Legacy regression sweep: representative schema-1 pages across all 5 Forms, 6 Effects, 4 Modifiers, and 12 mutations retain v0.1.4 damage/control/status/cooldown/trial behavior and unchanged canonical JSON/signature in debug/table output; old pages load and cast after upgrading without migration.
+- [ ] Enable `debugCommandsEnabled`, then run `/voicesorcery debug program list`, `inspect zone_enter`, `validate` (all valid fixtures report valid and negative fixtures report their expected error codes), and `cast beam_pierce` / `cast zone_enter` (server-side graph casts work and diagnostics show bounded instances/anchors/triggers/tasks).
+- [ ] Inspect `inspect` output for cost/preview/budget fields: health toll and floor rejection, explicit Aether/cooldown/charge-time, repeat/duration/task counts, and caps resolved from `server.json`.
+- [ ] Runtime timeline/trigger smoke: Charge/Delay/Repeat/Persist ordering, Zone/Aura/Skyfall/Projectile/Beam/Cone/Teleport behavior, ON_ENTER newly-entered firing, EACH_TICK pulse bounds, ON_EXPIRY only on normal expiry (not cancel/cleanup), ON_DAMAGE_TAKEN Ward-style consumption, and ON_IMPACT trigger firing.
+- [ ] Lifecycle cleanup smoke: cast persistent zones/auras then test owner death, logout/disconnect, entity/chunk unload, world unload/server stop/reset, cancellation, and normal expiry; `/voicesorcery debug state` and diagnostics must show zero leaked cast instances, persistent emitters, active triggers, scheduled tasks, projectiles, statuses, and pending pulses. Confirm no chunk loads/block changes/client classes during graph runtime.
+- [ ] Stress: `python3 scripts/phase7-stress.py 30 8` passes legacy + schema-2 graph rotation, reports `graphCasts>0`, stays within instance/emitter/trigger/task/tick caps, and drains to zero.
+
 ## Observations / notes
 
 _No human playtest session has been run yet (headless build environment). Record per-player times, quotes, and findings here during the manual session, then add any larger changes as v0.2 candidates in the Decision Log rather than pulling them into v0.1._

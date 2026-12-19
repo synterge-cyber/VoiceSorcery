@@ -1,4 +1,4 @@
-# VoiceSorcery — Dedicated Server Setup (v0.1.4)
+# VoiceSorcery — Dedicated Server Setup (v0.1.5)
 
 This guide is for running VoiceSorcery on a small dedicated Fabric server with friends. No Simple Voice Chat, LLM service, Cloth Config, or Mod Menu is required on either side.
 
@@ -10,14 +10,14 @@ This guide is for running VoiceSorcery on a small dedicated Fabric server with f
 | Fabric Loader | `0.20.1` (server and every client) |
 | Java | Java 21 runtime for the server and clients |
 | Fabric API | `0.141.7+1.21.11` (or the current 1.21.11 release) |
-| VoiceSorcery | `build/libs/voicesorcery-0.1.4.jar` from this repository |
+| VoiceSorcery | `build/libs/voicesorcery-0.1.5.jar` from this repository |
 
 Build the release jar from the repository root with a JDK 25 Gradle JVM (only needed to build; the game runs on Java 21):
 
 ```bash
 export JAVA_HOME=/path/to/jdk-25
 ./gradlew build test
-ls build/libs/voicesorcery-0.1.4.jar
+ls build/libs/voicesorcery-0.1.5.jar
 ```
 
 ## 2. Server install
@@ -26,7 +26,7 @@ ls build/libs/voicesorcery-0.1.4.jar
 2. Accept the Minecraft EULA in `eula.txt` (`eula=true`).
 3. Create a `mods/` directory and place these jars inside:
    - `fabric-api-0.141.7+1.21.11.jar` (or matching 1.21.11 Fabric API release)
-   - `voicesorcery-0.1.4.jar`
+   - `voicesorcery-0.1.5.jar`
 4. Start the server with Java 21, for example:
    ```bash
    java -Xmx4G -jar fabric-server-launch.jar nogui
@@ -40,9 +40,9 @@ VoiceSorcery is server-authoritative for progression, costs, cooldowns, damage, 
 Every player needs the same Minecraft 1.21.11 + Fabric Loader `0.20.1` setup, with these jars in their client `mods/` folder:
 
 - `fabric-api-0.141.7+1.21.11.jar`
-- `voicesorcery-0.1.4.jar`
+- `voicesorcery-0.1.5.jar`
 
-v0.1.4 appends three preview metric fields to `ForgePreviewS2C`; clients and servers must run the same VoiceSorcery release. Blueprint, progress, and config schemas remain version `1`, and existing v0.1.3 pages/saves remain valid.
+v0.1.5 keeps all network payloads unchanged (including v0.1.4 appended preview metric fields); clients and servers must run the same VoiceSorcery release. Blueprint, progress, and config schemas remain version `1`, and existing schema-1 pages/saves/signatures remain valid. Schema-2 graph debug pages are debug/test-only and must be deleted before downgrading to v0.1.4.
 
 No extra speech libraries, models, or native files are needed on clients. Each client keeps only local preferences (mode, selected page, microphone device) in `config/voicesorcery/client.json`. Players can use keyboard mode whenever the host speech service is unavailable or no microphone works. Spoken names are assigned in game with one to three real English words; no recording step is required.
 
@@ -140,6 +140,17 @@ Release default is `false`: the `/voicesorcery debug ...` command tree is hidden
 - **Config regeneration caveat / upgrading from v0.1.3:** config fields are merged additively and existing custom `server.json` values are preserved on load (schema stays version `1`). v0.1.4 adds the new `caps.*`, Beam/Cone/quake/chain/pierce/detonate `spells.*` fields, and Beam/Cone/Quake/Chain/Pierce/Detonate word/form/mutation/area defaults; old configs lacking them receive defaults automatically while old custom values and old v0.1.3 pages/signatures remain unchanged (ignored pre-release `quakeFaultLine*` entries are harmless). Existing configs therefore keep old overrides: low playtest values such as Ember `4.0`, Rime `1.0`/`2.0`, or Gale `0.8` make spells weaker, while old generous balance values (`aetherPerWeight: 2`, `aetherRegenPerSecond: 6.0`, `aetherRegenDelayTicks: 20`, `channelTicksPerWeight: 2`, `cooldownTicksPerWeight: 4`, `wandPower.*.damageMultiplier: 2.0`, `focusDamageBonusPerPoint: 0.35`) keep Aether and damage too generous. To receive current defaults, back up `config/voicesorcery/server.json`, delete it, and restart the server (or let `/voicesorcery reload` regenerate a clean file after removal); player saves, codex pages, and forged Rime/older pages require no schema migration. Do not edit `run/config` from source/tests; local selftest verification uses generated defaults or a deliberate backup-and-regenerate step.
 - Spell casting never places blocks, breaks blocks, or loads chunks; Ember ignites entities only. No permanent terrain changes are possible; combat statuses and pending Aftershock pulses are server-memory only, and Sunder's armor modifier is transient.
 
+### v0.1.5 composable-core caps and defaults
+
+All v0.1.5 fields are additive to config schema `1`; old `server.json` files receive defaults while existing operator overrides are preserved (Gson ignores the new fields on an older build). Clamped caps/fields:
+
+- `caps.maxProgramNodes` default `32` (hard `64`), `caps.maxProgramEdges` `64` (`128`), `caps.maxCompiledOps` `128` (`256`).
+- `caps.maxCastInstancesPerCaster` `8` (`16`), `caps.maxCastInstancesTotal` `128` (`256`), `caps.maxPersistentEmittersPerCaster` `8` (`16`), `caps.maxPersistentEmittersTotal` `64` (`128`).
+- `caps.maxActiveTriggersPerCast` `16` (`32`), `caps.maxActiveTriggersTotal` `128` (`256`), `caps.maxScheduledProgramTasks` `1024` (`4096`), `caps.maxProgramTasksPerTick` `256` (`1024`), `caps.maxTriggerFiresPerNode` `64` (`256`), `caps.maxTriggerDepth` `4` (`8`).
+- `spells.programMaxDurationTicks` `400` (`1..1200`), `programMaxDelayTicks` `100` (`1..200`), `programMaxChargeTicks` `100` (`1..200`), `programMaxIntervalTicks` `100` (`1..200`), `programMaxRepeatCount` `16` (`1..64`), `programMaxTollHp` `10.0` (`0..50`), `programMinHealthAfterToll` `1.0` (`1..20`, never below `1.0`).
+
+Schema-2 debug graph pages stored in player progress are not exposed in the simple Grimoire/Codex/Table UI or network sync. Their runtime state (cast instances, persistent anchors, triggers, scheduled tasks, health toll state) is server-memory only. Existing caps/timeouts (`maxProjectilesPerCaster`, `maxCandidateEntitiesPerHit`, `maxAreaRadius`, pending/status caps) still bound graph output. Rollback: restore `voicesorcery-0.1.5.jar`, revert commits, and delete schema-2 debug pages before downgrading (schema-1 pages/saves are compatible both ways).
+
 ## 5. Permissions and commands
 
 VoiceSorcery registers commands under `/voicesorcery`:
@@ -147,7 +158,7 @@ VoiceSorcery registers commands under `/voicesorcery`:
 | Command | Permission | Notes |
 |---|---|---|
 | `/voicesorcery reload` | Operator (permission level 2 / gamemaster) | Reloads `config/voicesorcery/server.json`; available regardless of `debugCommandsEnabled`. |
-| `/voicesorcery debug ...` | Operator (gamemaster) **and** `debugCommandsEnabled: true` | Debug state/inspection, debug loop commands, selftests, and the stress command. Disabled by default for release. |
+| `/voicesorcery debug ...` | Operator (gamemaster) **and** `debugCommandsEnabled: true` | Debug state/inspection, debug loop commands, selftests, stress, and v0.1.5 `program list|inspect <fixture>|cast <fixture> [tier]|validate` graph tooling. Disabled by default for release. |
 
 Give server operators permission level 2 (or higher) in `ops.json` or through your permission manager if you want them to reload config or use debug commands. Regular players need no commands: all v0.1 progression, research, forging, naming/recording, trials, mutation, and the Adept upgrade work through the Arcane Table and Grimoire UI.
 
@@ -163,6 +174,7 @@ python3 scripts/phase5-selftest.py
 python3 scripts/phase6-selftest.py
 python3 scripts/phase8-selftest.py               # damage diversity, status caps/cleanup, no chunk loads
 python3 scripts/phase9-selftest.py               # v0.1.4 Beam/Cone/Quake/modifier/preview checks, pulse cleanup, no chunk loads
+python3 scripts/phase10-selftest.py              # v0.1.5 graph/legacy/lifecycle/trigger/toll/policy checks
 python3 scripts/phase7-stress.py 30 8            # quick 8-caster stress gate (Beam/Cone/Quake/modifier rotation + pulse/status checks)
 python3 scripts/phase7-stress.py 900 8 --spark   # 15-minute soak with Spark capture
 ```
@@ -177,5 +189,5 @@ See `docs/test-report.md` for the latest recorded results and the manual test ch
 - **Spoken name rejected:** names must be one to three ordinary English dictionary words (the mod's own game words are also allowed), letters only, and unique among that player's pages. Recognition is exact after ignoring case and punctuation, so the player should say the same words in the same order.
 - **Clients cannot connect / missing content:** all clients need Minecraft 1.21.11, Fabric Loader `0.20.1`, Fabric API, and the same VoiceSorcery jar as the server.
 - **Recipe or data errors:** check `logs/latest.log` for `voicesorcery` warnings. Delete a corrupt `config/voicesorcery/server.json` to regenerate defaults (keep player data backed up as usual).
-- **Spells feel weak after updating:** check for an existing `config/voicesorcery/server.json` with old low Ember/Gale/Rime playtest overrides; back it up, delete it, and restart to regenerate the v0.1.4 defaults. Frostbite's `frostbiteBonusDamage` override is conditional on pre-existing control. Also confirm clients and servers run the same mod version (`0.1.4`); v0.1.2's `ForgePreviewS2C` power fields and v0.1.4's appended preview metric fields are required on both sides.
-- **Verbose mod diagnostics:** the dev `runServer` configuration loads Spark for profiling; Spark is not shipped in `voicesorcery-0.1.4.jar` and is not needed on a friends' server.
+- **Spells feel weak after updating:** check for an existing `config/voicesorcery/server.json` with old low Ember/Gale/Rime playtest overrides; back it up, delete it, and restart to regenerate the v0.1.5 defaults. Frostbite's `frostbiteBonusDamage` override is conditional on pre-existing control. Also confirm clients and servers run the same mod version (`0.1.5`); v0.1.2's `ForgePreviewS2C` power fields and v0.1.4's appended preview metric fields are required on both sides.
+- **Verbose mod diagnostics:** the dev `runServer` configuration loads Spark for profiling; Spark is not shipped in `voicesorcery-0.1.5.jar` and is not needed on a friends' server.

@@ -108,10 +108,21 @@ public final class ProgressionService {
 		WandTier tier = ModItems.tierOf(player.getMainHandItem()).orElse(WandTier.APPRENTICE);
 		int maxAether = balance.caps(tier).maxAether();
 		List<String> known = progress.knownWords().stream().map(Identifier::toString).toList();
-		List<UUID> attuned = List.copyOf(progress.attunedOrder());
+		List<UUID> attuned = new ArrayList<>();
+		for (UUID pageId : progress.attunedOrder()) {
+			GrimoirePage page = progress.page(pageId);
+			if (page == null || page.isLegacyBlueprint()) {
+				attuned.add(pageId);
+			}
+		}
 		List<ProgressSyncS2C.CooldownEntry> cooldowns = new ArrayList<>();
-		progress.cooldownEndTicks().forEach((id, endTick) -> cooldowns.add(
-				new ProgressSyncS2C.CooldownEntry(id, endTick == null ? 0L : endTick)));
+		progress.cooldownEndTicks().forEach((id, endTick) -> {
+			GrimoirePage page = progress.page(id);
+			if (id != null && id.equals(PlayerProgress.CANTRIP_PAGE_ID)
+					|| page != null && page.isLegacyBlueprint()) {
+				cooldowns.add(new ProgressSyncS2C.CooldownEntry(id, endTick == null ? 0L : endTick));
+			}
+		});
 		long now = player.level() == null ? 0L : player.level().getGameTime();
 		CostModel.Preview cantripPreview = safePreview(new CostModel(balance));
 		CostModel.Preview cantripVoice = CastTuning.effective(
@@ -173,6 +184,9 @@ public final class ProgressionService {
 		List<GrimoireSyncS2C.PageView> pages = new ArrayList<>();
 		CostModel model = new CostModel(balance);
 		for (GrimoirePage page : progress.pages().values()) {
+			if (!page.isLegacyBlueprint()) {
+				continue;
+			}
 			List<String> trials = page.trials().stream().map(Identifier::toString).toList();
 			List<String> completed = page.completedTrials().stream().map(Identifier::toString).toList();
 			CostModel.Preview stats = safePreview(model, page.effectiveBlueprint());

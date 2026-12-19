@@ -8,7 +8,12 @@ import java.util.Map;
 import java.util.UUID;
 
 import dev.voicesorcery.VoiceSorcery;
+import dev.voicesorcery.balance.WandTier;
 import dev.voicesorcery.blueprint.Blueprint;
+import dev.voicesorcery.program.SpellDocument;
+import dev.voicesorcery.program.compile.CompileContext;
+import dev.voicesorcery.program.compile.CompiledSpell;
+import dev.voicesorcery.program.compile.SpellCompiler;
 import dev.voicesorcery.config.ServerConfig;
 import dev.voicesorcery.progression.GrimoirePage;
 import dev.voicesorcery.progression.MutationRegistry;
@@ -129,7 +134,9 @@ public final class CastStressTest {
 		final Vec3 home;
 		final float yaw;
 		final List<GrimoirePage> pages = new ArrayList<>();
+		final List<CompiledSpell> graphPages = new ArrayList<>();
 		int cursor;
+		int graphCursor;
 
 		CasterState(int index, TestDummyPlayer player, Vec3 home, float yaw) {
 			this.index = index;
@@ -175,6 +182,11 @@ public final class CastStressTest {
 		int maxMobs;
 		int maxActiveStatuses;
 		int maxPendingPulses;
+		int maxCastInstances;
+		int maxPersistentEmitters;
+		int maxActiveTriggers;
+		int maxProgramTasks;
+		int graphCasts;
 		int entityScanCounter;
 		boolean negativeAetherSeen;
 
@@ -223,6 +235,19 @@ public final class CastStressTest {
 			serverLevel.setDayTime(18000L);
 
 			List<Blueprint> blueprints = stressBlueprints();
+			ServerConfig stressConfig = VoiceSorcery.serverConfig();
+			List<CompiledSpell> graphPrograms = new ArrayList<>();
+			for (String fixtureName : List.of("zone_each_tick", "charge_repeat_beam", "aura_damage_taken",
+					"skyfall_volley", "zone_enter")) {
+				ProgramFixtures.Fixture fixture = ProgramFixtures.findValid(fixtureName).orElse(null);
+				if (fixture != null) {
+					var result = SpellCompiler.compile(fixture.document(),
+							new CompileContext(stressConfig.toBalanceDefaults(), stressConfig, null));
+					if (result.success()) {
+						graphPrograms.add(result.orThrow());
+					}
+				}
+			}
 			for (int i = 0; i < casterCount; i++) {
 				double angle = (Math.PI * 2.0 * i) / casterCount;
 				Vec3 home = new Vec3(
@@ -239,6 +264,7 @@ public final class CastStressTest {
 				player.setItemSlot(EquipmentSlot.MAINHAND, ModItems.adeptWand());
 				player.setAttached(ModAttachments.PLAYER_PROGRESS, new PlayerProgress());
 				CasterState state = new CasterState(i, player, home, yaw);
+				state.graphPages.addAll(graphPrograms);
 				for (int p = 0; p < 4; p++) {
 					Blueprint blueprint = blueprints.get((i * 4 + p) % blueprints.size());
 					GrimoirePage page = ProgressionService.debugCreatePage(
@@ -384,6 +410,13 @@ public final class CastStressTest {
 					state.cursor++;
 					service.begin(player, page.id());
 				}
+				if (!state.graphPages.isEmpty() && ((activeTicks + state.index) % 5 == 0)) {
+					CompiledSpell graph = state.graphPages.get(state.graphCursor % state.graphPages.size());
+					state.graphCursor++;
+					if (service.instances().start(player, graph, WandTier.ADEPT, null, UUID.randomUUID()) != null) {
+						graphCasts++;
+					}
+				}
 				if (data.aether() < 0) {
 					negativeAetherSeen = true;
 				}
@@ -392,6 +425,10 @@ public final class CastStressTest {
 			maxSessions = Math.max(maxSessions, sessions);
 			maxActiveStatuses = Math.max(maxActiveStatuses, service.statuses().activeStatusCount());
 			maxPendingPulses = Math.max(maxPendingPulses, service.pendingPulseCount());
+			maxCastInstances = Math.max(maxCastInstances, service.activeCastInstanceCount());
+			maxPersistentEmitters = Math.max(maxPersistentEmitters, service.activePersistentEmitterCount());
+			maxActiveTriggers = Math.max(maxActiveTriggers, service.activeTriggerCount());
+			maxProgramTasks = Math.max(maxProgramTasks, service.pendingProgramTaskCount());
 			int tracked = 0;
 			for (CasterState state : casters) {
 				tracked += service.liveProjectileCount(state.player.getUUID());
@@ -422,6 +459,10 @@ public final class CastStressTest {
 			maxSessions = Math.max(maxSessions, sessions);
 			maxActiveStatuses = Math.max(maxActiveStatuses, service.statuses().activeStatusCount());
 			maxPendingPulses = Math.max(maxPendingPulses, service.pendingPulseCount());
+			maxCastInstances = Math.max(maxCastInstances, service.activeCastInstanceCount());
+			maxPersistentEmitters = Math.max(maxPersistentEmitters, service.activePersistentEmitterCount());
+			maxActiveTriggers = Math.max(maxActiveTriggers, service.activeTriggerCount());
+			maxProgramTasks = Math.max(maxProgramTasks, service.pendingProgramTaskCount());
 			int tracked = 0;
 			for (CasterState state : casters) {
 				tracked += service.liveProjectileCount(state.player.getUUID());
@@ -531,6 +572,53 @@ public final class CastStressTest {
 				failures.add(String.format(Locale.ROOT, "tick time grew: early=%.2fms late=%.2fms",
 						earlyAvg, lateAvg));
 			}
+			if (service.activeCastInstanceCount() == 0) {
+				checks++;
+			} else {
+				failures.add("cast instances leaked=" + service.activeCastInstanceCount());
+			}
+			if (service.activePersistentEmitterCount() == 0) {
+				checks++;
+			} else {
+				failures.add("persistent emitters leaked=" + service.activePersistentEmitterCount());
+			}
+			if (service.activeTriggerCount() == 0) {
+				checks++;
+			} else {
+				failures.add("active triggers leaked=" + service.activeTriggerCount());
+			}
+			if (service.pendingProgramTaskCount() == 0) {
+				checks++;
+			} else {
+				failures.add("program tasks leaked=" + service.pendingProgramTaskCount());
+			}
+			if (maxCastInstances <= Math.min(config.caps.maxCastInstancesTotal,
+					casterCount * config.caps.maxCastInstancesPerCaster)) {
+				checks++;
+			} else {
+				failures.add("max cast instances " + maxCastInstances + " exceeded cap");
+			}
+			if (maxPersistentEmitters <= Math.min(config.caps.maxPersistentEmittersTotal,
+					casterCount * config.caps.maxPersistentEmittersPerCaster)) {
+				checks++;
+			} else {
+				failures.add("max persistent emitters " + maxPersistentEmitters + " exceeded cap");
+			}
+			if (maxActiveTriggers <= config.caps.maxActiveTriggersTotal) {
+				checks++;
+			} else {
+				failures.add("max active triggers " + maxActiveTriggers + " exceeded cap");
+			}
+			if (maxProgramTasks <= config.caps.maxScheduledProgramTasks) {
+				checks++;
+			} else {
+				failures.add("max program tasks " + maxProgramTasks + " exceeded cap");
+			}
+			if (graphCasts > 0) {
+				checks++;
+			} else {
+				failures.add("stress did not exercise schema-2 graph casts");
+			}
 			CastService.Stats stats = service.stats();
 			if (stats.castsCompleted() > 0 && stats.projectilesSpawned() > 0) {
 				checks++;
@@ -543,10 +631,12 @@ public final class CastStressTest {
 					"casters=%d seconds=%d castsCompleted=%d castsCancelled=%d castsRejected=%d "
 							+ "projectilesSpawned=%d splitChildren=%d maxSessions=%d maxTrackedProjectiles=%d "
 							+ "maxActualProjectiles=%d maxMobs=%d maxActiveStatuses=%d maxPendingPulses=%d mobRespawns=%d "
-							+ "avgTickMs=%.2f earlyAvgMs=%.2f lateAvgMs=%.2f maxTickMs=%.2f",
+							+ "graphCasts=%d maxCastInstances=%d maxPersistentEmitters=%d maxActiveTriggers=%d "
+							+ "maxProgramTasks=%d avgTickMs=%.2f earlyAvgMs=%.2f lateAvgMs=%.2f maxTickMs=%.2f",
 					casterCount, seconds, stats.castsCompleted(), stats.castsCancelled(), stats.castsRejected(),
 					stats.projectilesSpawned(), stats.splitChildrenSpawned(), maxSessions, maxTrackedProjectiles,
 					maxActualProjectiles, maxMobs, maxActiveStatuses, maxPendingPulses, totalMobRespawns(),
+					graphCasts, maxCastInstances, maxPersistentEmitters, maxActiveTriggers, maxProgramTasks,
 					avgTick, earlyAvg, lateAvg, maxTick);
 			cleanup();
 			if (!failures.isEmpty()) {

@@ -285,7 +285,10 @@ def main() -> int:
             checks = re.search(r"\[phase7-stress\] RESULT PASS checks=(\d+)", log_text)
             if not checks:
                 raise RuntimeError("could not read the PASS check count from the log")
+            if "graphCasts=0" in log_text or "maxCastInstances=" not in log_text:
+                raise RuntimeError("stress log did not report schema-2 graph cast activity")
             log(f"PASS: dedicated-server Phase 7 cast stress test passed {checks.group(1)} checks")
+            log("  graph/legacy stress metrics present; zero-leak checks enforced by PASS marker")
             result = 0
     except Exception as exception:  # noqa: BLE001
         log(f"FAIL: {exception}")

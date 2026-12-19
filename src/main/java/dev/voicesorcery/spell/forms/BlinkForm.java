@@ -91,7 +91,7 @@ public final class BlinkForm {
 		});
 	}
 
-	private static Vec3 findLanding(SpellContext context, double maxDistance) {
+	public static Vec3 findLanding(SpellContext context, double maxDistance) {
 		ServerLevel level = context.level();
 		ServerPlayer caster = context.caster();
 		Vec3 direction = caster.getLookAngle();

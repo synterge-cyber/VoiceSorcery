@@ -370,4 +370,67 @@ final class ServerConfigMergeTest {
 		// Existing word weights remain untouched by the new power defaults.
 		assertEquals(2, balance.wordWeight(WordRegistry.EMBER));
 	}
+
+	@Test
+	void oldConfigReceivesProgramCapsAndNewFieldsClampSafely() {
+		JsonObject old = new JsonObject();
+		old.addProperty("schemaVersion", 1);
+		ServerConfig merged = ServerConfig.fromMergedJson(old);
+		assertEquals(1, merged.schemaVersion);
+		assertEquals(32, merged.caps.maxProgramNodes);
+		assertEquals(1024, merged.caps.maxScheduledProgramTasks);
+		assertEquals(400, merged.spells.programMaxDurationTicks);
+		assertEquals(10.0, merged.spells.programMaxTollHp, 1.0E-9);
+		assertEquals(1.0, merged.spells.programMinHealthAfterToll, 1.0E-9);
+
+		JsonObject invalid = JsonParser.parseString("""
+				{
+				  "caps": {
+				    "maxProgramNodes": 999,
+				    "maxProgramEdges": -5,
+				    "maxCompiledOps": 9999,
+				    "maxCastInstancesPerCaster": 999,
+				    "maxCastInstancesTotal": 9999,
+				    "maxPersistentEmittersPerCaster": 999,
+				    "maxPersistentEmittersTotal": 9999,
+				    "maxActiveTriggersPerCast": 999,
+				    "maxActiveTriggersTotal": 9999,
+				    "maxScheduledProgramTasks": 99999,
+				    "maxProgramTasksPerTick": 99999,
+				    "maxTriggerFiresPerNode": 9999,
+				    "maxTriggerDepth": 99
+				  },
+				  "spells": {
+				    "programMaxDurationTicks": 9999,
+				    "programMaxDelayTicks": 0,
+				    "programMaxChargeTicks": 999,
+				    "programMaxIntervalTicks": -1,
+				    "programMaxRepeatCount": 999,
+				    "programMaxTollHp": 999.0,
+				    "programMinHealthAfterToll": 0.0
+				  }
+				}
+				""").getAsJsonObject();
+		ServerConfig clamped = ServerConfig.fromMergedJson(invalid);
+		assertEquals(ServerConfig.HARD_MAX_PROGRAM_NODES, clamped.caps.maxProgramNodes);
+		assertEquals(0, clamped.caps.maxProgramEdges);
+		assertEquals(ServerConfig.HARD_MAX_COMPILED_OPS, clamped.caps.maxCompiledOps);
+		assertEquals(ServerConfig.HARD_MAX_CAST_INSTANCES_PER_CASTER, clamped.caps.maxCastInstancesPerCaster);
+		assertEquals(ServerConfig.HARD_MAX_CAST_INSTANCES_TOTAL, clamped.caps.maxCastInstancesTotal);
+		assertEquals(ServerConfig.HARD_MAX_PERSISTENT_EMITTERS_PER_CASTER, clamped.caps.maxPersistentEmittersPerCaster);
+		assertEquals(ServerConfig.HARD_MAX_PERSISTENT_EMITTERS_TOTAL, clamped.caps.maxPersistentEmittersTotal);
+		assertEquals(ServerConfig.HARD_MAX_ACTIVE_TRIGGERS_PER_CAST, clamped.caps.maxActiveTriggersPerCast);
+		assertEquals(ServerConfig.HARD_MAX_ACTIVE_TRIGGERS_TOTAL, clamped.caps.maxActiveTriggersTotal);
+		assertEquals(ServerConfig.HARD_MAX_SCHEDULED_PROGRAM_TASKS, clamped.caps.maxScheduledProgramTasks);
+		assertEquals(ServerConfig.HARD_MAX_PROGRAM_TASKS_PER_TICK, clamped.caps.maxProgramTasksPerTick);
+		assertEquals(ServerConfig.HARD_MAX_TRIGGER_FIRES_PER_NODE, clamped.caps.maxTriggerFiresPerNode);
+		assertEquals(ServerConfig.HARD_MAX_TRIGGER_DEPTH, clamped.caps.maxTriggerDepth);
+		assertEquals(ServerConfig.HARD_MAX_PROGRAM_DURATION_TICKS, clamped.spells.programMaxDurationTicks);
+		assertEquals(1, clamped.spells.programMaxDelayTicks);
+		assertEquals(ServerConfig.HARD_MAX_PROGRAM_CHARGE_TICKS, clamped.spells.programMaxChargeTicks);
+		assertEquals(1, clamped.spells.programMaxIntervalTicks);
+		assertEquals(ServerConfig.HARD_MAX_PROGRAM_REPEAT_COUNT, clamped.spells.programMaxRepeatCount);
+		assertEquals(ServerConfig.HARD_MAX_PROGRAM_TOLL_HP, clamped.spells.programMaxTollHp, 1.0E-9);
+		assertEquals(1.0, clamped.spells.programMinHealthAfterToll, 1.0E-9);
+	}
 }

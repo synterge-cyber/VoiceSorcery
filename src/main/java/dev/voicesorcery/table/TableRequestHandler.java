@@ -13,6 +13,9 @@ import dev.voicesorcery.blueprint.Blueprint;
 import dev.voicesorcery.blueprint.BlueprintValidator;
 import dev.voicesorcery.blueprint.SpellSignature;
 import dev.voicesorcery.config.ServerConfig;
+import dev.voicesorcery.program.compile.CompileContext;
+import dev.voicesorcery.program.compile.CompiledSpell;
+import dev.voicesorcery.program.compile.SpellCompiler;
 import dev.voicesorcery.network.ForgeConfirmC2S;
 import dev.voicesorcery.network.ForgeDraftC2S;
 import dev.voicesorcery.network.ForgePreviewS2C;
@@ -181,9 +184,11 @@ public final class TableRequestHandler {
 		}
 
 		Blueprint canonical = validation.canonical();
-		String signature = SpellSignature.of(canonical);
+		CompiledSpell compiled = SpellCompiler.compile(canonical,
+				new CompileContext(config.balance(), VoiceSorcery.serverConfig(), null)).orThrow();
+		String signature = compiled.sourceSignature();
 		boolean knownSignature = progress.codexEntry(signature) != null;
-		CostModel.Preview stats = new CostModel(config.balance()).preview(canonical);
+		CostModel.Preview stats = new CostModel(config.balance()).preview(compiled);
 		CostModel.Preview voiceStats = CastTuning.effective(
 				stats,
 				CastSource.VOICE,
@@ -209,8 +214,8 @@ public final class TableRequestHandler {
 				&& sessionValid
 				&& !progress.isBlocked()
 				&& progress.firstAttunementComplete();
-		SpellPower power = SpellPower.of(canonical, config.capsTier(), config.balance());
-		PreviewMetrics metrics = PreviewMetrics.compute(canonical, VoiceSorcery.serverConfig(), config.capsTier());
+		SpellPower power = SpellPower.of(compiled, config.capsTier(), config.balance());
+		PreviewMetrics metrics = PreviewMetrics.compute(compiled, VoiceSorcery.serverConfig(), config.capsTier());
 		return new ForgePreviewS2C(
 				requestId,
 				previewAvailable,
@@ -368,6 +373,9 @@ public final class TableRequestHandler {
 		List<TableSyncS2C.PageView> pages = new ArrayList<>();
 		WandTier activeTier = capsTier;
 		for (GrimoirePage page : progress.pages().values()) {
+			if (!page.isLegacyBlueprint()) {
+				continue;
+			}
 			CostModel.Preview stats = safePreview(model, page.effectiveBlueprint());
 			CostModel.Preview voiceStats = safeVoicePreview(stats, voice);
 			List<TableSyncS2C.MutationOptionView> options = new ArrayList<>();
@@ -421,6 +429,9 @@ public final class TableRequestHandler {
 			int pageCount = 0;
 			boolean forgetBlocked = false;
 			for (GrimoirePage page : progress.pages().values()) {
+				if (!page.isLegacyBlueprint()) {
+					continue;
+				}
 				boolean source = page.baseSignature().equals(entry.signature());
 				if (source) {
 					pageCount++;

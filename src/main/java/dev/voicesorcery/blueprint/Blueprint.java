@@ -6,6 +6,7 @@ import java.util.Objects;
 import java.util.Optional;
 
 import dev.voicesorcery.balance.BalanceDefaults;
+import dev.voicesorcery.program.SpellDocument;
 import dev.voicesorcery.word.WordRegistry;
 
 import net.minecraft.resources.Identifier;
@@ -31,7 +32,12 @@ public record Blueprint(
 		int rangeLevel,
 		int sizeLevel,
 		Identifier mutation
-) {
+) implements SpellDocument {
+	@Override
+	public String canonicalJson() {
+		return BlueprintCodec.encode(this);
+	}
+
 	public Blueprint {
 		if (modifiers == null) {
 			modifiers = List.of();

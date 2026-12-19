@@ -65,6 +65,14 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 	private final Set<UUID> piercedIds = new LinkedHashSet<>();
 	private @Nullable LivingEntity piercingOrigin;
 	private int piercedHits;
+	private @Nullable ImpactHook impactHook;
+
+	/** Runtime hook invoked after projectile delivery resolves at an impact/hit. */
+	@FunctionalInterface
+	public interface ImpactHook {
+		void onImpact(ServerLevel level, ServerPlayer caster, @Nullable LivingEntity directHit,
+				Vec3 impactPosition, Vec3 direction);
+	}
 
 	/** EntityType factory constructor (also used on the client). */
 	public FlickProjectile(EntityType<? extends FlickProjectile> type, Level level) {
@@ -81,10 +89,12 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 			boolean canSplit,
 			int lifetimeTicks,
 			@Nullable UUID pageId,
-			@Nullable UUID castId
+			@Nullable UUID castId,
+			@Nullable ImpactHook impactHook
 	) {
 		super(type, level);
 		this.blueprint = blueprint.canonical();
+		this.impactHook = impactHook;
 		this.power = Objects.requireNonNull(power, "power");
 		this.canSplit = canSplit;
 		this.lifetimeTicks = lifetimeTicks;
@@ -126,6 +136,24 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 			@Nullable UUID pageId,
 			@Nullable UUID castId
 	) {
+		return spawnWithHook(level, caster, blueprint, power, canSplit, lifetimeTicks, position, velocity,
+				pageId, castId, null);
+	}
+
+	@Nullable
+	public static FlickProjectile spawnWithHook(
+			ServerLevel level,
+			ServerPlayer caster,
+			Blueprint blueprint,
+			SpellPower power,
+			boolean canSplit,
+			int lifetimeTicks,
+			Vec3 position,
+			Vec3 velocity,
+			@Nullable UUID pageId,
+			@Nullable UUID castId,
+			@Nullable ImpactHook impactHook
+	) {
 		CastService service = VoiceSorcery.castService();
 		if (service == null || !service.tryRegisterProjectile(caster.getUUID())) {
 			VoiceSorcery.LOGGER.debug("Projectile cap reached for {}; spawn skipped", caster.getUUID());
@@ -140,7 +168,8 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 				canSplit,
 				lifetimeTicks,
 				pageId,
-				castId
+				castId,
+				impactHook
 		);
 		projectile.setPos(position.x, position.y, position.z);
 		projectile.setDeltaMovement(velocity);
@@ -334,6 +363,13 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 			piercingOrigin = living;
 		}
 		SpellFeedback.send(serverLevel, impactPosition, "impact", blueprint.effect());
+		if (impactHook != null) {
+			try {
+				impactHook.onImpact(serverLevel, caster, living, impactPosition, currentDirection(caster));
+			} catch (RuntimeException exception) {
+				VoiceSorcery.LOGGER.warn("Projectile impact hook failed: {}", exception.toString());
+			}
+		}
 		if (piercedHits >= PierceModifier.maxTargets(config)) {
 			finalizePiercing(serverLevel, caster, impactPosition, currentDirection(caster));
 			discard();
@@ -350,6 +386,13 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 		if (piercedHits == 0) {
 			SpellFeedback.send(serverLevel, impactPosition, "impact",
 					blueprint.isCantrip() ? null : blueprint.effect());
+			if (impactHook != null) {
+				try {
+					impactHook.onImpact(serverLevel, caster, null, impactPosition, direction);
+				} catch (RuntimeException exception) {
+					VoiceSorcery.LOGGER.warn("Projectile impact hook failed: {}", exception.toString());
+				}
+			}
 		}
 		if (blueprint.isCantrip() || blueprint.effect() == null) {
 			return;
@@ -426,6 +469,14 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 		if (storedCanSplit && SplitModifier.shouldSplit(storedBlueprint)) {
 			SplitModifier.spawnChildren(serverLevel, caster, storedBlueprint, impactPosition, movement,
 					storedPower, storedPageId, storedCastId);
+		}
+		if (impactHook != null) {
+			try {
+				impactHook.onImpact(serverLevel, caster, directHit instanceof LivingEntity living ? living : null,
+						impactPosition, direction);
+			} catch (RuntimeException exception) {
+				VoiceSorcery.LOGGER.warn("Projectile impact hook failed: {}", exception.toString());
+			}
 		}
 	}
 

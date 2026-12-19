@@ -146,4 +146,42 @@ final class ServerConfigDefaultsTest {
 		assertEquals(0.7, spells.pierceFalloff);
 		assertEquals(1.0, spells.detonateBonusRadius);
 	}
+
+	@Test
+	void programCapsAndSpellDefaultsMatchPlan() {
+		ServerConfig config = new ServerConfig();
+		assertEquals(32, config.caps.maxProgramNodes);
+		assertEquals(64, config.caps.maxProgramEdges);
+		assertEquals(128, config.caps.maxCompiledOps);
+		assertEquals(8, config.caps.maxCastInstancesPerCaster);
+		assertEquals(128, config.caps.maxCastInstancesTotal);
+		assertEquals(8, config.caps.maxPersistentEmittersPerCaster);
+		assertEquals(64, config.caps.maxPersistentEmittersTotal);
+		assertEquals(16, config.caps.maxActiveTriggersPerCast);
+		assertEquals(128, config.caps.maxActiveTriggersTotal);
+		assertEquals(1024, config.caps.maxScheduledProgramTasks);
+		assertEquals(256, config.caps.maxProgramTasksPerTick);
+		assertEquals(64, config.caps.maxTriggerFiresPerNode);
+		assertEquals(4, config.caps.maxTriggerDepth);
+		assertEquals(64, ServerConfig.HARD_MAX_PROGRAM_NODES);
+		assertEquals(128, ServerConfig.HARD_MAX_PROGRAM_EDGES);
+		assertEquals(256, ServerConfig.HARD_MAX_COMPILED_OPS);
+		assertEquals(16, ServerConfig.HARD_MAX_CAST_INSTANCES_PER_CASTER);
+		assertEquals(256, ServerConfig.HARD_MAX_CAST_INSTANCES_TOTAL);
+		assertEquals(16, ServerConfig.HARD_MAX_PERSISTENT_EMITTERS_PER_CASTER);
+		assertEquals(128, ServerConfig.HARD_MAX_PERSISTENT_EMITTERS_TOTAL);
+		assertEquals(32, ServerConfig.HARD_MAX_ACTIVE_TRIGGERS_PER_CAST);
+		assertEquals(256, ServerConfig.HARD_MAX_ACTIVE_TRIGGERS_TOTAL);
+		assertEquals(4096, ServerConfig.HARD_MAX_SCHEDULED_PROGRAM_TASKS);
+		assertEquals(1024, ServerConfig.HARD_MAX_PROGRAM_TASKS_PER_TICK);
+		assertEquals(256, ServerConfig.HARD_MAX_TRIGGER_FIRES_PER_NODE);
+		assertEquals(8, ServerConfig.HARD_MAX_TRIGGER_DEPTH);
+		assertEquals(400, config.spells.programMaxDurationTicks);
+		assertEquals(100, config.spells.programMaxDelayTicks);
+		assertEquals(100, config.spells.programMaxChargeTicks);
+		assertEquals(100, config.spells.programMaxIntervalTicks);
+		assertEquals(16, config.spells.programMaxRepeatCount);
+		assertEquals(10.0, config.spells.programMaxTollHp);
+		assertEquals(1.0, config.spells.programMinHealthAfterToll);
+	}
 }
