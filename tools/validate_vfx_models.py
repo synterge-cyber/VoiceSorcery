@@ -54,7 +54,20 @@ MODELS = {
         "geo": "geo/spells/skyfall_meteor.geo.json",
         "animation": "animations/spells/skyfall_meteor.animation.json",
         "texture": "textures/spells/models/skyfall_meteor.png",
-        "required_bones": ["core", "fins"],
+        "required_bones": [
+            "root", "core", "fins_ring", "fin_0", "fin_1", "fin_2", "fin_3",
+            "wake_shards",
+        ],
+        "top_level": ["root"],
+        "required_parents": {
+            "core": "root",
+            "fins_ring": "root",
+            "fin_0": "fins_ring",
+            "fin_1": "fins_ring",
+            "fin_2": "fins_ring",
+            "fin_3": "fins_ring",
+            "wake_shards": "root",
+        },
         "animations": {
             "spawn": {"duration": 0.30, "loop": False},
             "idle": {"duration": 1.2, "loop": True},
@@ -112,7 +125,13 @@ def is_number(value) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
-def validate_geo(path: Path, required_bones: list[str], label: str) -> set[str]:
+def validate_geo(
+    path: Path,
+    required_bones: list[str],
+    label: str,
+    top_level: list[str] | None = None,
+    required_parents: dict[str, str] | None = None,
+) -> set[str]:
     data = load_json(path, f"{label} geo")
     if not isinstance(data, dict):
         fail(f"{label} geo root must be an object")
@@ -152,9 +171,21 @@ def validate_geo(path: Path, required_bones: list[str], label: str) -> set[str]:
     for required in required_bones:
         if required not in bone_names:
             fail(f"{label} geo missing required bone {required!r}")
+
+    if top_level is None:
+        top_level = required_bones
+    for required in top_level:
         parent = parent_by_bone.get(required)
         if isinstance(parent, str) and parent in bone_names:
             fail(f"{label} geo required bone {required!r} must be top-level (parent={parent!r})")
+
+    for child, expected_parent in (required_parents or {}).items():
+        actual = parent_by_bone.get(child)
+        if actual != expected_parent:
+            fail(
+                f"{label} geo bone {child!r} must be parented to {expected_parent!r} "
+                f"(got {actual!r})"
+            )
 
     return bone_names
 
@@ -281,7 +312,13 @@ def validate_model(name: str) -> str:
     anim_path = ASSETS / spec["animation"]
     texture_path = ASSETS / spec["texture"]
 
-    bone_names = validate_geo(geo_path, spec["required_bones"], name)
+    bone_names = validate_geo(
+        geo_path,
+        spec["required_bones"],
+        name,
+        top_level=spec.get("top_level"),
+        required_parents=spec.get("required_parents"),
+    )
     anim_summary = validate_animations(anim_path, spec["animations"], bone_names, name)
     texture_summary = validate_texture(texture_path, name)
     return (
