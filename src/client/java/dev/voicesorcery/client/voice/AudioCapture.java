@@ -201,7 +201,7 @@ public final class AudioCapture {
 	}
 
 	/** One opened microphone capture line and its daemon worker thread. */
-	public static final class Stream implements AutoCloseable {
+	public static final class Stream implements MicrophoneStream {
 		private final TargetDataLine line;
 		private final AudioFormat format;
 		private final String mixerName;
@@ -214,6 +214,16 @@ public final class AudioCapture {
 			this.mixerName = mixerName;
 		}
 
+		@Override
+		public String backendId() {
+			return MicrophoneService.BACKEND_JAVASOUND;
+		}
+
+		@Override
+		public String deviceId() {
+			return mixerName;
+		}
+
 		public String mixerName() {
 			return mixerName;
 		}
@@ -222,14 +232,22 @@ public final class AudioCapture {
 			return format;
 		}
 
+		@Override
 		public String description() {
-			return mixerName + " @ " + Math.round(format.getSampleRate()) + " Hz x" + format.getChannels();
+			String display = MicrophoneLabels.javaSoundDisplayName(mixerName);
+			if (display.isBlank()) {
+				display = mixerName;
+			}
+			return display + " (" + Math.round(format.getSampleRate()) + " Hz, "
+					+ (format.getChannels() == 1 ? "mono" : format.getChannels() + " ch") + ")";
 		}
 
+		@Override
 		public boolean isRunning() {
 			return running;
 		}
 
+		@Override
 		public synchronized void start(FrameListener listener) {
 			if (running) {
 				return;

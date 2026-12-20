@@ -236,8 +236,9 @@ public record PreviewMetrics(int maxTargets, double areaBlocks, double expectedT
 		if (op instanceof CompiledOp.ShapeOp shapeOp) {
 			ShapeNode shape = shapeOp.node();
 			largest = Math.max(largest, shapeArea(shape));
-			if (shape.kind() == ShapeKind.SPHERE || shape.kind() == ShapeKind.ZONE) {
-				double cap = Math.min(ServerConfig.HARD_MAX_AREA_RADIUS_CAP, config.spells.maxAreaRadius);
+			if (shape.kind() == ShapeKind.SPHERE || shape.kind() == ShapeKind.ZONE
+					|| shape.kind() == ShapeKind.SELF) {
+				double cap = dev.voicesorcery.spell.plan.SpellLimits.from(config).maxEffectRadius();
 				double radius = Math.min(cap, Math.max(0.0, shape.radius()));
 				largest = Math.max(largest, Math.PI * radius * radius);
 			}
@@ -275,9 +276,21 @@ public record PreviewMetrics(int maxTargets, double areaBlocks, double expectedT
 			switch (op) {
 				case CompiledOp.EmitterOp emitterOp -> {
 					EmitterNode emitter = emitterOp.node();
-					int cap = Math.max(1, emitter.maxTargets());
+					ShapeNode childShape = null;
+					for (CompiledOp.Child child : emitterOp.children()) {
+						if (child.port() == dev.voicesorcery.program.model.ProgramPort.SHAPE
+								&& child.op() instanceof CompiledOp.ShapeOp shapeOp) {
+							childShape = shapeOp.node();
+						}
+					}
 					int shapeCap = emitterShapeCap(emitterOp);
-					int effectiveCap = Math.max(1, Math.min(cap, shapeCap));
+					boolean areaShape = childShape != null && (childShape.kind() == ShapeKind.SPHERE
+							|| childShape.kind() == ShapeKind.ZONE || childShape.kind() == ShapeKind.SELF);
+					boolean lineOrCone = childShape != null && (childShape.kind() == ShapeKind.LINE
+							|| childShape.kind() == ShapeKind.CONE);
+					int effectiveCap = areaShape ? shapeCap
+							: (lineOrCone ? Math.max(shapeCap, Math.max(1, emitter.maxTargets()))
+									: Math.max(1, emitter.maxTargets()));
 					for (CompiledOp.Child child : emitterOp.children()) {
 						if (child.port() == dev.voicesorcery.program.model.ProgramPort.COST) {
 							continue;
@@ -348,11 +361,14 @@ public record PreviewMetrics(int maxTargets, double areaBlocks, double expectedT
 	}
 
 	private static int shapeCap(ShapeNode shape, ServerConfig config, int emitterCap) {
+		int scan = dev.voicesorcery.spell.plan.SpellLimits.from(config).maxCandidateEntitiesPerScan();
 		return switch (shape.kind()) {
-			case POINT, SELF, SEEK -> 1;
-			case SPHERE, ZONE -> Math.min(Math.max(1, emitterCap), DetonateModifier.maxTargets(config));
-			case CONE -> Math.max(1, Math.min(config.caps.maxConeTargets, ServerConfig.HARD_MAX_CONE_TARGETS));
-			case LINE -> Math.max(1, Math.min(config.caps.maxPierceTargets, ServerConfig.HARD_MAX_PIERCE_TARGETS));
+			case POINT, SEEK -> 1;
+			case SELF, SPHERE, ZONE -> scan;
+			case CONE -> Math.max(1, Math.min(scan,
+					Math.max(config.caps.maxConeTargets, emitterCap)));
+			case LINE -> Math.max(1, Math.min(scan,
+					Math.max(config.caps.maxPierceTargets, emitterCap)));
 		};
 	}
 

@@ -8,6 +8,7 @@ import java.util.UUID;
 
 import dev.voicesorcery.config.ServerConfig;
 import dev.voicesorcery.spell.EffectApplier;
+import dev.voicesorcery.spell.FormVisualEvents;
 import dev.voicesorcery.spell.SpellContext;
 import dev.voicesorcery.spell.SpellFeedback;
 import dev.voicesorcery.spell.SpellTargeting;
@@ -120,6 +121,10 @@ public final class BeamForm {
 		} else {
 			impactPoint = clippedEnd;
 		}
+		// Cosmetic-only ribbon event at the actual origin and resolved endpoint.
+		long visualId = FormVisualEvents.nextVisualId();
+		FormVisualEvents.sendBeam(level, origin, impactPoint, () -> FormVisualEvents.beam(
+				visualId, context.effectId(), context.blueprint().mutation(), origin, impactPoint, hits.size()));
 		for (BeamGeometry.Hit hit : hits) {
 			context.hits().reserve(hit.id());
 		}

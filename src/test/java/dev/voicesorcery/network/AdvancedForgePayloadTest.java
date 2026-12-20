@@ -68,6 +68,8 @@ class AdvancedForgePayloadTest {
 		assertEquals(10, decoded.complexityUsed());
 		assertTrue(decoded.shoutAvailable());
 		assertEquals(23, decoded.shoutAetherCost());
+		assertEquals("", decoded.heldTier());
+		assertTrue(decoded.missingWords().isEmpty());
 
 		AdvancedForgePreviewS2C invalid = AdvancedForgePreviewS2C.invalid(3, "invalid_program", "bad");
 		assertFalse(invalid.previewAvailable());
@@ -75,6 +77,27 @@ class AdvancedForgePayloadTest {
 		RegistryFriendlyByteBuf invalidBuffer = newBuffer();
 		AdvancedForgePreviewS2C.STREAM_CODEC.encode(invalidBuffer, invalid);
 		assertEquals(invalid, AdvancedForgePreviewS2C.STREAM_CODEC.decode(invalidBuffer));
+	}
+
+	@Test
+	void advancedPreviewRoundTripsHeldTierMissingWordsAndNormalizesLists() {
+		AdvancedForgePreviewS2C preview = new AdvancedForgePreviewS2C(
+				11, false,
+				List.of(new AdvancedForgePreviewS2C.PreviewError("masters_required", "requiredTier=masters",
+						"voicesorcery.table.reason.masters_required")),
+				"", "{\"schema\":2}", "VS2-abc", "sig", 4, 15, 22, 40, 10, 30, 2.0,
+				3, 12.5, 20.0, "summary", "targets=3", 10, 20, 8, 16, 16, 2, 3, true,
+				false, 2, 10, 1, 100, true, false, true, true, true, false, false, "masters",
+				"adept", 1.0, 1.5, 1, true, "", 23, 50, 22, 19.5, 20.0,
+				List.of("voicesorcery:affect_hostile"), 18, 32, "{\"schema\":2}", "adept",
+				List.of("voicesorcery:vortex", "voicesorcery:skyfall", "voicesorcery:vortex", " "));
+		RegistryFriendlyByteBuf buffer = newBuffer();
+		AdvancedForgePreviewS2C.STREAM_CODEC.encode(buffer, preview);
+		AdvancedForgePreviewS2C decoded = AdvancedForgePreviewS2C.STREAM_CODEC.decode(buffer);
+		assertEquals(preview, decoded);
+		assertEquals("adept", decoded.heldTier());
+		assertEquals(List.of("voicesorcery:skyfall", "voicesorcery:vortex"), decoded.missingWords());
+		assertTrue(decoded.missingWords().size() <= AdvancedForgePreviewS2C.MAX_MISSING_WORDS);
 	}
 
 	@Test

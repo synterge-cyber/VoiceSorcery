@@ -157,6 +157,21 @@ public final class UiKit {
 		return Component.translatableWithFallback("voicesorcery.word." + id.getPath(), prettify(id.getPath()));
 	}
 
+	public static Component wordDescription(Identifier id) {
+		if (id == null) {
+			return Component.empty();
+		}
+		return Component.translatableWithFallback("voicesorcery.word." + id.getPath() + ".description", "");
+	}
+
+	public static Component wandName(String tierId) {
+		if (tierId == null || tierId.isBlank()) {
+			return Component.translatable("voicesorcery.wand.none");
+		}
+		String normalized = tierId.trim().toLowerCase(Locale.ROOT);
+		return Component.translatableWithFallback("voicesorcery.wand." + normalized, prettify(normalized));
+	}
+
 	public static Component categoryName(String categoryKey) {
 		return Component.translatable("voicesorcery.table.category." + categoryKey);
 	}
@@ -257,6 +272,19 @@ public final class UiKit {
 			return Component.translatable("voicesorcery.table.reason.insufficient_paper");
 		}
 		return Component.translatableWithFallback("voicesorcery.table.reason." + reason, prettify(reason));
+	}
+
+	/** Compact contextual table status lines shown inside scroll content where relevant. */
+	public static Component tableStatusLine(TableSyncS2C sync) {
+		Component wandName = Component.translatable(sync.wandTier().isEmpty()
+				? "voicesorcery.wand.none"
+				: "voicesorcery.wand." + sync.wandTier());
+		return Component.translatable("voicesorcery.table.header.line", sync.aether(), sync.maxAether(), wandName);
+	}
+
+	public static Component tableCapsLine(TableSyncS2C sync) {
+		return Component.translatable("voicesorcery.table.header.caps", sync.weightCap(), sync.attunedCap(),
+				sync.rankCap());
 	}
 
 	public static @Nullable Component resultLine(TableSyncS2C.ActionResult result) {

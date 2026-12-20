@@ -19,25 +19,45 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Local client preferences JSON under the standard config directory:
- * voice/keyboard casting mode, selected keyboard page, and chosen microphone.
- * Never authoritative for costs or progression; never uploaded.
+ * voice/keyboard casting mode, selected keyboard page, chosen microphone,
+ * microphone backend discriminator, HUD mode, and VFX detail. Never
+ * authoritative for costs or progression; never uploaded.
  */
 public final class ClientConfig {
 	private static final Logger LOGGER = LoggerFactory.getLogger("voicesorcery");
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
+	public enum HudMode {
+		CONTEXTUAL,
+		ALWAYS_COMPACT
+	}
+
+	public enum VfxDetail {
+		FULL,
+		REDUCED,
+		OFF
+	}
+
 	private static final class Data {
 		Boolean voiceCastingEnabled;
 		String selectedPageId;
 		String microphoneDevice;
+		String microphoneBackend;
 		Boolean shoutToggle;
+		String hudMode;
+		String vfxDetail;
+		Boolean vfxShake;
 	}
 
 	private final Path file;
 	private Boolean voiceCastingEnabled;
 	private @Nullable String selectedPageId;
 	private @Nullable String microphoneDevice;
+	private @Nullable String microphoneBackend;
 	private Boolean shoutToggle;
+	private @Nullable String hudMode;
+	private @Nullable String vfxDetail;
+	private Boolean vfxShake;
 
 	public ClientConfig(Path file) {
 		this.file = file;
@@ -56,7 +76,11 @@ public final class ClientConfig {
 		voiceCastingEnabled = null;
 		selectedPageId = null;
 		microphoneDevice = null;
+		microphoneBackend = null;
 		shoutToggle = null;
+		hudMode = null;
+		vfxDetail = null;
+		vfxShake = null;
 		if (!Files.exists(file)) {
 			return;
 		}
@@ -68,7 +92,11 @@ public final class ClientConfig {
 			voiceCastingEnabled = data.voiceCastingEnabled;
 			selectedPageId = normalizeUuidString(data.selectedPageId);
 			microphoneDevice = normalizeDeviceName(data.microphoneDevice);
+			microphoneBackend = normalizeBackend(data.microphoneBackend);
 			shoutToggle = data.shoutToggle;
+			hudMode = normalizeHudMode(data.hudMode);
+			vfxDetail = normalizeVfxDetail(data.vfxDetail);
+			vfxShake = data.vfxShake;
 		} catch (IOException | RuntimeException exception) {
 			LOGGER.warn("Could not read client config from {}: {}", file, exception.getMessage());
 		}
@@ -84,7 +112,11 @@ public final class ClientConfig {
 			data.voiceCastingEnabled = voiceCastingEnabled;
 			data.selectedPageId = selectedPageId;
 			data.microphoneDevice = microphoneDevice;
+			data.microphoneBackend = microphoneBackend;
 			data.shoutToggle = shoutToggle;
+			data.hudMode = hudMode;
+			data.vfxDetail = vfxDetail;
+			data.vfxShake = vfxShake;
 			Path temp = file.resolveSibling(file.getFileName() + ".tmp");
 			try (Writer writer = Files.newBufferedWriter(temp, StandardCharsets.UTF_8)) {
 				GSON.toJson(data, writer);
@@ -143,6 +175,74 @@ public final class ClientConfig {
 		save();
 	}
 
+	/**
+	 * Saved capture backend discriminator ("openal" or "javasound"), or null
+	 * for a missing/legacy value. Missing values with a saved device name are
+	 * legacy Java Sound selections that the microphone service migrates.
+	 */
+	public synchronized @Nullable String microphoneBackend() {
+		return microphoneBackend;
+	}
+
+	public synchronized void setMicrophoneBackend(@Nullable String backend) {
+		this.microphoneBackend = normalizeBackend(backend);
+		save();
+	}
+
+	public synchronized void setMicrophoneSelection(@Nullable String backend, @Nullable String deviceId) {
+		this.microphoneBackend = normalizeBackend(backend);
+		this.microphoneDevice = normalizeDeviceName(deviceId);
+		save();
+	}
+
+	public synchronized boolean legacyMicrophoneSelection() {
+		return microphoneDevice != null && microphoneBackend == null;
+	}
+
+	public synchronized HudMode hudMode() {
+		return hudMode != null && "ALWAYS_COMPACT".equalsIgnoreCase(hudMode)
+				? HudMode.ALWAYS_COMPACT : HudMode.CONTEXTUAL;
+	}
+
+	public synchronized void setHudMode(@Nullable HudMode mode) {
+		this.hudMode = mode == null ? null : mode.name();
+		save();
+	}
+
+	public synchronized VfxDetail vfxDetail() {
+		if (vfxDetail == null) {
+			return VfxDetail.FULL;
+		}
+		return switch (vfxDetail) {
+			case "REDUCED" -> VfxDetail.REDUCED;
+			case "OFF" -> VfxDetail.OFF;
+			default -> VfxDetail.FULL;
+		};
+	}
+
+	public synchronized void setVfxDetail(@Nullable VfxDetail detail) {
+		this.vfxDetail = detail == null ? null : detail.name();
+		save();
+	}
+
+	/** Client-only camera shake toggle; defaults on and never affects gameplay. */
+	public synchronized boolean vfxShakeEnabled() {
+		return vfxShake == null || vfxShake;
+	}
+
+	public synchronized boolean shakeEnabled() {
+		return vfxShakeEnabled();
+	}
+
+	public synchronized void setVfxShakeEnabled(boolean enabled) {
+		this.vfxShake = enabled;
+		save();
+	}
+
+	public synchronized void setShakeEnabled(boolean enabled) {
+		setVfxShakeEnabled(enabled);
+	}
+
 	/** False (default): hold the Shout key. True: explicit toggle key/settings state. */
 	public synchronized boolean shoutToggle() {
 		return shoutToggle != null && shoutToggle;
@@ -170,5 +270,38 @@ public final class ClientConfig {
 		} catch (IllegalArgumentException exception) {
 			return null;
 		}
+	}
+
+	private static @Nullable String normalizeBackend(@Nullable String raw) {
+		if (raw == null || raw.isBlank()) {
+			return null;
+		}
+		String value = raw.trim().toLowerCase(java.util.Locale.ROOT);
+		if ("openal".equals(value) || "javasound".equals(value)) {
+			return value;
+		}
+		return null;
+	}
+
+	private static @Nullable String normalizeHudMode(@Nullable String raw) {
+		if (raw == null || raw.isBlank()) {
+			return null;
+		}
+		String value = raw.trim().toUpperCase(java.util.Locale.ROOT);
+		if ("ALWAYS_COMPACT".equals(value) || "CONTEXTUAL".equals(value)) {
+			return value;
+		}
+		return null;
+	}
+
+	private static @Nullable String normalizeVfxDetail(@Nullable String raw) {
+		if (raw == null || raw.isBlank()) {
+			return null;
+		}
+		String value = raw.trim().toUpperCase(java.util.Locale.ROOT);
+		if ("FULL".equals(value) || "REDUCED".equals(value) || "OFF".equals(value)) {
+			return value;
+		}
+		return null;
 	}
 }

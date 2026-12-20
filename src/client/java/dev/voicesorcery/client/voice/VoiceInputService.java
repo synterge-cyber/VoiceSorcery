@@ -43,14 +43,18 @@ public final class VoiceInputService {
 	private final Executor mainExecutor;
 	private final Events events;
 	private final VoiceActivityGate gate = new VoiceActivityGate();
+	private static final int LEVEL_HISTORY_SIZE = 32;
 	private final Deque<short[]> preRoll = new ArrayDeque<>();
 	private long listenSequence;
-	private @Nullable AudioCapture.Stream stream;
+	private @Nullable MicrophoneStream stream;
 	private long streamGeneration;
 	private boolean running;
 	private String mixerDescription = "";
 	private Mode mode = Mode.IDLE;
 	private boolean pendingResetUtterance;
+	private volatile double liveLevel;
+	private final double[] levelHistory = new double[LEVEL_HISTORY_SIZE];
+	private int levelHistoryPos;
 
 	// Listening state
 	private long listenDeadlineNanos;
@@ -67,24 +71,37 @@ public final class VoiceInputService {
 		this.events = events;
 	}
 
+	/** Compatibility path: synchronously opens Java Sound. Prefer {@link #startOpened}. */
 	public StartResult start() {
 		return start(null);
 	}
 
-	/** Starts capture from the requested mixer, or automatic selection when null. */
+	/** Compatibility path: synchronously opens the requested mixer name. */
 	public StartResult start(@Nullable String preferredMixerName) {
+		AudioCapture.Stream opened;
+		try {
+			opened = AudioCapture.open(preferredMixerName);
+		} catch (AudioCapture.CaptureException exception) {
+			return new StartResult(false, exception.code());
+		} catch (RuntimeException exception) {
+			LOGGER.debug("Microphone open failed: {}", exception.toString());
+			return new StartResult(false, "engine_failed");
+		}
+		return startOpened(opened);
+	}
+
+	/**
+	 * Adopts an already-opened capture stream. Opening is done by the caller on
+	 * a worker thread so the render thread never blocks.
+	 */
+	public StartResult startOpened(MicrophoneStream opened) {
+		if (opened == null) {
+			return new StartResult(false, "no_device");
+		}
 		synchronized (lock) {
 			if (running) {
+				opened.close();
 				return new StartResult(true, "");
-			}
-			AudioCapture.Stream opened;
-			try {
-				opened = AudioCapture.open(preferredMixerName);
-			} catch (AudioCapture.CaptureException exception) {
-				return new StartResult(false, exception.code());
-			} catch (RuntimeException exception) {
-				LOGGER.debug("Microphone open failed: {}", exception.toString());
-				return new StartResult(false, "engine_failed");
 			}
 			stream = opened;
 			mixerDescription = opened.description();
@@ -92,25 +109,39 @@ public final class VoiceInputService {
 			preRoll.clear();
 			mode = Mode.IDLE;
 			pendingResetUtterance = false;
+			resetLevels();
 			running = true;
 			final long generation = ++streamGeneration;
-			opened.start(new AudioCapture.FrameListener() {
-				@Override
-				public void onFrame(short[] frame) {
-					handleFrame(frame, generation);
-				}
+			try {
+				opened.start(new AudioCapture.FrameListener() {
+					@Override
+					public void onFrame(short[] frame) {
+						handleFrame(frame, generation);
+					}
 
-				@Override
-				public void onFailure(String errorCode, Throwable error) {
-					handleStreamFailure(errorCode, error, generation);
+					@Override
+					public void onFailure(String errorCode, Throwable error) {
+						handleStreamFailure(errorCode, error, generation);
+					}
+				});
+			} catch (RuntimeException exception) {
+				LOGGER.debug("Microphone stream start failed: {}", exception.toString());
+				running = false;
+				stream = null;
+				mixerDescription = "";
+				try {
+					opened.close();
+				} catch (RuntimeException ignored) {
+					// Ignore close failure on a stream that could not start.
 				}
-			});
+				return new StartResult(false, "engine_failed");
+			}
 			return new StartResult(true, "");
 		}
 	}
 
 	public void stop() {
-		AudioCapture.Stream toClose;
+		MicrophoneStream toClose;
 		synchronized (lock) {
 			streamGeneration++;
 			running = false;
@@ -121,9 +152,50 @@ public final class VoiceInputService {
 			toClose = stream;
 			stream = null;
 			mixerDescription = "";
+			resetLevels();
 		}
 		if (toClose != null) {
 			toClose.close();
+		}
+	}
+
+	/** Current normalized RMS level (0..1) for the live test meter. */
+	public double liveLevel() {
+		return liveLevel;
+	}
+
+	/** Most recent normalized frame levels, oldest first, for the waveform. */
+	public double[] recentLevels() {
+		synchronized (lock) {
+			double[] copy = new double[LEVEL_HISTORY_SIZE];
+			for (int i = 0; i < LEVEL_HISTORY_SIZE; i++) {
+				copy[i] = levelHistory[(levelHistoryPos + i) % LEVEL_HISTORY_SIZE];
+			}
+			return copy;
+		}
+	}
+
+	private void resetLevels() {
+		liveLevel = 0.0;
+		Arrays.fill(levelHistory, 0.0);
+		levelHistoryPos = 0;
+	}
+
+	private void recordLevel(short[] frame) {
+		double level = Math.max(0.0, Math.min(1.0, VoiceActivityGate.frameRms(frame) * 8.0));
+		liveLevel = level;
+		levelHistory[levelHistoryPos] = level;
+		levelHistoryPos = (levelHistoryPos + 1) % LEVEL_HISTORY_SIZE;
+	}
+
+	/** Cancels an in-progress calibration without dispatching a result. */
+	public void cancelCalibration() {
+		synchronized (lock) {
+			if (mode == Mode.CALIBRATING) {
+				mode = Mode.IDLE;
+				calibrationBuffer = new short[0];
+				calibrationLength = 0;
+			}
 		}
 	}
 
@@ -214,6 +286,7 @@ public final class VoiceInputService {
 			preRoll.clear();
 			listenSequence++;
 			stream = null;
+			resetLevels();
 		}
 		if (wasCalibrating) {
 			dispatch(() -> events.onCalibration(VoiceCalibration.Result.unavailable(errorCode), ""));
@@ -226,6 +299,7 @@ public final class VoiceInputService {
 			if (!running || generation != streamGeneration) {
 				return;
 			}
+			recordLevel(frame);
 			if (pendingResetUtterance) {
 				gate.resetUtterance();
 				pendingResetUtterance = false;

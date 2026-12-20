@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
@@ -64,6 +65,28 @@ class SpellcraftTemplatesTest {
 		assertNotNull(SpellcraftTemplates.find("charged_beam"));
 		assertFalse(SpellcraftTemplates.find("embedded_trail") != null,
 				"Embedded Trail is deferred because PROJECTILE+PERSIST is not in the settled grammar");
+	}
+
+	@Test
+	void templateMetadataExposesRequiredWordsTierAndMissingWords() {
+		SpellcraftTemplates.Template meteor = SpellcraftTemplates.find("meteor_storm");
+		assertEquals(WandTier.MASTERS.id(), meteor.requiredTier());
+		assertEquals(List.of(WordRegistry.EMBER, WordRegistry.SKYFALL, WordRegistry.ZONE),
+				meteor.requiredWords());
+		assertEquals(List.of(WordRegistry.SKYFALL, WordRegistry.ZONE),
+				meteor.missingWords(Set.of(WordRegistry.FLICK, WordRegistry.EMBER, WordRegistry.GALE)));
+		SpellcraftTemplates.Template beam = SpellcraftTemplates.find("charged_beam");
+		assertEquals(WandTier.ADEPT.id(), beam.requiredTier());
+		assertTrue(beam.requiredWords().contains(WordRegistry.PIERCE));
+		assertTrue(beam.missingWords(WordRegistry.allIds()).isEmpty());
+		ServerConfig config = new ServerConfig();
+		for (SpellcraftTemplates.Template template : SpellcraftTemplates.all()) {
+			SpellProgram program = template.build();
+			var plan = dev.voicesorcery.program.compile.ProgramCostRules.plan(
+					program.nodes(), config.toBalanceDefaults(), config);
+			assertEquals(dev.voicesorcery.progression.ProgressionService.requiredTier(program, plan, config),
+					template.requiredTier(), "template required tier metadata: " + template.id());
+		}
 	}
 
 	@Test

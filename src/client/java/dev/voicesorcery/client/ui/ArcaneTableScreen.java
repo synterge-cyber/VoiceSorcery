@@ -20,6 +20,11 @@ import dev.voicesorcery.network.ForgeDraftC2S;
 import dev.voicesorcery.network.ForgePreviewS2C;
 import dev.voicesorcery.network.PageActionC2S;
 import dev.voicesorcery.network.ResearchC2S;
+import dev.voicesorcery.network.SpellArchitectCancelC2S;
+import dev.voicesorcery.network.SpellArchitectGenerateC2S;
+import dev.voicesorcery.network.SpellArchitectResultS2C;
+import dev.voicesorcery.network.SpellArchitectStatusC2S;
+import dev.voicesorcery.network.SpellArchitectStatusS2C;
 import dev.voicesorcery.network.TableSyncS2C;
 import dev.voicesorcery.network.TableUpgradeC2S;
 
@@ -33,6 +38,7 @@ import net.minecraft.client.gui.components.AbstractContainerWidget;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.MultiLineEditBox;
 import net.minecraft.client.gui.components.Renderable;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.components.tabs.TabManager;
@@ -57,27 +63,11 @@ import org.jetbrains.annotations.Nullable;
  * only renders them and sends requests.
  */
 public final class ArcaneTableScreen extends Screen {
-	private enum Tab {
-		FORGE("voicesorcery.table.tab.forge"),
-		CODEX("voicesorcery.table.tab.codex"),
-		GRIMOIRE("voicesorcery.table.tab.grimoire"),
-		RESEARCH("voicesorcery.table.tab.research"),
-		UPGRADE("voicesorcery.table.tab.upgrade"),
-		GUIDE("voicesorcery.table.tab.guide"),
-		ADVANCED("voicesorcery.table.tab.advanced");
-
-		final String titleKey;
-
-		Tab(String titleKey) {
-			this.titleKey = titleKey;
-		}
-	}
-
 	private record FooterLine(Component text, int color) {
 	}
 
 	private TableSyncS2C sync;
-	private Tab activeTab = Tab.FORGE;
+	private TableTabInfo activeTab = TableTabInfo.FORGE;
 	private final ForgeTab forgeTab;
 	private final CodexTab codexTab;
 	private final GrimoireTab grimoireTab;
@@ -140,6 +130,10 @@ public final class ArcaneTableScreen extends Screen {
 		boolean previousRebuilding = rebuilding;
 		rebuilding = true;
 		try {
+			TableTabInfo activeTabBefore = activeTab;
+			TableTab activeBefore = activeTabObject();
+			boolean restoreFilterFocus = activeBefore != null && activeBefore.isFilterSearchFocused();
+			int filterCursor = restoreFilterFocus ? activeBefore.filterSearchCursor() : 0;
 			boolean blocked = sync != null && sync.blocked();
 			hasNotice = sync != null && !blocked && !sync.firstAttunementComplete();
 			shell = TableLayout.shell(this.width, this.height, hasNotice, blocked);
@@ -151,7 +145,7 @@ public final class ArcaneTableScreen extends Screen {
 			inscribeButton = null;
 			footerSummaryWidget = null;
 			closeButton = null;
-			for (Tab tab : Tab.values()) {
+			for (TableTabInfo tab : TableTabInfo.values()) {
 				tabObject(tab).resetContent();
 			}
 			if (dialog != null) {
@@ -163,7 +157,7 @@ public final class ArcaneTableScreen extends Screen {
 				addStateCard(sync == null);
 				return;
 			}
-			for (Tab tab : Tab.values()) {
+			for (TableTabInfo tab : TableTabInfo.values()) {
 				tabObject(tab).prepareContent(contentRect.width(), contentRect.height());
 			}
 			TableTab active = activeTabObject();
@@ -180,9 +174,23 @@ public final class ArcaneTableScreen extends Screen {
 			tabManager.setCurrentTab(active, false);
 			updateChromeState();
 			active.onActivated();
+			if (restoreFilterFocus && activeTab == activeTabBefore) {
+				active.restoreFilterSearchFocus(filterCursor);
+			}
 		} finally {
 			rebuilding = previousRebuilding;
 		}
+	}
+
+	/** Replaces a widget belonging to the active tab without rebuilding the screen. */
+	public void replaceTabWidget(TableTab tab, AbstractWidget oldWidget, AbstractWidget newWidget) {
+		if (rebuilding || tab == null || tab != activeTabObject() || newWidget == null) {
+			return;
+		}
+		if (oldWidget != null && children().contains(oldWidget)) {
+			removeWidget(oldWidget);
+		}
+		addRenderableWidget(newWidget);
 	}
 
 	private void buildChrome() {
@@ -191,25 +199,27 @@ public final class ArcaneTableScreen extends Screen {
 		HeaderAndFooterLayout layout = new HeaderAndFooterLayout(this, headerBottom, shell.footer().height());
 
 		LinearLayout headerColumn = LinearLayout.vertical();
-		TableHeaderWidget headerWidget = new TableHeaderWidget(screenWidth, shell.header().height(), this);
-		headerColumn.addChild(headerWidget, settings -> settings.paddingTop(shell.tabBar().height()));
+		boolean hasHeaderColumn = false;
 		if (hasNotice && shell.notice().height() > 0) {
 			LinearLayout noticeRow = buildNoticeRow(screenWidth, shell.notice().height());
 			if (noticeRow != null) {
 				headerColumn.addChild(noticeRow, settings -> settings
+						.paddingTop(shell.tabBar().height())
 						.paddingLeft(TableStyle.PAD)
 						.paddingRight(TableStyle.PAD));
+				hasHeaderColumn = true;
 			}
 		}
 		headerColumn.arrangeElements();
-		layout.addToHeader(headerColumn);
+		if (hasHeaderColumn) {
+			layout.addToHeader(headerColumn);
+		}
 
 		LinearLayout footerRow = buildFooterRow(screenWidth);
 		footerRow.arrangeElements();
 		layout.addToFooter(footerRow, settings -> settings.alignHorizontallyCenter());
 		layout.arrangeElements();
 
-		addTableWidget(headerWidget);
 		if (attuneButton != null) {
 			addTableWidget(attuneButton);
 		}
@@ -259,7 +269,7 @@ public final class ArcaneTableScreen extends Screen {
 			inscribeButton = Button.builder(Component.translatable("voicesorcery.table.forge.inscribe"),
 					button -> activeTabObject().inscribe())
 					.bounds(0, 0, inscribeWidth, TableStyle.BUTTON_HEIGHT).build();
-			boolean show = activeTab == Tab.FORGE || activeTab == Tab.ADVANCED;
+			boolean show = activeTab == TableTabInfo.FORGE || activeTab == TableTabInfo.ADVANCED;
 			inscribeButton.visible = show;
 			inscribeButton.active = show && activeTabObject().canInscribe();
 		} else {
@@ -295,7 +305,7 @@ public final class ArcaneTableScreen extends Screen {
 			footerSummaryWidget.setColor(line.color());
 		}
 		if (inscribeButton != null) {
-			boolean show = (activeTab == Tab.FORGE || activeTab == Tab.ADVANCED)
+			boolean show = (activeTab == TableTabInfo.FORGE || activeTab == TableTabInfo.ADVANCED)
 					&& sync != null && !sync.blocked();
 			inscribeButton.visible = show;
 			inscribeButton.active = show && activeTabObject().canInscribe();
@@ -319,13 +329,17 @@ public final class ArcaneTableScreen extends Screen {
 		if (!(selected instanceof TableTab tableTab)) {
 			return;
 		}
-		Tab next = screenTabOf(tableTab);
+		TableTabInfo next = screenTabOf(tableTab);
 		if (next == activeTab) {
 			return;
 		}
+		TableTabInfo previous = activeTab;
 		activeTab = next;
 		if (rebuilding) {
 			return;
+		}
+		if (previous != next) {
+			tabObject(previous).onDeactivated();
 		}
 		tableTab.onActivated();
 		updateChromeState();
@@ -335,7 +349,7 @@ public final class ArcaneTableScreen extends Screen {
 		return new TableTab[]{forgeTab, codexTab, grimoireTab, researchTab, upgradeTab, guideTab, advancedForgeTab};
 	}
 
-	private TableTab tabObject(Tab tab) {
+	private TableTab tabObject(TableTabInfo tab) {
 		return switch (tab) {
 			case FORGE -> forgeTab;
 			case CODEX -> codexTab;
@@ -347,8 +361,8 @@ public final class ArcaneTableScreen extends Screen {
 		};
 	}
 
-	private Tab screenTabOf(TableTab tableTab) {
-		for (Tab tab : Tab.values()) {
+	private TableTabInfo screenTabOf(TableTab tableTab) {
+		for (TableTabInfo tab : TableTabInfo.values()) {
 			if (tabObject(tab) == tableTab) {
 				return tab;
 			}
@@ -438,7 +452,7 @@ public final class ArcaneTableScreen extends Screen {
 	}
 
 	void onForgePreviewChanged() {
-		if (activeTab == Tab.FORGE) {
+		if (activeTab == TableTabInfo.FORGE) {
 			updateChromeState();
 		}
 	}
@@ -451,7 +465,7 @@ public final class ArcaneTableScreen extends Screen {
 	}
 
 	void onAdvancedPreviewChanged() {
-		if (activeTab == Tab.ADVANCED) {
+		if (activeTab == TableTabInfo.ADVANCED) {
 			updateChromeState();
 		}
 	}
@@ -488,6 +502,30 @@ public final class ArcaneTableScreen extends Screen {
 		send(payload);
 	}
 
+	public void sendSpellArchitectGenerate(SpellArchitectGenerateC2S payload) {
+		send(payload);
+	}
+
+	public void sendSpellArchitectCancel(SpellArchitectCancelC2S payload) {
+		send(payload);
+	}
+
+	public void sendSpellArchitectStatus(SpellArchitectStatusC2S payload) {
+		send(payload);
+	}
+
+	public void onSpellArchitectStatus(SpellArchitectStatusS2C payload) {
+		if (payload != null) {
+			advancedForgeTab.onArchitectStatus(payload);
+		}
+	}
+
+	public void onSpellArchitectResult(SpellArchitectResultS2C payload) {
+		if (payload != null) {
+			advancedForgeTab.onArchitectResult(payload);
+		}
+	}
+
 	private void send(CustomPacketPayload payload) {
 		try {
 			ClientPlayNetworking.send(payload);
@@ -506,13 +544,47 @@ public final class ArcaneTableScreen extends Screen {
 	}
 
 	@Override
+	public void onClose() {
+		if (advancedForgeTab != null) {
+			advancedForgeTab.onScreenClosed();
+		}
+		super.onClose();
+	}
+
+	@Override
+	public void removed() {
+		if (advancedForgeTab != null) {
+			advancedForgeTab.onScreenClosed();
+		}
+		super.removed();
+	}
+
+	@Override
 	public void render(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
 		UiKit.box(graphics, 0, 0, Math.max(0, this.width), Math.max(0, this.height), UiKit.COLOR_BG,
 				UiKit.COLOR_BORDER);
+		renderPurposeStrip(graphics);
 		if (dialog != null) {
 			graphics.fill(0, 0, this.width, this.height, 0x99000000);
 		}
 		super.render(graphics, mouseX, mouseY, delta);
+	}
+
+	private void renderPurposeStrip(GuiGraphics graphics) {
+		TableLayout.Rect purpose = shell.purpose();
+		if (sync == null || sync.blocked() || purpose.height() <= 0 || purpose.width() <= 0) {
+			return;
+		}
+		Component text = activeTabObject().purpose();
+		int x = purpose.x() + TableStyle.PAD;
+		int width = Math.max(0, purpose.width() - 2 * TableStyle.PAD);
+		int lines = Math.min(2, UiKit.wrappedLineCount(this.font, text, width));
+		if (lines <= 0) {
+			return;
+		}
+		int height = Math.min(purpose.height() - 2, lines * TableStyle.LINE_HEIGHT);
+		UiKit.drawWrappedBounded(graphics, this.font, text, x, purpose.y() + 2, width,
+				Math.max(TableStyle.LINE_HEIGHT, height), UiKit.COLOR_MUTED);
 	}
 
 	@Override
@@ -524,13 +596,30 @@ public final class ArcaneTableScreen extends Screen {
 			}
 			return super.keyPressed(event);
 		}
+		if (event.hasControlDown() && event.key() == InputConstants.KEY_F) {
+			if (activeTabObject().focusFilterSearch()) {
+				return true;
+			}
+		}
+		if (!isTextInputFocused() && event.key() == InputConstants.KEY_SLASH
+				&& !event.hasControlDown() && !event.hasAltDown()) {
+			if (activeTabObject().focusFilterSearch()) {
+				return true;
+			}
+		}
+		if (event.isEscape() && activeTabObject().clearFilterOnEscape()) {
+			clearFocus();
+			return true;
+		}
 		if (!isTextInputFocused()) {
 			int key = event.key();
 			if (key >= InputConstants.KEY_1 && key <= InputConstants.KEY_7) {
-				Tab[] values = Tab.values();
-				Tab next = values[key - InputConstants.KEY_1];
+				TableTabInfo[] values = TableTabInfo.values();
+				TableTabInfo next = values[key - InputConstants.KEY_1];
 				if (next != activeTab) {
+					TableTabInfo previous = activeTab;
 					activeTab = next;
+					tabObject(previous).onDeactivated();
 					rebuildTableWidgets();
 				}
 				return true;
@@ -544,88 +633,10 @@ public final class ArcaneTableScreen extends Screen {
 
 	private boolean isTextInputFocused() {
 		GuiEventListener focused = getFocused();
-		if (focused instanceof EditBox) {
+		if (focused instanceof EditBox || focused instanceof MultiLineEditBox) {
 			return true;
 		}
 		return focused instanceof AbstractContainerWidget container && container.getFocused() instanceof EditBox;
 	}
 
-	private static final class TableHeaderWidget extends AbstractWidget {
-		private final ArcaneTableScreen screen;
-
-		private TableHeaderWidget(int width, int height, ArcaneTableScreen screen) {
-			super(0, 0, width, height, screen.title);
-			this.screen = screen;
-		}
-
-		@Override
-		protected void renderWidget(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
-			Font font = Minecraft.getInstance().font;
-			int x = getX();
-			int y = getY();
-			int width = getWidth();
-			Component title = screen.title;
-			TableSyncS2C currentSync = screen.sync();
-			if (currentSync == null || width < TableStyle.FORGE_SPLIT_BREAKPOINT) {
-				graphics.drawString(font, UiKit.fit(font, title, Math.max(0, width - 2 * TableStyle.PAD)),
-						x + TableStyle.PAD, y + 3, UiKit.COLOR_ACCENT, false);
-				if (currentSync == null) {
-					return;
-				}
-				Component wandName = Component.translatable(currentSync.wandTier().isEmpty()
-						? "voicesorcery.wand.none"
-						: "voicesorcery.wand." + currentSync.wandTier());
-				Component line1 = Component.translatable("voicesorcery.table.header.line", currentSync.aether(),
-						currentSync.maxAether(), wandName);
-				Component line2 = Component.translatable("voicesorcery.table.header.caps", currentSync.weightCap(),
-						currentSync.attunedCap(), currentSync.rankCap());
-				int maxWidth = Math.max(0, width - 2 * TableStyle.PAD);
-				graphics.drawString(font, UiKit.fit(font, line1, maxWidth), x + TableStyle.PAD, y + 13,
-						UiKit.COLOR_TEXT, false);
-				graphics.drawString(font, UiKit.fit(font, line2, maxWidth), x + TableStyle.PAD, y + 23,
-						UiKit.COLOR_MUTED, false);
-				return;
-			}
-			graphics.drawString(font, UiKit.fit(font, title, Math.max(0, width - 2 * TableStyle.PAD)),
-					x + TableStyle.PAD, y + 4, UiKit.COLOR_ACCENT, false);
-			int right = x + width - TableStyle.PAD;
-			int maxWidth = Math.max(0, width - 2 * TableStyle.PAD - font.width(title) - TableStyle.GAP * 2);
-			Component wandName = Component.translatable(currentSync.wandTier().isEmpty()
-					? "voicesorcery.wand.none"
-					: "voicesorcery.wand." + currentSync.wandTier());
-			Component line1 = Component.translatable("voicesorcery.table.header.line", currentSync.aether(),
-					currentSync.maxAether(), wandName);
-			String text1 = UiKit.fit(font, line1, maxWidth);
-			graphics.drawString(font, text1, right - font.width(text1), y + 3, UiKit.COLOR_TEXT, false);
-			Component line2 = Component.translatable("voicesorcery.table.header.caps", currentSync.weightCap(),
-					currentSync.attunedCap(), currentSync.rankCap());
-			String text2 = UiKit.fit(font, line2, maxWidth);
-			graphics.drawString(font, text2, right - font.width(text2), y + 13, UiKit.COLOR_MUTED, false);
-		}
-
-		@Override
-		public boolean isMouseOver(double mouseX, double mouseY) {
-			return false;
-		}
-
-		@Override
-		public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-			return false;
-		}
-
-		@Override
-		public boolean keyPressed(KeyEvent event) {
-			return false;
-		}
-
-		@Override
-		public @Nullable ComponentPath nextFocusPath(FocusNavigationEvent event) {
-			return null;
-		}
-
-		@Override
-		protected void updateWidgetNarration(NarrationElementOutput output) {
-			defaultButtonNarrationText(output);
-		}
-	}
 }

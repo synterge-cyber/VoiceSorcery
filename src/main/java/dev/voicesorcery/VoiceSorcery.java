@@ -15,6 +15,7 @@ import dev.voicesorcery.registry.ModBlocks;
 import dev.voicesorcery.registry.ModItems;
 import dev.voicesorcery.registry.ModRegistration;
 import dev.voicesorcery.spell.CastService;
+import dev.voicesorcery.spellcraft.SpellArchitectService;
 import dev.voicesorcery.table.TableRequestHandler;
 import dev.voicesorcery.voice.VoiceRecognitionService;
 
@@ -40,6 +41,7 @@ public class VoiceSorcery implements ModInitializer {
 	private static volatile ServerConfig serverConfig;
 	private static volatile CastService castService;
 	private static volatile VoiceRecognitionService voiceService;
+	private static volatile SpellArchitectService spellArchitectService;
 
 	@Override
 	public void onInitialize() {
@@ -60,6 +62,8 @@ public class VoiceSorcery implements ModInitializer {
 		castService = new CastService();
 		voiceService = new VoiceRecognitionService();
 		voiceService.register();
+		spellArchitectService = new SpellArchitectService();
+		spellArchitectService.register();
 		ModNetworking.registerPayloadTypes();
 		ModNetworking.registerServerReceivers();
 		CastService.registerEvents();
@@ -97,6 +101,10 @@ public class VoiceSorcery implements ModInitializer {
 		if (service != null) {
 			service.onConfigReload();
 		}
+		SpellArchitectService architect = spellArchitectService;
+		if (architect != null) {
+			architect.onConfigReload();
+		}
 	}
 
 	public static CastService castService() {
@@ -105,5 +113,9 @@ public class VoiceSorcery implements ModInitializer {
 
 	public static VoiceRecognitionService voiceService() {
 		return voiceService;
+	}
+
+	public static SpellArchitectService spellArchitectService() {
+		return spellArchitectService;
 	}
 }

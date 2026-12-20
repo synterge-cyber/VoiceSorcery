@@ -42,12 +42,7 @@ public final class GuideTab extends TableTab {
 	private boolean resetScrollOnBuild = true;
 
 	public GuideTab(ArcaneTableScreen screen) {
-		super(screen);
-	}
-
-	@Override
-	String titleKey() {
-		return "voicesorcery.table.tab.guide";
+		super(screen, TableTabInfo.GUIDE);
 	}
 
 	@Override

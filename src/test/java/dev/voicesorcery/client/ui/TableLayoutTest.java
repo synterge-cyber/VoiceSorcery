@@ -27,7 +27,7 @@ class TableLayoutTest {
 		for (int[] size : SIZES) {
 			for (boolean notice : new boolean[]{false, true}) {
 				TableLayout.Shell shell = TableLayout.shell(size[0], size[1], notice, false);
-				for (TableLayout.Rect rect : List.of(shell.tabBar(), shell.header(), shell.notice(),
+				for (TableLayout.Rect rect : List.of(shell.tabBar(), shell.purpose(), shell.header(), shell.notice(),
 						shell.content(), shell.footer())) {
 					assertTrue(rect.x() >= 0, "x negative at " + size[0] + "x" + size[1]);
 					assertTrue(rect.y() >= 0, "y negative at " + size[0] + "x" + size[1]);
@@ -54,7 +54,7 @@ class TableLayoutTest {
 	void tinyWindowsClampToNonNegativeRectangles() {
 		for (int[] size : new int[][]{{0, 0}, {20, 20}, {100, 80}, {319, 200}}) {
 			TableLayout.Shell shell = TableLayout.shell(size[0], size[1], true, false);
-			for (TableLayout.Rect rect : List.of(shell.tabBar(), shell.header(), shell.notice(),
+			for (TableLayout.Rect rect : List.of(shell.tabBar(), shell.purpose(), shell.header(), shell.notice(),
 					shell.content(), shell.footer())) {
 				assertTrue(rect.x() >= 0 && rect.y() >= 0 && rect.width() >= 0 && rect.height() >= 0);
 			}
@@ -183,6 +183,99 @@ class TableLayoutTest {
 	}
 
 	@Test
+	void filterToolbarPinsAboveViewportAtSupportedAndNarrowWidths() {
+		for (int[] size : SIZES) {
+			TableLayout.Shell shell = TableLayout.shell(size[0], size[1], false, false);
+			TableLayout.Rect content = shell.content();
+			TableLayout.Rect area = new TableLayout.Rect(0, 0, content.width(), content.height());
+			TableLayout.FilterToolbarPlan plan = TableLayout.filterToolbar(0, 0, area.width(), 3);
+			assertTrue(plan.toolbar().inside(area), "toolbar outside content at " + size[0] + "x" + size[1]);
+			assertTrue(plan.searchField().inside(plan.toolbar()), "search field outside toolbar");
+			assertTrue(plan.searchClear().inside(plan.toolbar()), "clear search outside toolbar");
+			assertTrue(plan.filtersArea().inside(plan.toolbar()), "filters outside toolbar");
+			assertTrue(plan.resultCount().inside(plan.toolbar()), "count outside toolbar");
+			assertTrue(plan.clearFilters().inside(plan.toolbar()), "clear filters outside toolbar");
+			for (int i = 0; i < 3; i++) {
+				assertTrue(plan.filterCell(i).inside(plan.toolbar()), "filter cell outside toolbar");
+				assertFalse(plan.filterCell(i).intersects(plan.searchField()), "filter overlaps search");
+			}
+			int viewportY = plan.toolbar().bottom();
+			int viewportHeight = Math.max(0, area.height() - plan.toolbar().height());
+			assertEquals(viewportY, plan.toolbar().height());
+			assertTrue(viewportHeight >= 0);
+			assertFalse(plan.toolbar().intersects(new TableLayout.Rect(0, viewportY,
+					area.width(), viewportHeight)), "toolbar overlaps viewport");
+			if (size[0] >= TableStyle.MIN_SCREEN_WIDTH) {
+				assertEquals(3, plan.filters().columns(), "three filters fit at " + size[0] + "x" + size[1]);
+				assertTrue(plan.toolbar().height() <= area.height(),
+						"toolbar leaves viewport at " + size[0] + "x" + size[1]);
+			}
+		}
+		TableLayout.FilterToolbarPlan narrow = TableLayout.filterToolbar(0, 0, 120, 3);
+		assertEquals(1, narrow.filters().columns());
+		assertEquals(3, narrow.filters().rows());
+		assertTrue(narrow.toolbar().height() > TableLayout.filterToolbar(0, 0, 304, 3).toolbar().height());
+		TableLayout.FilterToolbarPlan tiny = TableLayout.filterToolbar(0, 0, 0, 3);
+		for (TableLayout.Rect rect : List.of(tiny.toolbar(), tiny.searchField(), tiny.searchClear(),
+				tiny.filtersArea(), tiny.resultCount(), tiny.clearFilters())) {
+			assertTrue(rect.x() >= 0 && rect.y() >= 0 && rect.width() >= 0 && rect.height() >= 0);
+		}
+	}
+
+	@Test
+	void collapsedFilterToolbarLeavesMoreViewportAndKeepsToggleReachable() {
+		for (int[] size : SIZES) {
+			TableLayout.Rect content = TableLayout.shell(size[0], size[1], false, false).content();
+			int width = content.width();
+			TableLayout.FilterToolbarPlan collapsed = TableLayout.filterToolbar(0, 0, width, 3, false);
+			TableLayout.FilterToolbarPlan expanded = TableLayout.filterToolbar(0, 0, width, 3, true);
+			assertTrue(collapsed.toolbar().height() < expanded.toolbar().height());
+			assertTrue(collapsed.searchField().inside(collapsed.toolbar()));
+			assertTrue(collapsed.searchClear().inside(collapsed.toolbar()));
+			assertTrue(collapsed.filtersToggle().inside(collapsed.toolbar()));
+			assertEquals(0, collapsed.filtersArea().height());
+			assertEquals(TableStyle.CARD_PAD, collapsed.toolbar().height() - TableStyle.FIELD_HEIGHT);
+			assertFalse(collapsed.searchField().intersects(collapsed.filtersToggle()));
+			assertTrue(expanded.filtersToggle().inside(expanded.toolbar()));
+			int collapsedViewport = Math.max(0, content.height() - collapsed.toolbar().height());
+			int expandedViewport = Math.max(0, content.height() - expanded.toolbar().height());
+			assertTrue(collapsedViewport > expandedViewport, "collapsed toolbar must save viewport height");
+		}
+		TableLayout.FilterToolbarPlan negative = TableLayout.filterToolbar(0, 0, 0, 3, false);
+		for (TableLayout.Rect rect : List.of(negative.toolbar(), negative.searchField(), negative.searchClear(),
+				negative.filtersToggle(), negative.filtersArea(), negative.resultCount(), negative.clearFilters())) {
+			assertTrue(rect.x() >= 0 && rect.y() >= 0 && rect.width() >= 0 && rect.height() >= 0);
+		}
+	}
+
+	@Test
+	void removedHeaderChromeStartsContentRightBelowTabs() {
+		for (int[] size : SIZES) {
+			TableLayout.Shell shell = TableLayout.shell(size[0], size[1], false, false);
+			assertEquals(0, shell.header().height());
+			assertEquals(shell.purpose().bottom() + TableStyle.CONTENT_GAP, shell.content().y());
+			TableLayout.Shell noticeShell = TableLayout.shell(size[0], size[1], true, false);
+			assertEquals(0, noticeShell.header().height());
+			assertEquals(noticeShell.notice().bottom() + TableStyle.CONTENT_GAP, noticeShell.content().y());
+		}
+	}
+
+	@Test
+	void cardRowHeightGrowsWithWrappedDescriptionAndKeepsBodyWidthAtMinimumSize() {
+		int base = TableLayout.cardRowHeight(3 * TableStyle.LINE_HEIGHT, TableStyle.BUTTON_HEIGHT);
+		int withDescription = TableLayout.cardRowHeight(5 * TableStyle.LINE_HEIGHT, TableStyle.BUTTON_HEIGHT);
+		assertTrue(withDescription > base);
+		for (int[] size : SIZES) {
+			TableLayout.Rect content = TableLayout.shell(size[0], size[1], false, false).content();
+			int innerWidth = TableLayout.scrollContentWidth(content.width());
+			int actionWidth = Math.min(124, Math.max(0, innerWidth - 2 * TableStyle.CARD_PAD));
+			int bodyWidth = Math.max(0, innerWidth - 2 * TableStyle.CARD_PAD - actionWidth - TableStyle.GAP);
+			assertTrue(bodyWidth > 0, "research description width at " + size[0] + "x" + size[1]);
+			assertTrue(TableLayout.cardRowHeight(withDescription, TableStyle.BUTTON_HEIGHT) <= 200);
+		}
+	}
+
+	@Test
 	void sevenTabShellAndAdvancedForgeFitEveryLogicalSize() {
 		assertEquals(7, TableLayout.TAB_COUNT);
 		for (int[] size : SIZES) {
@@ -214,5 +307,36 @@ class TableLayoutTest {
 				assertTrue(longPlan.estimatedHeight() > content.height() || content.height() >= 900);
 			}
 		}
+	}
+
+	@Test
+	void guidedPlanMeasuresRecipeKnobsAndErrorsAcrossMinimumSizes() {
+		for (int[] size : SIZES) {
+			TableLayout.Shell shell = TableLayout.shell(size[0], size[1], false, false);
+			TableLayout.Rect content = shell.content();
+			TableLayout.Rect local = new TableLayout.Rect(0, 0, content.width(), content.height());
+			TableLayout.GuidedPlan longPlan = TableLayout.guided(content.width(), content.height(),
+					20, 14, 60);
+			assertTrue(longPlan.viewport().inside(local), "guided viewport at " + size[0] + "x" + size[1]);
+			assertEquals(TableLayout.scrollContentWidth(content.width()), longPlan.card().width());
+			assertTrue(longPlan.card().width() <= content.width());
+			assertTrue(longPlan.recipeRows() > 0);
+			assertEquals(14, longPlan.knobRows());
+			assertEquals(32, longPlan.errorRows(), "long Guided error lists remain bounded and scrollable");
+			assertTrue(longPlan.estimatedHeight() > longPlan.viewport().height(),
+					"long Guided content scrolls at " + size[0] + "x" + size[1]);
+			assertTrue(longPlan.scrolls());
+			assertTrue(longPlan.estimatedHeight() <= 4000, "Guided height stays bounded at " + size[0] + "x" + size[1]);
+
+			TableLayout.GuidedPlan shortPlan = TableLayout.guided(content.width(), content.height(),
+					2, 3, 0);
+			assertTrue(shortPlan.card().width() > 0, "minimum Guided card width at " + size[0] + "x" + size[1]);
+			assertTrue(shortPlan.estimatedHeight() < longPlan.estimatedHeight());
+			assertTrue(shortPlan.viewport().inside(local));
+		}
+		TableLayout.GuidedPlan tiny = TableLayout.guided(0, 0, 20, 20, 100);
+		assertEquals(0, tiny.viewport().width());
+		assertEquals(0, tiny.card().width());
+		assertTrue(tiny.estimatedHeight() > 0);
 	}
 }

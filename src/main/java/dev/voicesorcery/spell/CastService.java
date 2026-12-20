@@ -331,7 +331,7 @@ public final class CastService {
 				if (rejectReason == null) {
 					CostModel.Preview basePreview = blueprint != null
 							? new CostModel(balance).preview(blueprint)
-							: new CostModel(balance).preview(compiled);
+							: new CostModel(balance).preview(compiled, config);
 					if (castMode == CastMode.SHOUT && shoutProfile != null) {
 						basePreview = new CostModel.Preview(basePreview.weight(), shoutProfile.shoutAetherCost(),
 								shoutProfile.shoutChannelTicks(), shoutProfile.shoutCooldownTicks(),
@@ -421,10 +421,13 @@ public final class CastService {
 			return false;
 		}
 		CastSession session = activeSessions.get(player.getUUID());
-		if (session == null) {
-			return false;
+		boolean cancelledSession = session != null && cancelInternal(session, "cancelled");
+		boolean cancelledInstances = instances.activeCastInstanceCountFor(player.getUUID()) > 0
+				|| instances.activePersistentEmitterCountFor(player.getUUID()) > 0;
+		if (cancelledInstances) {
+			instances.onOwnerRemoved(player.getUUID());
 		}
-		return cancelInternal(session, "cancelled");
+		return cancelledSession || cancelledInstances;
 	}
 
 	private boolean cancelInternal(CastSession session, String reason) {

@@ -31,12 +31,7 @@ public final class ResearchTab extends TableTab {
 	private boolean resetScrollOnBuild = true;
 
 	public ResearchTab(ArcaneTableScreen screen) {
-		super(screen);
-	}
-
-	@Override
-	String titleKey() {
-		return "voicesorcery.table.tab.research";
+		super(screen, TableTabInfo.RESEARCH);
 	}
 
 	@Override
@@ -108,6 +103,10 @@ public final class ResearchTab extends TableTab {
 		Component title = Component.translatableWithFallback("voicesorcery.research." + path,
 				UiKit.wordName(wordId).getString());
 		body.wrapped(title, UiKit.COLOR_ACCENT);
+		Component description = UiKit.wordDescription(wordId);
+		if (!description.getString().isBlank()) {
+			body.wrapped(description, UiKit.COLOR_MUTED);
+		}
 		Component parentLine = Component.translatable("voicesorcery.table.research.parent",
 				UiKit.wordName(parentId),
 				Component.translatable(recipe.parentKnown()
@@ -151,7 +150,7 @@ public final class ResearchTab extends TableTab {
 		research.active = recipe.canResearch();
 		List<AbstractWidget> actions = List.of(research);
 		int actionHeight = TableCardRow.actionColumnHeight(actions);
-		int height = Math.max(body.height(), actionHeight) + 2 * TableStyle.CARD_PAD;
+		int height = TableLayout.cardRowHeight(body.height(), actionHeight);
 		return TableCardRow.create(0, 0, rowWidth, height, actionWidth, title, body::render, actions);
 	}
 

@@ -1,6 +1,6 @@
-# VoiceSorcery — Dedicated Server Setup (v0.2.0)
+# VoiceSorcery — Dedicated Server Setup (v0.2.1)
 
-This guide is for running VoiceSorcery on a small dedicated Fabric server with friends. No Simple Voice Chat, LLM service, Cloth Config, or Mod Menu is required on either side.
+This guide is for running VoiceSorcery on a small dedicated Fabric server with friends. No Simple Voice Chat, Cloth Config, Mod Menu, or extra config library is required on either side. Host-local voice recognition (port 9934) and experimental spell-architect LLM authoring (port 9935) are optional services on the server host; without either service the mod still works (keyboard/manual authoring).
 
 ## 1. Requirements
 
@@ -10,14 +10,14 @@ This guide is for running VoiceSorcery on a small dedicated Fabric server with f
 | Fabric Loader | `0.20.1` (server and every client) |
 | Java | Java 21 runtime for the server and clients |
 | Fabric API | `0.141.7+1.21.11` (or the current 1.21.11 release) |
-| VoiceSorcery | `build/libs/voicesorcery-0.2.0.jar` from this repository |
+| VoiceSorcery | `build/libs/voicesorcery-0.2.1.jar` from this repository |
 
 Build the release jar from the repository root with a JDK 25 Gradle JVM (only needed to build; the game runs on Java 21):
 
 ```bash
 export JAVA_HOME=/path/to/jdk-25
 ./gradlew build test
-ls build/libs/voicesorcery-0.2.0.jar
+ls build/libs/voicesorcery-0.2.1.jar
 ```
 
 ## 2. Server install
@@ -26,7 +26,7 @@ ls build/libs/voicesorcery-0.2.0.jar
 2. Accept the Minecraft EULA in `eula.txt` (`eula=true`).
 3. Create a `mods/` directory and place these jars inside:
    - `fabric-api-0.141.7+1.21.11.jar` (or matching 1.21.11 Fabric API release)
-   - `voicesorcery-0.2.0.jar`
+   - `voicesorcery-0.2.1.jar`
 4. Start the server with Java 21, for example:
    ```bash
    java -Xmx4G -jar fabric-server-launch.jar nogui
@@ -40,11 +40,11 @@ VoiceSorcery is server-authoritative for progression, costs, cooldowns, damage, 
 Every player needs the same Minecraft 1.21.11 + Fabric Loader `0.20.1` setup, with these jars in their client `mods/` folder:
 
 - `fabric-api-0.141.7+1.21.11.jar`
-- `voicesorcery-0.2.0.jar`
+- `voicesorcery-0.2.1.jar`
 
-v0.2.0 adds graph-page/Advanced Forge/Shout preview and sync fields (and keeps the earlier v0.1.2/v0.1.4/v0.1.5 appended fields); clients and servers must run the same VoiceSorcery release. Blueprint, progress, and config schemas remain version `1`, existing schema-1 pages/saves/signatures remain valid, and old v0.1.5 debug graph pages remain decodable (but are re-inscribed as rules v1 before player casting). Before downgrading, delete or re-import v0.2.0 graph pages and remove/convert Master's Wand items back to Adept; see the rollback notes below.
+v0.2.1 keeps all v0.2.0 graph-page/Advanced Forge/Shout payload fields and appends structured table/filter sync tags (`formTags`/`effectTags`), Advanced Forge requirement fields (`heldTier`/`missingWords`), cosmetic `FormVisualS2C` events, and `SpellArchitect*` authoring payloads (plus the earlier v0.1.2/v0.1.4/v0.1.5 fields); clients and servers must run the same VoiceSorcery release. Blueprint, progress, and config schemas remain version `1`, existing schema-1 pages/saves/signatures remain valid, and old v0.1.5 debug graph pages remain decodable (but are re-inscribed as rules v1 before player casting). Before downgrading, delete or re-import v0.2.0+ graph pages and remove/convert Master's Wand items back to Adept; see the rollback notes below.
 
-No extra speech libraries, models, or native files are needed on clients. Each client keeps only local preferences (mode, selected page, microphone device) in `config/voicesorcery/client.json`. Players can use keyboard mode whenever the host speech service is unavailable or no microphone works. Spoken names are assigned in game with one to three real English words; no recording step is required.
+No extra speech libraries, models, or native files are needed on clients. Each client keeps only local preferences (mode, selected page, microphone backend/device id, `hudMode`, `vfxDetail`) in `config/voicesorcery/client.json` — there is **no client-side LLM endpoint, API key, or model configuration**. Players can use keyboard mode whenever the host speech service is unavailable or no microphone works. Spoken names are assigned in game with one to three real English words; no recording step is required. Microphone capture prefers Minecraft-bundled OpenAL with Java Sound fallback and migrates legacy Java Sound device names safely.
 
 ## 4. Default server config
 
@@ -175,12 +175,53 @@ All v0.2.0 config fields are **additive to schema `1`**: old `server.json` files
 - Tier: `WandTier.MASTERS` (`masters`) has additive `balance.wandCaps.masters` default `{weightCap:14, maxAether:240, attunedPages:6, rankCap:1}` and `balance.wandPower.masters` default `{damageMultiplier:1.0, controlMultiplier:1.5}`. Old configs lacking `"masters"` gain defaults without changing Apprentice/Adept values; masters power is capacity/control headroom, **no flat damage multiplier**. Item resources: `items/masters_wand.json`, `models/item/masters_wand.json`, `textures/item/masters_wand.png`, creative Tools tab entry, `item.voicesorcery.masters_wand`/`voicesorcery.wand.masters` localization, and non-craftable marker `data/voicesorcery/recipe/masters_wand_upgrade.json`.
 - Upgrade path: `ProgressionService.upgradeToMasters` requires main-hand Adept's Wand (`not_adept`), an owned page with `hasCompletedTrialRequirement()` (`deed_required`), and fixed materials `1 Nether Star + 2 Ender Eyes` (`insufficient_materials`); `already_masters` is rejected. All checks run before any mutation; on success it consumes exactly the materials and replaces the main-hand wand with Master's Wand (no duplication/drop exploit), syncs caps/progress. The Upgrade tab renders Adept and Master's requirement cards/materials/deed/status/buttons in the scrollable card layout; `WandUpgradeC2S` targets `ADEPT`/`MASTERS` while legacy `TableUpgradeC2S` remains accepted as Adept. Master's caps are applied in sync, cast validation, table preview/confirm, attunement caps, and voice active-alias caps; old pages/signatures remain valid and ownership/costs/caps/Aether/cooldown/health-floor rules never bypass.
 
-#### Advanced Forge, graph sharing, rollback, and deferred LLM track
+### v0.2.1 polish, Guided Forge, and host-local LLM authoring
+
+All v0.2.1 config fields are **additive to schema `1`**; old configs load/save without resetting unrelated values and missing/null objects get defaults. No player-save or page/document schema bump occurred.
+
+#### `spellcraftLlm` (experimental, server-hosted, enabled by default)
+
+```json
+"spellcraftLlm": {
+  "enabled": true,
+  "endpoint": "http://127.0.0.1:9935/v1",
+  "model": "",
+  "requestTimeoutMs": 30000,
+  "maxConcurrentRequests": 1,
+  "maxQueuedRequests": 2,
+  "maxPromptChars": 800,
+  "maxCandidates": 2,
+  "maxRevisionPasses": 2,
+  "maxOutputTokens": 1200,
+  "healthIntervalMs": 5000
+}
+```
+
+- The server expects an OpenAI-compatible HTTP API at `endpoint`: `GET {endpoint}/models` for health/model discovery and `POST {endpoint}/chat/completions` for constrained candidate generation. `endpoint` must be `http`/`https`, is trimmed server-side, and defaults to loopback port 9935 with `/v1`. Host the model service yourself on the server machine and keep it loopback-bound; clients only send prompt text through Minecraft and never contact the model, hold keys, or configure an endpoint.
+- `enabled: false` hides/disables generation cleanly (manual Guided/Expert authoring is unaffected). `/voicesorcery reload` re-reads enabled/endpoint/model and reconfigures health/model discovery.
+- `model: ""` auto-selects the served model from `GET /models` (refreshed on reload/reconnect); a configured ID is used as-is.
+- Clamps: `requestTimeoutMs` `2000..120000`, `maxConcurrentRequests` `1..8`, `maxQueuedRequests` `0..16`, `maxPromptChars` `100..2000`, `maxCandidates` `1..3`, `maxRevisionPasses` `0..2`, `maxOutputTokens` `128..4096`, `healthIntervalMs` `1000..60000`.
+- **Offline behavior:** with enabled at default and no model running on 9935, the service reports unavailable (transition-only log; no startup failure or repeated error spam), Guided Forge shows a quiet "Spell architect offline" state with Generate disabled, and manual Guided/Expert authoring works normally.
+- **Pipeline and safety:** the server builds a bounded prompt from authoritative known Words, buildable Guided recipes/knob specs, wand tier/proficiency budgets, and output schema rules; player text is delimited as untrusted and length-capped. Model output is parsed strictly into recipe/knob/word IDs + optional name/assumptions/unsupported notes (no free-form code/graph), expanded through `SpellRecipeCatalog` into an ordinary schema-2 draft, and evaluated by the shared `AdvancedPreviewEvaluator` with up to `maxRevisionPasses` bounded repair calls. Candidates are editable drafts only and are never auto-inscribed; all displayed mechanics come from deterministic preview. Prompts/responses are not logged by default; secrets/config internals/paths are not included. No LLM runs during combat.
+- **No client config:** there are no client API keys, provider settings, or client-to-model HTTP calls. `client.json` gains only `hudMode` (`CONTEXTUAL` default / `ALWAYS_COMPACT`) and `vfxDetail` (`FULL` default / `REDUCED` / `OFF`), plus the microphone backend/id migration fields.
+- **Rollback:** set `spellcraftLlm.enabled: false` to disable without removing the jar; all payloads are additive and manual Guided/Expert building remains available. Client/server versions must match because new table/preview/VFX/authoring payload fields were appended.
+
+#### What else changed in v0.2.1
+
+- **Codex/Grimoire search/filter:** pinned compact toolbar above the scroll viewport with always-visible search and a collapsible **Filters** panel (collapsed at open to maximize list room; the toggle expands it); search matches name/spoken name/effect summary/localized Word names and IDs/share code with NFKC/lower/trimmed token AND matching; Form/Effect tags come from structured server sync fields, not localized summary parsing; Type (Classic/Graph) or Attunement filters, result counts, Clear filters, empty state, `Ctrl+F`/`/` focus, and query-clearing `Esc` preserve focus across sync/rebuild. The fixed top header/title/Aether/caps labels were removed; content starts right under the tab bar, with those contextual lines moved into scroll content where relevant. Layout tests cover `320×240` through `1920×1080`.
+- **Research descriptions and Advanced requirements:** every research card shows the localized Word description; all Words/recipes are covered by language tests. Advanced preview/footer/template cards show Master's-vs-Adept requirements correctly (Adept + Master's-only template reports `masters_required`, not an Adept message) and list missing Words by localized name with a Research hint.
+- **Master's Wand:** original 32×32 obsidian/gold/cyan-crystal sprite with subtle `enchantment_glint_override` glint; item IDs, model path, tier caps/power, upgrade recipe, and gameplay are unchanged.
+- **Voice settings/OpenAL:** friendly device dropdown, Automatic, Refresh, live microphone test meter/results, clean device switching, safe legacy migration, compact status rows, and non-overlapping Casting/Spoken Names sections.
+- **Contextual HUD:** no idle box; transient mode/page/Shout toast, channel/delayed bar, completion-keyed cooldown bar for the actual cast page, transient listening/Aether/feedback; optional `hudMode: "ALWAYS_COMPACT"`.
+- **Form visuals:** bounded cosmetic `FormVisualS2C` START/PULSE/IMPACT/END events for Sigil/Zone/Skyfall/Beam/Cone rendered with original VFX sprites + vanilla particles, effect-profile palettes/styles, nearby-only broadcast (~64 blocks), client caps/expiry/cleanup, and `vfxDetail` LOD; no gameplay effect and Aura unchanged.
+- **Guided Forge:** Advanced tab defaults Guided with pure recipe catalog covering all Form families + pinned presets, plain-language knob sentence/controls, live server preview, and an Expert toggle over the same draft; custom Expert graphs are never silently rewritten (explicit Start over confirmation).
+
+#### v0.2.0 Advanced Forge, graph sharing, rollback, and deferred LLM track
 
 - Advanced Forge server contract: `AdvancedForgeDraftC2S`/`AdvancedForgePreviewS2C`/`AdvancedForgeConfirmC2S` bound names to 64 chars, canonical JSON/share code sizes to `maxGraphDocumentChars`/share-code caps, validate canonical schema-2 JSON or strict `VS2-` share codes on the server, and recompute signature/costs/budgets/ownership/trials. Confirm revalidates table session, stale signature/content, known Words, profile/budget, tier/weight caps, name uniqueness, materials/Aether atomically before creating a `rules_version=1` page, Codex graph entry, deterministic 3 trials, and charged inscription (2 paper + 10 Aether first time; 1 paper + 0 Aether re-inscribe; known-signature path). Client edits are draft convenience only; `AdvancedForgeState` enables Inscribe solely from the latest request-matched server preview `canInscribe` response. Client `SpellProgramCodec.encodeRaw` local-ID snapshots let the server report structured topology/unknown-word errors without trusting client costs.
 - Spell codes: `SpellShareCode` `VS2-` prefix + unpadded base64url of UTF-8 canonical schema-2 JSON, max 32,768 raw document chars / 44,000 code chars; malformed base64, trailing/non-canonical bytes, wrong schema/prefix, unknown nodes/params, oversized inputs and trailing characters fail closed; import re-canonicalizes and labels/order never change canonical bytes/signature. Old simple pages continue using schema-1 Blueprint JSON/Codex paths.
 - Templates: `SpellcraftTemplates` includes 2 starters (Fire Dart, Gust Cone) and all 9 required reference compositions as ordinary typed graphs with UI labels only: Meteor Storm, Charged Beam, Toll Sanctum, Frost Trap, Vortex Crucible, Seeking Arc, Thorn Ward, Cluster Shard, Tempest Cone. `Embedded Trail` is deliberately deferred because `PROJECTILE`+`PERSIST` is not a valid composition in the settled grammar; no engine special case was added. Runtime/validator/compiler never branch on template/fixture names, page IDs, or signatures (policy tests scan them).
-- Rollback/codec caveat: config schema remains `1` and `PlayerProgress.CURRENT_SCHEMA_VERSION` remains `1`; schema-2 page/codex documents stay embedded in existing string fields with optional additive page `rules_version` (`0` default for old saves/v0.1.5 debug graphs, `1` for v0.2.0 player graph pages). No runtime timers/anchors/triggers/budgets/Shout state are persisted (server-memory only; reset/cleanup on death/logout/unload/server stop). v0.1.5 can read schema-2 storage but hides schema-2 pages from its simple UI/network; delete or backup v0.2.0 graph pages before downgrading if desired, and remove/convert Master's Wand items back to Adept because v0.1.5 does not know the item. Restore `voicesorcery-0.2.0.jar`/commits/tag `v0.2.0` for upgrades; keep backups of `run/config/voicesorcery/server.json`, `run/server.properties`, and world saves as usual.
+- Rollback/codec caveat: config schema remains `1` and `PlayerProgress.CURRENT_SCHEMA_VERSION` remains `1`; schema-2 page/codex documents stay embedded in existing string fields with optional additive page `rules_version` (`0` default for old saves/v0.1.5 debug graphs, `1` for v0.2.0 player graph pages). No runtime timers/anchors/triggers/budgets/Shout state are persisted (server-memory only; reset/cleanup on death/logout/unload/server stop). v0.1.5 can read schema-2 storage but hides schema-2 pages from its simple UI/network; delete or backup v0.2.0 graph pages before downgrading if desired, and remove/convert Master's Wand items back to Adept because v0.1.5 does not know the item. Restore `voicesorcery-0.2.1.jar`/commits/tag `v0.2.0` for upgrades; keep backups of `run/config/voicesorcery/server.json`, `run/server.properties`, and world saves as usual.
 - **Experimental LLM authoring is deferred to v0.2.1:** v0.2.0 has no LLM provider/network path, API-key config, prompt UI, or runtime model call. The schema/share-code/validator/preview APIs remain provider-agnostic so a future opt-in server-side track can offer natural-language authoring only as an ordinary schema-2 draft going through the same strict codec, ownership/budget/cap/toll validation, deterministic compile/preview, and player confirm/inscribe path; it may never emit executable code or run in combat.
 
 ## 5. Permissions and commands
@@ -219,11 +260,12 @@ See `docs/test-report.md` for the latest recorded results and the manual test ch
 
 ## 7. Troubleshooting
 
-- **No voice recognition / microphone not detected:** the client shows a message and switches to keyboard mode (`V` toggles mode, `K` opens Voice & Casting Settings). Check the OS microphone permission, then in Voice Settings use the `<` / `>` buttons on the **Input device** line to pick your capture device (Automatic tries Java Sound's default order) and press **Test microphone**. Voice Settings also shows whether the host speech service is ready.
+- **No voice recognition / microphone not detected:** the client shows a message and switches to keyboard mode (`V` toggles mode, `K` opens Voice & Casting Settings). Check the OS microphone permission, then in the **Microphone** section use the device dropdown (Automatic tries OpenAL's default capture device, with Java Sound fallback when OpenAL is unavailable) and press **Test microphone** for the live meter/result. Refresh re-enumerates devices; a missing saved device falls back to Automatic with a small notice and retries on refresh. Voice Settings also shows whether the host speech service is ready.
+- **Spell architect offline:** if the Describe panel says the host's local spell model is not responding, check that an OpenAI-compatible model service is running at `spellcraftLlm.endpoint` (default `http://127.0.0.1:9935/v1`) on the server host, or set `spellcraftLlm.enabled: false` to hide the panel. Manual Guided/Expert authoring is unaffected; no client configuration is involved.
 - **Host speech service:** run a whisper.cpp-compatible HTTP service on the host, bound to loopback, with `/health` and multipart `/inference`. The default server config expects `voice.recognition.endpoint = "http://127.0.0.1:9934"`. The endpoint receives the short utterance captured while right-click is held plus the player's active spoken names as the prompt. It must not be exposed to the network; the Minecraft server is its only caller. The server checks `/health` every three seconds, so starting Minecraft and the speech service in either order is fine. See [`voice-engine.md`](voice-engine.md) for the full flow, the batch-service launch command, and the latency budget. If recognition is not needed, set `voice.recognition.enabled` to `false` or leave the service stopped — the mod falls back to keyboard mode.
 - **Voice-only latency compensation:** `voice.latencyCompensationEnabled` (default `true`) subtracts one voice channel tick per 50 ms of server-measured recognition latency times `voice.latencyCompensationRatio` (default `1.0`), never below `voice.minVoiceChannelTicks` (default `2`). Keyboard channel time is never changed. Set `latencyCompensationEnabled` to `false` to use only the fixed `channelMultiplier` bonus.
 - **Spoken name rejected:** names must be one to three ordinary English dictionary words (the mod's own game words are also allowed), letters only, and unique among that player's pages. Recognition is exact after ignoring case and punctuation, so the player should say the same words in the same order.
 - **Clients cannot connect / missing content:** all clients need Minecraft 1.21.11, Fabric Loader `0.20.1`, Fabric API, and the same VoiceSorcery jar as the server.
 - **Recipe or data errors:** check `logs/latest.log` for `voicesorcery` warnings. Delete a corrupt `config/voicesorcery/server.json` to regenerate defaults (keep player data backed up as usual).
-- **Spells feel weak after updating:** check for an existing `config/voicesorcery/server.json` with old low Ember/Gale/Rime playtest overrides; back it up, delete it, and restart to regenerate the v0.2.0 defaults. Frostbite's `frostbiteBonusDamage` override is conditional on pre-existing control, and old custom values are preserved additively. Also confirm clients and servers run the same mod version (`0.2.0`); v0.2.0 adds graph-page/Advanced Forge/Shout payload fields on top of earlier preview fields.
-- **Verbose mod diagnostics:** the dev `runServer` configuration loads Spark for profiling; Spark is not shipped in `voicesorcery-0.2.0.jar` and is not needed on a friends' server.
+- **Spells feel weak after updating:** check for an existing `config/voicesorcery/server.json` with old low Ember/Gale/Rime playtest overrides; back it up, delete it, and restart to regenerate the v0.2.0 defaults. Frostbite's `frostbiteBonusDamage` override is conditional on pre-existing control, and old custom values are preserved additively. Also confirm clients and servers run the same mod version (`0.2.1`); v0.2.1 appends table tag, Advanced requirement, cosmetic form-visual, and spell-architect payload fields on top of v0.2.0 fields.
+- **Verbose mod diagnostics:** the dev `runServer` configuration loads Spark for profiling; Spark is not shipped in `voicesorcery-0.2.1.jar` and is not needed on a friends' server.

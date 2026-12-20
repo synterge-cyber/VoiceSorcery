@@ -8,6 +8,7 @@ import dev.voicesorcery.program.compile.CompiledSpell;
 import dev.voicesorcery.program.compile.CostPlan;
 import dev.voicesorcery.program.compile.ShoutProfile;
 import dev.voicesorcery.spell.CastMode;
+import dev.voicesorcery.spell.plan.ResolvedCastPlan;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
@@ -44,6 +45,7 @@ public final class CastInstance {
 	private double shoutRadiusMultiplier = 1.0;
 	private double shoutKnockbackMultiplier = 1.0;
 	private @Nullable ServerPlayer casterRef;
+	private @Nullable ResolvedCastPlan resolvedPlan;
 
 	CastInstance(
 			UUID castId,
@@ -185,6 +187,14 @@ public final class CastInstance {
 
 	public @Nullable ServerPlayer casterRef() {
 		return casterRef;
+	}
+
+	public @Nullable ResolvedCastPlan resolvedPlan() {
+		return resolvedPlan;
+	}
+
+	public void setResolvedPlan(ResolvedCastPlan resolvedPlan) {
+		this.resolvedPlan = resolvedPlan;
 	}
 
 	public void setCasterRef(@Nullable ServerPlayer casterRef) {

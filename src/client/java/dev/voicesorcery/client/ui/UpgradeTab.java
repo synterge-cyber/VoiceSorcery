@@ -26,12 +26,7 @@ public final class UpgradeTab extends TableTab {
 	private boolean resetScrollOnBuild = true;
 
 	public UpgradeTab(ArcaneTableScreen screen) {
-		super(screen);
-	}
-
-	@Override
-	String titleKey() {
-		return "voicesorcery.table.tab.upgrade";
+		super(screen, TableTabInfo.UPGRADE);
 	}
 
 	@Override

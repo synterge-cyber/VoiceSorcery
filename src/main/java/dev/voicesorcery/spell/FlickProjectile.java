@@ -68,6 +68,8 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 	private @Nullable ImpactHook impactHook;
 	private double shoutRadiusMultiplier = 1.0;
 	private double shoutKnockbackMultiplier = 1.0;
+	/** Non-null for schema-2 resolved-plan projectiles: numeric burst radius from the plan, never a tier boolean. */
+	private @Nullable Double resolvedBurstRadius;
 
 	/** Runtime hook invoked after projectile delivery resolves at an impact/hit. */
 	@FunctionalInterface
@@ -92,10 +94,12 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 			int lifetimeTicks,
 			@Nullable UUID pageId,
 			@Nullable UUID castId,
-			@Nullable ImpactHook impactHook
+			@Nullable ImpactHook impactHook,
+			@Nullable Double resolvedBurstRadius
 	) {
 		super(type, level);
 		this.blueprint = blueprint.canonical();
+		this.resolvedBurstRadius = resolvedBurstRadius;
 		this.impactHook = impactHook;
 		this.power = Objects.requireNonNull(power, "power");
 		this.canSplit = canSplit;
@@ -176,6 +180,50 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 			double shoutRadiusMultiplier,
 			double shoutKnockbackMultiplier
 	) {
+		return spawnWithHook(level, caster, blueprint, power, canSplit, lifetimeTicks, position, velocity,
+				pageId, castId, impactHook, shoutRadiusMultiplier, shoutKnockbackMultiplier, null);
+	}
+
+	/** Resolved-plan projectile spawn: carries a concrete burst radius independent of legacy size tiers. */
+	@Nullable
+	public static FlickProjectile spawnResolved(
+			ServerLevel level,
+			ServerPlayer caster,
+			Blueprint blueprint,
+			SpellPower power,
+			boolean canSplit,
+			int lifetimeTicks,
+			Vec3 position,
+			Vec3 velocity,
+			@Nullable UUID pageId,
+			@Nullable UUID castId,
+			@Nullable ImpactHook impactHook,
+			double shoutRadiusMultiplier,
+			double shoutKnockbackMultiplier,
+			double resolvedBurstRadius
+	) {
+		return spawnWithHook(level, caster, blueprint, power, canSplit, lifetimeTicks, position, velocity,
+				pageId, castId, impactHook, shoutRadiusMultiplier, shoutKnockbackMultiplier,
+				Math.max(0.0, resolvedBurstRadius));
+	}
+
+	@Nullable
+	public static FlickProjectile spawnWithHook(
+			ServerLevel level,
+			ServerPlayer caster,
+			Blueprint blueprint,
+			SpellPower power,
+			boolean canSplit,
+			int lifetimeTicks,
+			Vec3 position,
+			Vec3 velocity,
+			@Nullable UUID pageId,
+			@Nullable UUID castId,
+			@Nullable ImpactHook impactHook,
+			double shoutRadiusMultiplier,
+			double shoutKnockbackMultiplier,
+			@Nullable Double resolvedBurstRadius
+	) {
 		CastService service = VoiceSorcery.castService();
 		if (service == null || !service.tryRegisterProjectile(caster.getUUID())) {
 			VoiceSorcery.LOGGER.debug("Projectile cap reached for {}; spawn skipped", caster.getUUID());
@@ -191,7 +239,8 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 				lifetimeTicks,
 				pageId,
 				castId,
-				impactHook
+				impactHook,
+				resolvedBurstRadius
 		);
 		projectile.shoutRadiusMultiplier = Double.isFinite(shoutRadiusMultiplier) && shoutRadiusMultiplier > 0.0
 				? shoutRadiusMultiplier : 1.0;
@@ -426,7 +475,9 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 			return;
 		}
 		SpellContext context = buildContext(serverLevel, caster, impactPosition, direction);
-		if (WordRegistry.QUAKE.equals(blueprint.effect())) {
+		if (resolvedBurstRadius != null) {
+			applyResolvedBurst(serverLevel, context, impactPosition, null);
+		} else if (WordRegistry.QUAKE.equals(blueprint.effect())) {
 			EffectApplier.triggerQuakePulse(context, impactPosition, direction);
 		} else {
 			DetonateModifier.applyImpactBurst(context, impactPosition, null, true);
@@ -485,7 +536,10 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 				context.hits().reserve(living.getUUID());
 				EffectApplier.applyTo(context, living, true);
 			}
-			if (WordRegistry.QUAKE.equals(storedBlueprint.effect())) {
+			if (resolvedBurstRadius != null) {
+				LivingEntity exclude = directHit instanceof LivingEntity living ? living : null;
+				applyResolvedBurst(serverLevel, context, impactPosition, exclude);
+			} else if (WordRegistry.QUAKE.equals(storedBlueprint.effect())) {
 				EffectApplier.triggerQuakePulse(context, impactPosition, direction);
 			} else {
 				LivingEntity exclude = directHit instanceof LivingEntity living ? living : null;
@@ -508,6 +562,21 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 				VoiceSorcery.LOGGER.warn("Projectile impact hook failed: {}", exception.toString());
 			}
 		}
+	}
+
+	private void applyResolvedBurst(ServerLevel serverLevel, SpellContext context, Vec3 impactPosition,
+			@Nullable LivingEntity directHit) {
+		double radius = resolvedBurstRadius == null ? 0.0 : resolvedBurstRadius;
+		if (!(radius > 0.0) || context == null || context.effectId() == null) {
+			return;
+		}
+		ServerConfig config = VoiceSorcery.serverConfig();
+		int candidateCap = dev.voicesorcery.spell.plan.SpellLimits.from(config).maxCandidateEntitiesPerScan();
+		EffectApplier.applyArea(context, impactPosition, radius, directHit, true, 0, candidateCap);
+		SpellFeedback.send(serverLevel, impactPosition, "modifier_detonate", context.effectId());
+		long visualId = FormVisualEvents.nextVisualId();
+		FormVisualEvents.sendNearby(serverLevel, impactPosition, () -> FormVisualEvents.detonateImpact(
+				visualId, context.effectId(), context.blueprint().mutation(), impactPosition, radius));
 	}
 
 	private void applyCantripKnockback(SpellContext context, LivingEntity target) {

@@ -38,9 +38,9 @@ class ProgramCostPreviewTest {
 		CostPlan plan = compile(flickEmber).costPlan();
 		// PROJECTILE 1 + POINT 0 + EMBER 2 = 3
 		assertEquals(3, plan.weight());
-		assertEquals(15, plan.aetherCost());
-		assertEquals(19, plan.channelTicks());
-		assertEquals(35, plan.cooldownTicks());
+		assertEquals(19, plan.aetherCost());
+		assertEquals(21, plan.channelTicks());
+		assertEquals(37, plan.cooldownTicks());
 		assertEquals(0.0, plan.healthToll());
 
 		SpellDocument zone = SpellProgramBuilder.program()
@@ -53,9 +53,9 @@ class ProgramCostPreviewTest {
 		CostPlan zonePlan = compile(zone).costPlan();
 		// ZONE 3 + SPHERE 2 + PERSIST (2 + ceil(40/20)=2) + trigger 1 + EMBER 2 = 12
 		assertEquals(12, zonePlan.weight());
-		assertEquals(12 * 5 + 4, zonePlan.aetherCost());
-		assertEquals(10 + 3 * 12, zonePlan.channelTicks());
-		assertEquals(0 + 5 * 12 + 7, zonePlan.cooldownTicks());
+		assertEquals(77, zonePlan.aetherCost());
+		assertEquals(54, zonePlan.channelTicks());
+		assertEquals(76, zonePlan.cooldownTicks());
 	}
 
 	@Test
@@ -71,9 +71,9 @@ class ProgramCostPreviewTest {
 		CostPlan plan = compiled.costPlan();
 		// BEAM 3 + REPEAT (1+ceil(2*20/20)=3) + SHOCK 3 + toll surcharge ceil(2/2)=1 = 10
 		assertEquals(10, plan.weight());
-		assertEquals(10 * 5, plan.aetherCost());
-		assertEquals(10 + 3 * 10 + 15, plan.channelTicks());
-		assertEquals(30 + 5 * 10, plan.cooldownTicks());
+		assertEquals(59, plan.aetherCost());
+		assertEquals(61, plan.channelTicks());
+		assertEquals(86, plan.cooldownTicks());
 		assertEquals(2.0, plan.healthToll());
 		ProgramPreview preview = ProgramPreview.compute(compiled, config, WandTier.APPRENTICE);
 		assertEquals(2.0, preview.healthToll());

@@ -6,6 +6,7 @@ import dev.voicesorcery.VoiceSorcery;
 import dev.voicesorcery.balance.WandTier;
 
 import net.minecraft.core.Registry;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
@@ -29,7 +30,9 @@ public final class ModItems {
 	public static final Item ADEPT_WAND = Registry.register(BuiltInRegistries.ITEM, ADEPT_WAND_KEY,
 			new Item(new Item.Properties().stacksTo(1).setId(ADEPT_WAND_KEY)));
 	public static final Item MASTERS_WAND = Registry.register(BuiltInRegistries.ITEM, MASTERS_WAND_KEY,
-			new Item(new Item.Properties().stacksTo(1).setId(MASTERS_WAND_KEY)));
+			new Item(new Item.Properties().stacksTo(1)
+					.component(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true)
+					.setId(MASTERS_WAND_KEY)));
 	public static final Item FLICK_PROJECTILE_ITEM = Registry.register(BuiltInRegistries.ITEM,
 			FLICK_PROJECTILE_ITEM_KEY,
 			new Item(new Item.Properties().setId(FLICK_PROJECTILE_ITEM_KEY)));

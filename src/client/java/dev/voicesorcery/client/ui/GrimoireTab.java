@@ -4,12 +4,16 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 
+import dev.voicesorcery.client.VoiceClientState;
 import dev.voicesorcery.client.input.CastInputController;
 import dev.voicesorcery.client.input.CastInputMode;
+import dev.voicesorcery.client.ui.filter.TableFilter;
+import dev.voicesorcery.client.ui.filter.TableFilterState;
 import dev.voicesorcery.client.ui.layout.TableLayout;
 import dev.voicesorcery.client.ui.layout.TableStyle;
 import dev.voicesorcery.client.ui.widgets.ConfirmationDialog;
 import dev.voicesorcery.client.ui.widgets.TableCardRow;
+import dev.voicesorcery.client.ui.widgets.TableFilterToolbar;
 import dev.voicesorcery.client.ui.widgets.TableScrollArea;
 import dev.voicesorcery.client.ui.widgets.TableTextBlock;
 import dev.voicesorcery.client.ui.widgets.UiKit;
@@ -30,55 +34,161 @@ import org.jetbrains.annotations.Nullable;
 /** Grimoire tab: ordered pages with attunement, trials, mutations and page actions. */
 public final class GrimoireTab extends TableTab {
 	private static final int ACTION_WIDTH = 130;
+	private final TableFilterState filterState = new TableFilterState();
+	private TableFilterState.Snapshot appliedFilter = new TableFilterState.Snapshot("", "", "", "");
 	private @Nullable TableScrollArea scrollArea;
+	private @Nullable TableFilterToolbar toolbar;
+	private boolean filtersExpanded;
 	private double scrollOffset;
-	private boolean resetScrollOnBuild = true;
+	private @Nullable ScreenRectangle lastLayoutArea;
 
 	public GrimoireTab(ArcaneTableScreen screen) {
-		super(screen);
-	}
-
-	@Override
-	String titleKey() {
-		return "voicesorcery.table.tab.grimoire";
-	}
-
-	@Override
-	void onSync() {
-		scrollOffset = 0;
-		resetScrollOnBuild = true;
+		super(screen, TableTabInfo.GRIMOIRE);
 	}
 
 	@Override
 	Layout buildContent(int contentWidth, int contentHeight) {
-		if (scrollArea != null && !resetScrollOnBuild) {
+		if (scrollArea != null) {
 			scrollOffset = scrollArea.scrollAmount();
 		}
-		resetScrollOnBuild = false;
 		scrollArea = null;
+		toolbar = null;
 
 		TableSyncS2C sync = screen.sync();
 		if (sync == null) {
 			return null;
 		}
 		Font font = screen.getFont();
+		List<TableSyncS2C.PageView> all = sortedPages(sync);
+		List<String> formOptions = TableFilter.unionTags(all.stream()
+				.map(TableSyncS2C.PageView::formTags).toList());
+		List<String> effectOptions = TableFilter.unionTags(all.stream()
+				.map(TableSyncS2C.PageView::effectTags).toList());
+		filterState.sanitize(TableFilter.Kind.GRIMOIRE, formOptions, effectOptions);
+		TableFilterState.Snapshot nextFilter = filterState.snapshot();
+		if (!nextFilter.equals(appliedFilter)) {
+			scrollOffset = 0;
+			appliedFilter = nextFilter;
+		}
+
+		List<TableSyncS2C.PageView> filtered = filtered(all);
 		int innerWidth = TableLayout.scrollContentWidth(contentWidth);
+		LinearLayout content = buildListContent(font, innerWidth, all, filtered);
+		toolbar = new TableFilterToolbar(screen, TableFilter.Kind.GRIMOIRE, filterState,
+				formOptions, effectOptions, filtered.size(), all.size(), filtersExpanded,
+				this::onFilterChanged, expanded -> {
+					filtersExpanded = expanded;
+					onFilterChanged();
+				});
+		int toolbarHeight = toolbar.heightForWidth(contentWidth);
+		scrollArea = new TableScrollArea(Minecraft.getInstance(), content, contentWidth,
+				Math.max(0, contentHeight - toolbarHeight));
+		topLevelWidgets.add(toolbar);
+		topLevelWidgets.addAll(toolbar.widgets());
+		topLevelWidgets.add(scrollArea.container());
+		return scrollArea.scrollLayout();
+	}
+
+	private static List<TableSyncS2C.PageView> sortedPages(TableSyncS2C sync) {
+		List<TableSyncS2C.PageView> sorted = new ArrayList<>(sync.pages());
+		sorted.sort(Comparator
+				.comparing((TableSyncS2C.PageView page) -> !page.attuned())
+				.thenComparingInt(page -> page.attuned() ? Math.max(0, page.attunedIndex()) : 0));
+		return sorted;
+	}
+
+	private LinearLayout buildListContent(Font font, int innerWidth,
+			List<TableSyncS2C.PageView> all, List<TableSyncS2C.PageView> filtered) {
 		LinearLayout content = LinearLayout.vertical().spacing(TableStyle.SECTION_GAP);
-		if (sync.pages().isEmpty()) {
+		if (all.isEmpty()) {
 			content.addChild(messageCard(font, innerWidth,
 					Component.translatable("voicesorcery.table.grimoire.empty")));
+		} else if (filtered.isEmpty()) {
+			content.addChild(emptyMatchCard(font, innerWidth));
 		} else {
-			List<TableSyncS2C.PageView> sorted = new ArrayList<>(sync.pages());
-			sorted.sort(Comparator
-					.comparing((TableSyncS2C.PageView page) -> !page.attuned())
-					.thenComparingInt(page -> page.attuned() ? Math.max(0, page.attunedIndex()) : 0));
-			for (TableSyncS2C.PageView page : sorted) {
+			for (TableSyncS2C.PageView page : filtered) {
 				content.addChild(pageRow(font, innerWidth, page));
 			}
 		}
-		scrollArea = new TableScrollArea(Minecraft.getInstance(), content, contentWidth, contentHeight);
-		topLevelWidgets.add(scrollArea.container());
-		return scrollArea.scrollLayout();
+		return content;
+	}
+
+	private List<TableSyncS2C.PageView> filtered(List<TableSyncS2C.PageView> all) {
+		List<TableSyncS2C.PageView> filtered = new ArrayList<>();
+		for (TableSyncS2C.PageView page : all) {
+			TableFilter.Item item = new TableFilter.Item(page.graph(), page.attuned(),
+					page.formTags(), page.effectTags());
+			if (filterState.matches(TableFilter.Kind.GRIMOIRE, item, searchableText(page))) {
+				filtered.add(page);
+			}
+		}
+		return filtered;
+	}
+
+	private void onFilterChanged() {
+		TableSyncS2C sync = screen.sync();
+		if (sync == null || toolbar == null) {
+			return;
+		}
+		TableFilterState.Snapshot nextFilter = filterState.snapshot();
+		if (!nextFilter.equals(appliedFilter)) {
+			scrollOffset = 0;
+			appliedFilter = nextFilter;
+		} else if (scrollArea != null) {
+			scrollOffset = scrollArea.scrollAmount();
+		}
+		if (lastLayoutArea == null) {
+			toolbar.syncControlsFromState();
+			return;
+		}
+		List<TableSyncS2C.PageView> all = sortedPages(sync);
+		List<TableSyncS2C.PageView> filtered = filtered(all);
+		Font font = screen.getFont();
+		int contentWidth = lastLayoutArea.width();
+		int contentHeight = lastLayoutArea.height();
+		int innerWidth = TableLayout.scrollContentWidth(contentWidth);
+		LinearLayout content = buildListContent(font, innerWidth, all, filtered);
+		TableScrollArea oldArea = scrollArea;
+		TableScrollArea nextArea = new TableScrollArea(Minecraft.getInstance(), content, contentWidth,
+				Math.max(0, contentHeight - toolbar.heightForWidth(contentWidth)));
+		scrollArea = nextArea;
+		if (oldArea != null) {
+			int index = topLevelWidgets.indexOf(oldArea.container());
+			if (index >= 0) {
+				topLevelWidgets.set(index, nextArea.container());
+			} else {
+				topLevelWidgets.add(nextArea.container());
+			}
+			screen.replaceTabWidget(this, oldArea.container(), nextArea.container());
+		} else {
+			topLevelWidgets.add(nextArea.container());
+		}
+		toolbar.syncControlsFromState();
+		toolbar.updateResults(filtered.size(), all.size());
+		doLayout(lastLayoutArea);
+	}
+
+	private void clearFilters() {
+		if (toolbar != null) {
+			toolbar.clearAll();
+		} else {
+			filterState.clear();
+			onFilterChanged();
+		}
+	}
+
+	private TableCardRow emptyMatchCard(Font font, int rowWidth) {
+		int actionWidth = Math.min(96, Math.max(0, rowWidth - 2 * TableStyle.CARD_PAD));
+		int bodyWidth = TableCardRow.bodyWidth(rowWidth, actionWidth, true);
+		Component message = Component.translatable("voicesorcery.table.filter.empty_match");
+		TableTextBlock body = new TableTextBlock(font, bodyWidth).wrapped(message, UiKit.COLOR_MUTED, 4);
+		Button clear = Button.builder(Component.translatable("voicesorcery.table.filter.clear_filters"),
+				button -> clearFilters())
+				.bounds(0, 0, actionWidth, TableStyle.BUTTON_HEIGHT).build();
+		List<AbstractWidget> actions = List.of(clear);
+		int height = TableLayout.cardRowHeight(Math.max(TableStyle.LINE_HEIGHT, body.height()),
+				TableCardRow.actionColumnHeight(actions));
+		return TableCardRow.create(0, 0, rowWidth, height, actionWidth, message, body::render, actions);
 	}
 
 	private TableCardRow messageCard(Font font, int rowWidth, Component message) {
@@ -245,6 +355,65 @@ public final class GrimoireTab extends TableTab {
 		return row;
 	}
 
+	private static String searchableText(TableSyncS2C.PageView page) {
+		StringBuilder builder = new StringBuilder();
+		builder.append(page.displayName()).append(' ');
+		String alias = VoiceClientState.alias(page.id());
+		if (alias != null && !alias.isBlank()) {
+			builder.append(alias).append(' ');
+		}
+		if (page.graph()) {
+			builder.append(Component.translatable("voicesorcery.table.codex.graph").getString()).append(' ');
+		}
+		if (page.blueprint() != null) {
+			dev.voicesorcery.blueprint.Blueprint blueprint = page.blueprint();
+			appendBlueprintWords(builder, blueprint.form(), blueprint.effect(), blueprint.modifiers(),
+					blueprint.mutation());
+		} else {
+			appendBlueprintWords(builder, null, null, List.of(), null);
+		}
+		if (!page.mutation().isEmpty()) {
+			Identifier mutation = UiKit.parseIdentifier(page.mutation());
+			builder.append(page.mutation()).append(' ');
+			if (mutation != null) {
+				builder.append(UiKit.mutationName(mutation).getString()).append(' ');
+			}
+		}
+		appendTags(builder, page.formTags());
+		appendTags(builder, page.effectTags());
+		builder.append(page.effectSummary()).append(' ').append(page.shareCode());
+		return builder.toString();
+	}
+
+	private static void appendBlueprintWords(StringBuilder builder, @Nullable Identifier form,
+			@Nullable Identifier effect, List<Identifier> modifiers, @Nullable Identifier mutation) {
+		appendWord(builder, form);
+		appendWord(builder, effect);
+		for (Identifier modifier : modifiers) {
+			appendWord(builder, modifier);
+		}
+		if (mutation != null) {
+			builder.append(mutation).append(' ').append(UiKit.mutationName(mutation).getString()).append(' ');
+		}
+	}
+
+	private static void appendWord(StringBuilder builder, @Nullable Identifier id) {
+		if (id == null) {
+			return;
+		}
+		builder.append(id).append(' ').append(UiKit.wordName(id).getString()).append(' ');
+	}
+
+	private static void appendTags(StringBuilder builder, List<String> tags) {
+		for (String raw : tags) {
+			Identifier id = UiKit.parseIdentifier(raw);
+			builder.append(raw).append(' ');
+			if (id != null) {
+				builder.append(UiKit.wordName(id).getString()).append(' ');
+			}
+		}
+	}
+
 	private static String statusKey(TableSyncS2C.PageView page) {
 		if (!page.attuned()) {
 			return "unattuned";
@@ -254,11 +423,43 @@ public final class GrimoireTab extends TableTab {
 
 	@Override
 	public void doLayout(ScreenRectangle area) {
-		if (scrollArea == null) {
+		lastLayoutArea = area;
+		if (scrollArea == null || toolbar == null) {
 			return;
 		}
-		TableLayout.Rect content = new TableLayout.Rect(area.left(), area.top(), area.width(), area.height());
-		scrollArea.setBounds(content);
+		TableLayout.FilterToolbarPlan plan = TableLayout.filterToolbar(area.left(), area.top(),
+				area.width(), TableFilterToolbar.FILTER_COUNT, filtersExpanded);
+		toolbar.applyLayout(plan);
+		TableLayout.Rect viewport = new TableLayout.Rect(area.left(), plan.toolbar().bottom(),
+				area.width(), Math.max(0, area.height() - plan.toolbar().height()));
+		scrollArea.setBounds(viewport);
 		scrollArea.setScrollAmount(scrollOffset);
+	}
+
+	@Override
+	boolean isFilterSearchFocused() {
+		return toolbar != null && toolbar.isSearchFocused();
+	}
+
+	@Override
+	int filterSearchCursor() {
+		return toolbar == null ? 0 : toolbar.cursorPosition();
+	}
+
+	@Override
+	void restoreFilterSearchFocus(int cursor) {
+		if (toolbar != null) {
+			toolbar.restoreSearchFocus(cursor);
+		}
+	}
+
+	@Override
+	boolean focusFilterSearch() {
+		return toolbar != null && toolbar.focusSearch();
+	}
+
+	@Override
+	boolean clearFilterOnEscape() {
+		return toolbar != null && toolbar.handleEscape();
 	}
 }

@@ -1,6 +1,7 @@
 package dev.voicesorcery.network;
 
 import dev.voicesorcery.VoiceSorcery;
+import dev.voicesorcery.spellcraft.SpellArchitectService;
 import dev.voicesorcery.table.TableRequestHandler;
 
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
@@ -25,6 +26,9 @@ public final class ModNetworking {
 		PayloadTypeRegistry.playC2S().register(WandUpgradeC2S.TYPE, WandUpgradeC2S.STREAM_CODEC);
 		PayloadTypeRegistry.playC2S().register(VoiceAudioC2S.TYPE, VoiceAudioC2S.STREAM_CODEC);
 		PayloadTypeRegistry.playC2S().register(VoiceAliasC2S.TYPE, VoiceAliasC2S.STREAM_CODEC);
+		PayloadTypeRegistry.playC2S().register(SpellArchitectGenerateC2S.TYPE, SpellArchitectGenerateC2S.STREAM_CODEC);
+		PayloadTypeRegistry.playC2S().register(SpellArchitectCancelC2S.TYPE, SpellArchitectCancelC2S.STREAM_CODEC);
+		PayloadTypeRegistry.playC2S().register(SpellArchitectStatusC2S.TYPE, SpellArchitectStatusC2S.STREAM_CODEC);
 		PayloadTypeRegistry.playS2C().register(CastSyncS2C.TYPE, CastSyncS2C.STREAM_CODEC);
 		PayloadTypeRegistry.playS2C().register(ProgressSyncS2C.TYPE, ProgressSyncS2C.STREAM_CODEC);
 		PayloadTypeRegistry.playS2C().register(GrimoireSyncS2C.TYPE, GrimoireSyncS2C.STREAM_CODEC);
@@ -32,9 +36,12 @@ public final class ModNetworking {
 		PayloadTypeRegistry.playS2C().register(ForgePreviewS2C.TYPE, ForgePreviewS2C.STREAM_CODEC);
 		PayloadTypeRegistry.playS2C().register(AdvancedForgePreviewS2C.TYPE, AdvancedForgePreviewS2C.STREAM_CODEC);
 		PayloadTypeRegistry.playS2C().register(SpellFeedbackS2C.TYPE, SpellFeedbackS2C.STREAM_CODEC);
+		PayloadTypeRegistry.playS2C().register(FormVisualS2C.TYPE, FormVisualS2C.STREAM_CODEC);
 		PayloadTypeRegistry.playS2C().register(VoiceResultS2C.TYPE, VoiceResultS2C.STREAM_CODEC);
 		PayloadTypeRegistry.playS2C().register(VoiceStateS2C.TYPE, VoiceStateS2C.STREAM_CODEC);
 		PayloadTypeRegistry.playS2C().register(VoiceAliasResultS2C.TYPE, VoiceAliasResultS2C.STREAM_CODEC);
+		PayloadTypeRegistry.playS2C().register(SpellArchitectStatusS2C.TYPE, SpellArchitectStatusS2C.STREAM_CODEC);
+		PayloadTypeRegistry.playS2C().register(SpellArchitectResultS2C.TYPE, SpellArchitectResultS2C.STREAM_CODEC);
 	}
 
 	public static void registerServerReceivers() {
@@ -89,6 +96,24 @@ public final class ModNetworking {
 		ServerPlayNetworking.registerGlobalReceiver(VoiceAliasC2S.TYPE, (payload, context) -> {
 			if (VoiceSorcery.voiceService() != null) {
 				VoiceSorcery.voiceService().handleAlias(context.player(), payload);
+			}
+		});
+		ServerPlayNetworking.registerGlobalReceiver(SpellArchitectGenerateC2S.TYPE, (payload, context) -> {
+			if (VoiceSorcery.spellArchitectService() != null) {
+				guard("spell_architect_generate", context.player(),
+						() -> VoiceSorcery.spellArchitectService().handleGenerate(context.player(), payload));
+			}
+		});
+		ServerPlayNetworking.registerGlobalReceiver(SpellArchitectCancelC2S.TYPE, (payload, context) -> {
+			if (VoiceSorcery.spellArchitectService() != null) {
+				guard("spell_architect_cancel", context.player(),
+						() -> VoiceSorcery.spellArchitectService().handleCancel(context.player(), payload));
+			}
+		});
+		ServerPlayNetworking.registerGlobalReceiver(SpellArchitectStatusC2S.TYPE, (payload, context) -> {
+			if (VoiceSorcery.spellArchitectService() != null) {
+				guard("spell_architect_status", context.player(),
+						() -> VoiceSorcery.spellArchitectService().handleStatus(context.player(), payload));
 			}
 		});
 	}

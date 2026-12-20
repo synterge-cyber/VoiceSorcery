@@ -87,6 +87,9 @@ public record ProgramPreview(
 								|| emitter.kind() == EmitterKind.SIGIL)) {
 					anchorEmitters++;
 				}
+				if (node instanceof EmitterNode emitter && emitter.kind() == EmitterKind.SKYFALL) {
+					scheduled += Math.max(0, emitter.count() - 1);
+				}
 				if (node instanceof TriggerNode) {
 					triggers++;
 				}

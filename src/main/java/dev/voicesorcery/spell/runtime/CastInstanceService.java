@@ -39,6 +39,7 @@ import dev.voicesorcery.spell.CastHits;
 import dev.voicesorcery.spell.CastService;
 import dev.voicesorcery.spell.EffectApplier;
 import dev.voicesorcery.spell.FlickProjectile;
+import dev.voicesorcery.spell.FormVisualEvents;
 import dev.voicesorcery.spell.SeekTargeting;
 import dev.voicesorcery.spell.SpellContext;
 import dev.voicesorcery.spell.SpellFeedback;
@@ -53,6 +54,11 @@ import dev.voicesorcery.spell.geometry.BeamGeometry;
 import dev.voicesorcery.spell.geometry.ConeGeometry;
 import dev.voicesorcery.spell.modifiers.DetonateModifier;
 import dev.voicesorcery.spell.modifiers.PierceModifier;
+import dev.voicesorcery.spell.plan.EffectiveValueNote;
+import dev.voicesorcery.spell.plan.PlanResolver;
+import dev.voicesorcery.spell.plan.ResolvedCastPlan;
+import dev.voicesorcery.spell.plan.ResolvedOperation;
+import dev.voicesorcery.spell.plan.SpellLimits;
 import dev.voicesorcery.word.WordRegistry;
 
 import net.minecraft.core.BlockPos;
@@ -83,6 +89,7 @@ public final class CastInstanceService {
 	private final Map<UUID, CastInstance> instances = new LinkedHashMap<>();
 	private final Map<Long, PersistentEmitter> anchors = new LinkedHashMap<>();
 	private final Map<UUID, Map<String, TriggerState>> instanceTriggerStates = new HashMap<>();
+	private @Nullable MinecraftServer lastServer;
 	private long nextAnchorId = 1L;
 	private long instancesStarted;
 	private long instancesCompleted;
@@ -142,9 +149,11 @@ public final class CastInstanceService {
 		if (!(caster.level() instanceof ServerLevel level)) {
 			return null;
 		}
+		lastServer = level.getServer();
 		UUID ownerId = caster.getUUID();
 		int perCaster = countInstancesForCaster(ownerId);
-		if (instances.size() >= config.caps.maxCastInstancesTotal
+		int activePlanLimit = Math.min(config.caps.maxCastInstancesTotal, config.limits.maxActivePlans);
+		if (instances.size() >= activePlanLimit
 				|| perCaster >= config.caps.maxCastInstancesPerCaster) {
 			VoiceSorcery.LOGGER.debug("Cast instance cap reached for {}; rejecting start", ownerId);
 			return null;
@@ -190,6 +199,14 @@ public final class CastInstanceService {
 		instance.setTollPaid(toll);
 		instance.applyShoutProfile(shoutProfile,
 				dev.voicesorcery.spell.CastMode.fromNullable(mode));
+		ResolvedCastPlan resolvedPlan = PlanResolver.resolve(executionSpell, config);
+		instance.setResolvedPlan(resolvedPlan);
+		if (resolvedPlan.hasNotes() && caster != null) {
+			for (EffectiveValueNote note : resolvedPlan.notes()) {
+				VoiceSorcery.LOGGER.debug("Technical limit applied for {}: {}", actualCastId, note.describe());
+			}
+			SpellFeedback.actionBar(caster, "voicesorcery.cast.notice.technical_limit");
+		}
 		instances.put(actualCastId, instance);
 		instancesStarted++;
 		updateMaxima();
@@ -300,6 +317,7 @@ public final class CastInstanceService {
 		if (server == null) {
 			return;
 		}
+		lastServer = server;
 		ServerConfig config = VoiceSorcery.serverConfig();
 		if (config == null) {
 			config = new ServerConfig();
@@ -451,19 +469,50 @@ public final class CastInstanceService {
 		if (anchor == null || !anchor.active()) {
 			return;
 		}
+		emitAnchorEnd(anchor);
 		anchor.deactivate();
 		anchors.remove(anchor.anchorId(), anchor);
 		anchor.triggerStates().clear();
+	}
+
+	private void emitAnchorEnd(PersistentEmitter anchor) {
+		if (anchor == null || lastServer == null) {
+			return;
+		}
+		if (anchor.kind() != EmitterKind.ZONE && anchor.kind() != EmitterKind.SIGIL) {
+			return;
+		}
+		try {
+			Vec3 center = anchor.fixedCenter();
+			ServerLevel level = lastServer.getLevel(anchor.dimension());
+			if (center == null || level == null) {
+				return;
+			}
+			String form = anchorForm(anchor.kind());
+			FormVisualEvents.sendNearby(level, center, () -> FormVisualEvents.anchorEnd(
+					anchor.anchorId(), form, anchor.visualEffect(), anchor.visualMutation(), center,
+					anchor.visualRadius()));
+		} catch (RuntimeException exception) {
+			VoiceSorcery.LOGGER.debug("Could not emit anchor end visual: {}", exception.getMessage());
+		}
+	}
+
+	private static String anchorForm(EmitterKind kind) {
+		return kind == EmitterKind.SIGIL ? "sigil" : kind == EmitterKind.ZONE ? "zone" : "";
 	}
 
 	private boolean schedule(CastInstance instance, long dueTick, ScheduledProgramTask.ProgramTask task) {
 		if (instance == null || !instance.active()) {
 			return false;
 		}
-		scheduler.setMaxPending(instance.compiledSpell().limits().maxScheduledProgramTasks());
+		ServerConfig activeConfig = VoiceSorcery.serverConfig();
+		int taskLimit = Math.min(instance.compiledSpell().limits().maxScheduledProgramTasks(),
+				SpellLimits.from(activeConfig).maxScheduledTasks());
+		scheduler.setMaxPending(taskLimit);
 		boolean accepted = scheduler.schedule(dueTick, instance.castId(), task);
 		if (!accepted) {
 			VoiceSorcery.LOGGER.debug("Program task budget rejected schedule for {} due={}", instance.castId(), dueTick);
+			SpellFeedback.actionBar(instance.casterRef(), "voicesorcery.cast.notice.task_limit");
 			failInstance(instance, CastInstance.State.FAILED);
 			return false;
 		}
@@ -495,6 +544,12 @@ public final class CastInstanceService {
 			}
 			case CompiledOp.ShapeOp shapeOp -> {
 				ShapeNode shape = shapeOp.node();
+				ResolvedCastPlan plan = ctx.instance().resolvedPlan();
+				ResolvedOperation resolved = plan == null ? null : plan.operationForShape(shape.id());
+				if (resolved != null && resolved.radius() != shape.radius()) {
+					shape = new ShapeNode(shape.id(), shape.kind(), resolved.radius(), shape.range(),
+							shape.halfAngleDegrees(), shape.length(), shape.width(), shape.directionMode());
+				}
 				Vec3 center = anchorCenter != null ? anchorCenter : defaultCenter(ctx, shape);
 				int shapeCap = shapeTargetCap(shape, ctx.config(), targetCap);
 				for (CompiledOp.Child child : shapeOp.children()) {
@@ -522,6 +577,13 @@ public final class CastInstanceService {
 		CompiledOp.ShapeOp shapeChild = findShapeChild(emitterOp);
 		ShapeNode shape = shapeChild != null ? shapeChild.node() : inheritedShape;
 		ShapeNode effectiveShape = shape != null ? shape : defaultShapeFor(emitter);
+		ResolvedCastPlan plan = ctx.instance().resolvedPlan();
+		ResolvedOperation resolvedOp = plan == null ? null : plan.operation(emitterOp.nodeId());
+		if (resolvedOp != null && effectiveShape.radius() != resolvedOp.radius()) {
+			effectiveShape = new ShapeNode(effectiveShape.id(), effectiveShape.kind(),
+					resolvedOp.radius(), effectiveShape.range(), effectiveShape.halfAngleDegrees(),
+					effectiveShape.length(), effectiveShape.width(), effectiveShape.directionMode());
+		}
 		Vec3 center = anchorCenter != null ? anchorCenter : ctx.origin();
 		int effectiveTargetCap = Math.max(1, targetCap <= 1 ? emitter.maxTargets() : targetCap);
 		Vec3 seekAim = null;
@@ -560,7 +622,22 @@ public final class CastInstanceService {
 				for (CompiledOp action : actions) {
 					executeOp(ctx, action, effectiveShape, center, effectiveTargetCap);
 				}
+				if (resolvedOp != null && resolvedOp.burst().enabled()) {
+					Vec3 burstCenter = center;
+					if (emitter.kind() == EmitterKind.BEAM) {
+						double maxLength = Math.max(0.1, effectiveShape.length() > 0.0 ? effectiveShape.length()
+								: Math.max(effectiveShape.range(), emitter.range() > 0.0 ? emitter.range() : 12.0));
+						Vec3 dir = ctx.direction().lengthSqr() > 1.0E-8 ? ctx.direction().normalize() : new Vec3(0.0, 0.0, 1.0);
+						burstCenter = resolveProgramBeamEndpoint(ctx.level(), ctx.caster(), center, dir, maxLength);
+					} else {
+						double range = Math.max(0.1, effectiveShape.range() > 0.0 ? effectiveShape.range() : 4.0);
+						Vec3 dir = ctx.direction().lengthSqr() > 1.0E-8 ? ctx.direction().normalize() : new Vec3(0.0, 0.0, 1.0);
+						burstCenter = center.add(dir.scale(range));
+					}
+					applyResolvedBurst(ctx, burstCenter, null, resolvedOp.burst().radius(), findFirstEffect(actions));
+				}
 				fireImpactTriggers(ctx, emitterOp, shapeChild, effectiveShape, center, null);
+				emitProgramBeamOrCone(ctx, emitter.kind(), effectiveShape, center, actions);
 			}
 			case ZONE, AURA, SIGIL -> {
 				CompiledOp.TimingOp persist = findPersistTiming(emitterOp);
@@ -569,6 +646,61 @@ public final class CastInstanceService {
 			case SKYFALL -> executeSkyfall(ctx, emitterOp, shapeChild, effectiveShape, effectiveTargetCap, seekAim);
 			case TELEPORT -> executeTeleport(ctx, emitterOp, shapeChild, effectiveTargetCap);
 		}
+	}
+
+	private void emitProgramBeamOrCone(ProgramRuntimeContext ctx, EmitterKind kind, ShapeNode shape, Vec3 center,
+			List<CompiledOp> actions) {
+		ServerLevel level = ctx.level();
+		if (level == null || center == null || shape == null) {
+			return;
+		}
+		EffectNode visualEffectNode = findVisualEffect(null, actions);
+		Identifier effectId = visualEffectNode == null ? null : visualEffectNode.effect();
+		Identifier mutationId = visualEffectNode == null ? null : visualEffectNode.mutation();
+		Vec3 direction = ctx.direction();
+		if (direction == null || direction.lengthSqr() < 1.0E-8) {
+			direction = ctx.caster() == null ? new Vec3(0.0, 0.0, 1.0) : ctx.caster().getLookAngle();
+		}
+		if (direction == null || direction.lengthSqr() < 1.0E-8) {
+			direction = new Vec3(0.0, 0.0, 1.0);
+		}
+		direction = direction.normalize();
+		if (kind == EmitterKind.BEAM) {
+			double maxLength = Math.max(0.1, shape.length() > 0.0 ? shape.length()
+					: shape.range() > 0.0 ? shape.range() : 12.0);
+			Vec3 endpoint = resolveProgramBeamEndpoint(level, ctx.caster(), center, direction, maxLength);
+			long visualId = FormVisualEvents.nextVisualId();
+			FormVisualEvents.sendBeam(level, center, endpoint, () -> FormVisualEvents.beam(
+					visualId, effectId, mutationId, center, endpoint, 0));
+		} else if (kind == EmitterKind.CONE) {
+			double range = Math.max(0.1, shape.range() > 0.0 ? shape.range() : 4.0);
+			double halfAngle = Math.max(0.0, Math.min(90.0,
+					shape.halfAngleDegrees() > 0.0 ? shape.halfAngleDegrees() : 30.0));
+			Vec3 coneDirection = direction;
+			Vec3 endpoint = center.add(coneDirection.scale(range));
+			long visualId = FormVisualEvents.nextVisualId();
+			FormVisualEvents.sendNearby(level, center, () -> FormVisualEvents.cone(
+					visualId, effectId, mutationId, center, coneDirection, range, halfAngle, 0));
+			FormVisualEvents.sendNearby(level, endpoint, () -> FormVisualEvents.coneImpact(
+					visualId, effectId, mutationId, endpoint, range, 0));
+		}
+	}
+
+	private static Vec3 resolveProgramBeamEndpoint(ServerLevel level, @Nullable ServerPlayer caster, Vec3 origin,
+			Vec3 direction, double maxLength) {
+		double loaded = BeamGeometry.loadedRayLength(
+				point -> level.hasChunkAt(BlockPos.containing(point)),
+				origin, direction, maxLength, 0.5);
+		if (loaded <= 0.0) {
+			return origin;
+		}
+		Vec3 loadedEnd = origin.add(direction.scale(loaded));
+		BlockHitResult hit = level.clip(new ClipContext(origin, loadedEnd, ClipContext.Block.COLLIDER,
+				ClipContext.Fluid.NONE, caster));
+		if (hit.getType() != HitResult.Type.MISS) {
+			return hit.getLocation();
+		}
+		return loadedEnd;
 	}
 
 	private ShapeNode defaultShapeFor(EmitterNode emitter) {
@@ -635,6 +767,11 @@ public final class CastInstanceService {
 
 	private boolean scheduleForContext(ProgramRuntimeContext ctx, long due, @Nullable ShapeNode activeShape,
 			Vec3 center, int targetCap, List<CompiledOp> actions) {
+		return scheduleForContext(ctx, due, activeShape, center, targetCap, actions, null);
+	}
+
+	private boolean scheduleForContext(ProgramRuntimeContext ctx, long due, @Nullable ShapeNode activeShape,
+			Vec3 center, int targetCap, List<CompiledOp> actions, @Nullable Runnable afterActions) {
 		CastInstance instance = ctx.instance();
 		ProgramRuntimeContext base = ctx;
 		return schedule(instance, due, nowTick -> {
@@ -659,41 +796,122 @@ public final class CastInstanceService {
 			for (CompiledOp action : actions) {
 				executeOp(fresh, action, activeShape, center, targetCap);
 			}
+			if (afterActions != null) {
+				afterActions.run();
+			}
 		});
 	}
 
 	private void executeSkyfall(ProgramRuntimeContext ctx, CompiledOp.EmitterOp emitterOp,
 			@Nullable CompiledOp.ShapeOp shapeChild, ShapeNode shape, int targetCap, @Nullable Vec3 overrideAim) {
 		EmitterNode emitter = emitterOp.node();
-		int count = Math.max(1, Math.min(emitter.count(), ctx.config().caps.maxProgramTasksPerTick));
+		int count = Math.max(1, Math.min(emitter.count(),
+				SpellLimits.from(ctx.config()).maxScheduledTasks() + 1));
 		Vec3 aim = overrideAim != null ? overrideAim : resolveAimPoint(ctx, emitter, shape);
 		if (aim == null) {
 			return;
 		}
 		List<CompiledOp> actions = collectActions(emitterOp, shapeChild, null);
 		long now = ctx.level().getGameTime();
+		int spacingTicks = Math.max(1, (int) Math.round(Math.max(1.0, emitter.spacing())));
+		long visualId = FormVisualEvents.nextVisualId();
+		EffectNode visualEffectNode = findVisualEffect(null, actions);
+		Identifier visualEffect = visualEffectNode == null ? null : visualEffectNode.effect();
+		Identifier visualMutation = visualEffectNode == null ? null : visualEffectNode.mutation();
+		double visualRadius = Math.max(0.5, emitter.radius() > 0.0 ? emitter.radius()
+				: shape.radius() > 0.0 ? shape.radius() : 2.0);
+		int visualDuration = Math.max(10, (count - 1) * spacingTicks + 10);
+		ServerLevel visualLevel = ctx.level();
+		FormVisualEvents.sendNearby(visualLevel, aim, () -> FormVisualEvents.skyfallStart(
+				visualId, visualEffect, visualMutation, aim, visualRadius, visualDuration, 0, spacingTicks, count));
 		for (int i = 0; i < count; i++) {
 			double angle = count <= 1 ? 0.0 : (Math.PI * 2.0 * i / count);
 			double radius = Math.max(0.0, emitter.radius());
 			Vec3 impact = aim.add(Math.cos(angle) * radius * 0.5, 0.0, Math.sin(angle) * radius * 0.5);
-			long due = now + (long) i * Math.max(1, (int) Math.round(Math.max(1.0, emitter.spacing())));
+			long due = now + (long) i * spacingTicks;
+			ResolvedCastPlan plan = ctx.instance().resolvedPlan();
+			ResolvedOperation resolvedOp = plan == null ? null : plan.operation(emitterOp.nodeId());
+			double burstRadius = resolvedOp != null && resolvedOp.burst().enabled()
+					? resolvedOp.burst().radius() : 0.0;
 			if (i == 0) {
-				executeSkyfallImpact(ctx, actions, shape, impact, targetCap);
-			} else if (!scheduleForContext(ctx, due, shape, impact, targetCap, actions)) {
-				break;
+				executeSkyfallImpact(ctx, actions, shape, impact, targetCap, burstRadius);
+				FormVisualEvents.sendNearby(visualLevel, impact, () -> FormVisualEvents.skyfallImpact(
+						visualId, visualEffect, visualMutation, impact, visualRadius, count));
+			} else {
+				Vec3 landingPoint = impact;
+				if (!scheduleSkyfallForContext(ctx, due, shape, impact, targetCap, actions, burstRadius, () ->
+						FormVisualEvents.sendNearby(visualLevel, landingPoint,
+								() -> FormVisualEvents.skyfallImpact(visualId, visualEffect, visualMutation,
+										landingPoint, visualRadius, count)))) {
+					break;
+				}
 			}
 		}
 	}
 
 	private void executeSkyfallImpact(ProgramRuntimeContext ctx, List<CompiledOp> actions, ShapeNode shape,
-			Vec3 impact, int targetCap) {
+			Vec3 impact, int targetCap, double burstRadius) {
 		ProgramRuntimeContext fresh = ctx.withHits(new CastHits()).withOriginDirection(impact, new Vec3(0.0, -1.0, 0.0));
 		for (CompiledOp action : actions) {
 			executeOp(fresh, action, shape, impact, targetCap);
 		}
+		if (burstRadius > 0.0) {
+			applyResolvedBurst(fresh, impact, null, burstRadius, findFirstEffect(actions));
+		}
 		if (fresh.level().hasChunkAt(BlockPos.containing(impact))) {
 			SpellFeedback.send(fresh.level(), impact, "quake_pulse", WordRegistry.QUAKE);
 		}
+	}
+
+	private boolean scheduleSkyfallForContext(ProgramRuntimeContext ctx, long due, ShapeNode shape, Vec3 impact,
+			int targetCap, List<CompiledOp> actions, double burstRadius, @Nullable Runnable afterActions) {
+		CastInstance instance = ctx.instance();
+		ProgramRuntimeContext base = ctx;
+		return schedule(instance, due, nowTick -> {
+			CastInstance current = instances.get(instance.castId());
+			if (current == null || !current.active()) {
+				return;
+			}
+			ServerPlayer caster = current.casterRef();
+			if (caster == null || caster.isRemoved() || !caster.isAlive() || caster.isSpectator()) {
+				cancelInstance(current.castId(), CastInstance.State.CANCELLED, false);
+				return;
+			}
+			if (!(caster.level() instanceof ServerLevel level) || !level.dimension().equals(current.dimension())) {
+				cancelInstance(current.castId(), CastInstance.State.CANCELLED, false);
+				return;
+			}
+			ServerConfig config = VoiceSorcery.serverConfig();
+			ProgramRuntimeContext fresh = new ProgramRuntimeContext(
+					level, caster, current, config, config.toBalanceDefaults(),
+					base.origin(), base.direction(), base.power(), new CastHits(), base.depth(),
+					base.eventTarget(), base.anchor());
+			executeSkyfallImpact(fresh, actions, shape, impact, targetCap, burstRadius);
+			if (afterActions != null) {
+				afterActions.run();
+			}
+		});
+	}
+
+	private void applyResolvedBurst(ProgramRuntimeContext ctx, Vec3 center, @Nullable LivingEntity directHit,
+			double radius, @Nullable EffectNode effect) {
+		if (ctx == null || effect == null || effect.effect() == null || !(radius > 0.0)) {
+			return;
+		}
+		ServerConfig config = ctx.config() == null ? new ServerConfig() : ctx.config();
+		Blueprint template = Blueprint.forged(WordRegistry.FLICK, effect.effect(), List.of(), 0, 0)
+				.withMutation(effect.mutation());
+		SpellPower scaled = ctx.power().scale(Math.max(0.01, Math.max(1.0, effect.potency())));
+		SpellFeedback.send(ctx.level(), center, "modifier_detonate", effect.effect());
+		long visualId = FormVisualEvents.nextVisualId();
+		FormVisualEvents.sendNearby(ctx.level(), center, () -> FormVisualEvents.detonateImpact(
+				visualId, effect.effect(), effect.mutation(), center, radius));
+		// For effect-only Skyfall/zone bursts, create a short-lived SpellContext and apply full area eligibility.
+		SpellContext spellContext = new SpellContext(ctx.level(), ctx.caster(), template, ctx.balance(), config,
+				center, ctx.direction(), scaled, ctx.instance().pageId(), ctx.instance().castId(), ctx.hits(),
+				1.0, ctx.instance().shoutKnockbackMultiplier());
+		EffectApplier.applyArea(spellContext, center, radius, directHit, true, 0,
+				SpellLimits.from(config).maxCandidateEntitiesPerScan());
 	}
 
 	private void executeTeleport(ProgramRuntimeContext ctx, CompiledOp.EmitterOp emitterOp,
@@ -760,10 +978,16 @@ public final class CastInstanceService {
 					impactPosition, direction, instance.power(), new CastHits(), 0, directHit, null);
 			fireImpactTriggers(impactCtx, emitterOp, shapeChild, shape, impactPosition, directHit);
 		};
-		FlickProjectile projectile = FlickProjectile.spawnWithHook(
+		ResolvedCastPlan plan = ctx.instance().resolvedPlan();
+		ResolvedOperation resolvedOp = plan == null ? null : plan.operation(emitterOp.nodeId());
+		double resolvedBurst = resolvedOp != null
+				? (resolvedOp.burst().enabled() ? resolvedOp.burst().radius() : 0.0)
+				: Math.max(0.0, emitter.detonateRadius());
+		FlickProjectile projectile = FlickProjectile.spawnResolved(
 				ctx.level(), ctx.caster(), blueprint, scaledPower, canSplit, lifetime,
 				spawn, velocity, ctx.instance().pageId(), ctx.instance().castId(), hook,
-				ctx.instance().shoutRadiusMultiplier(), ctx.instance().shoutKnockbackMultiplier());
+				ctx.instance().shoutRadiusMultiplier(), ctx.instance().shoutKnockbackMultiplier(),
+				resolvedBurst);
 		if (projectile != null) {
 			SpellFeedback.send(ctx.level(), spawn, "flick_cast",
 					primaryEffect == null ? null : primaryEffect.effect());
@@ -800,9 +1024,6 @@ public final class CastInstanceService {
 		}
 		if (emitter.maxTargets() > 1) {
 			modifiers.add(WordRegistry.PIERCE);
-		}
-		if (emitter.detonateRadius() > 0.0) {
-			modifiers.add(WordRegistry.DETONATE);
 		}
 		int rangeLevel = 0;
 		if (emitter.kind() == EmitterKind.BEAM) {
@@ -880,10 +1101,6 @@ public final class CastInstanceService {
 			}
 			return;
 		}
-		if (WordRegistry.VORTEX.equals(effect.effect())) {
-			targetCap = Math.max(1, Math.min(targetCap <= 0 ? config.caps.maxVortexTargets : targetCap,
-					Math.min(config.caps.maxVortexTargets, ServerConfig.HARD_MAX_VORTEX_TARGETS)));
-		}
 		ShapeNode shape = activeShape != null ? activeShape : new ShapeNode("shape", ShapeKind.SPHERE, 2.0,
 				0.0, 0.0, 0.0, 0.0, "aim");
 		if (WordRegistry.VORTEX.equals(effect.effect())
@@ -922,7 +1139,7 @@ public final class CastInstanceService {
 		ServerLevel level = ctx.level();
 		ServerPlayer caster = ctx.caster();
 		ServerConfig config = ctx.config();
-		int candidateCap = Math.max(1, config.caps.maxCandidateEntitiesPerHit);
+		int candidateCap = SpellLimits.from(config).maxCandidateEntitiesPerScan();
 		Vec3 dir = direction.lengthSqr() > 1.0E-8 ? direction.normalize() : new Vec3(0.0, 0.0, 1.0);
 		Blueprint template = new Blueprint(1, WordRegistry.FLICK, null, List.of(), 0, 0, null);
 		SpellContext spellContext = new SpellContext(level, caster, template, ctx.balance(), config,
@@ -955,8 +1172,7 @@ public final class CastInstanceService {
 							living.getBbWidth()));
 				}
 			}
-			int limit = Math.max(1, Math.min(Math.min(targetCap <= 0 ? config.caps.maxConeTargets : targetCap,
-					config.caps.maxConeTargets), ServerConfig.HARD_MAX_CONE_TARGETS));
+			int limit = Math.max(1, Math.min(candidateCap, targetCap <= 0 ? candidateCap : targetCap));
 			List<ConeGeometry.Target> selected = ConeGeometry.selectTargets(center, dir, range, halfAngle,
 					candidates, candidateCap, limit, target -> {
 						LivingEntity living = entities.get(target.id());
@@ -992,8 +1208,7 @@ public final class CastInstanceService {
 							living.getBoundingBox()));
 				}
 			}
-			int limit = Math.max(1, Math.min(targetCap <= 0 ? 1 : targetCap,
-					Math.min(config.caps.maxPierceTargets, ServerConfig.HARD_MAX_PIERCE_TARGETS)));
+			int limit = Math.max(1, Math.min(candidateCap, targetCap <= 0 ? 1 : targetCap));
 			List<BeamGeometry.Hit> hits = BeamGeometry.selectTargets(center, dir, length, hitRadius,
 					candidates, candidateCap, limit);
 			List<LivingEntity> result = new ArrayList<>();
@@ -1005,7 +1220,7 @@ public final class CastInstanceService {
 			}
 			return result;
 		}
-		// SPHERE / ZONE / POINT / SELF
+		// SPHERE / ZONE / POINT / SELF: continuous resolved radius, technical scan ceiling only.
 		double radius;
 		AABB box;
 		Vec3 effectiveCenter = center;
@@ -1017,13 +1232,10 @@ public final class CastInstanceService {
 			radius = shape.radius() > 0.0 ? shape.radius() : 1.5;
 			box = new AABB(effectiveCenter, effectiveCenter).inflate(radius);
 		} else {
-			radius = Math.max(0.01, shape.radius() > 0.0 ? shape.radius() : 2.0);
-			box = new AABB(effectiveCenter, effectiveCenter).inflate(radius);
-		}
-		double capRadius = Math.min(ServerConfig.HARD_MAX_AREA_RADIUS_CAP,
-				Math.max(0.0, config.spells.maxAreaRadius));
-		if (radius > capRadius && shape.kind() != ShapeKind.SELF) {
-			radius = capRadius;
+			radius = Math.max(0.0, shape.radius());
+			if (radius <= 0.0) {
+				return List.of();
+			}
 			box = new AABB(effectiveCenter, effectiveCenter).inflate(radius);
 		}
 		final double effectiveRadius = radius;
@@ -1062,20 +1274,11 @@ public final class CastInstanceService {
 		found.sort(Comparator
 				.comparingDouble((LivingEntity target) -> EffectApplier.bodyCenter(target).distanceToSqr(queryCenter))
 				.thenComparing(Entity::getUUID));
-		int cap = shape.kind() == ShapeKind.POINT ? 1
-				: Math.max(1, Math.min(targetCap <= 0 ? config.caps.maxDetonateTargets : targetCap,
-						Math.min(config.caps.maxDetonateTargets, ServerConfig.HARD_MAX_DETONATE_TARGETS)));
-		if (shape.kind() == ShapeKind.SELF && targetCap <= 1) {
-			cap = Math.max(1, Math.min(config.caps.maxDetonateTargets, ServerConfig.HARD_MAX_DETONATE_TARGETS));
+		if (shape.kind() == ShapeKind.POINT) {
+			return found.isEmpty() ? List.of() : List.of(found.get(0));
 		}
-		List<LivingEntity> result = new ArrayList<>();
-		for (LivingEntity target : found) {
-			if (result.size() >= cap) {
-				break;
-			}
-			result.add(target);
-		}
-		return result;
+		// Area shapes return every eligible target in deterministic order up to the technical scan ceiling.
+		return found;
 	}
 
 	private static boolean eligible(ServerPlayer caster, LivingEntity living, ServerConfig config) {
@@ -1084,16 +1287,11 @@ public final class CastInstanceService {
 	}
 
 	private static int shapeTargetCap(ShapeNode shape, ServerConfig config, int targetCap) {
+		int scan = SpellLimits.from(config).maxCandidateEntitiesPerScan();
 		return switch (shape.kind()) {
-			case POINT -> 1;
-			case SELF -> Math.max(1, targetCap <= 1 ? config.caps.maxDetonateTargets : targetCap);
-			case SPHERE, ZONE -> Math.max(1, Math.min(targetCap <= 1 ? config.caps.maxDetonateTargets : targetCap,
-					Math.min(config.caps.maxDetonateTargets, ServerConfig.HARD_MAX_DETONATE_TARGETS)));
-			case CONE -> Math.max(1, Math.min(targetCap <= 1 ? config.caps.maxConeTargets : targetCap,
-					Math.min(config.caps.maxConeTargets, ServerConfig.HARD_MAX_CONE_TARGETS)));
-			case LINE -> Math.max(1, Math.min(targetCap <= 1 ? config.caps.maxPierceTargets : targetCap,
-					Math.min(config.caps.maxPierceTargets, ServerConfig.HARD_MAX_PIERCE_TARGETS)));
-			case SEEK -> 1;
+			case POINT, SEEK -> 1;
+			case SELF, SPHERE, ZONE -> scan;
+			case CONE, LINE -> Math.max(1, Math.min(scan, targetCap <= 0 ? scan : targetCap));
 		};
 	}
 
@@ -1247,9 +1445,58 @@ public final class CastInstanceService {
 				fixedCenter,
 				now + interval,
 				armedUntil);
+		EffectNode visualEffectNode = findVisualEffect(sourceOp, actionOps);
+		Identifier visualEffect = visualEffectNode == null ? null : visualEffectNode.effect();
+		Identifier visualMutation = visualEffectNode == null ? null : visualEffectNode.mutation();
+		double visualRadius = Math.max(0.1, shape.radius() > 0.0 ? shape.radius()
+				: kind == EmitterKind.SIGIL ? 2.5 : 3.0);
+		anchor.setVisualProfile(visualEffect, visualMutation, visualRadius);
 		anchors.put(anchor.anchorId(), anchor);
 		instance.setActiveTriggers(instance.activeTriggers() + states.size());
+		if ((kind == EmitterKind.ZONE || kind == EmitterKind.SIGIL) && fixedCenter != null) {
+			String form = anchorForm(kind);
+			int armDelay = kind == EmitterKind.SIGIL
+					? (int) Math.max(0L, Math.min(Integer.MAX_VALUE, armedUntil - now)) : 0;
+			int visualDuration = (int) Math.max(1L, Math.min(Integer.MAX_VALUE, anchor.expiryTick() - now));
+			int pulseInterval = anchor.intervalTicks();
+			long visualId = anchor.anchorId();
+			FormVisualEvents.sendNearby(level, fixedCenter, () -> FormVisualEvents.anchorStart(
+					visualId, form, visualEffect, visualMutation, fixedCenter, visualRadius,
+					visualDuration, armDelay, pulseInterval, 0));
+		}
 		updateMaxima();
+	}
+
+	private EffectNode findVisualEffect(@Nullable CompiledOp sourceOp, List<CompiledOp> actions) {
+		EffectNode direct = findFirstEffect(actions);
+		if (direct != null) {
+			return direct;
+		}
+		if (actions != null) {
+			for (CompiledOp action : actions) {
+				EffectNode nested = findEffectDeep(action, 0);
+				if (nested != null) {
+					return nested;
+				}
+			}
+		}
+		return findEffectDeep(sourceOp, 0);
+	}
+
+	private static @Nullable EffectNode findEffectDeep(@Nullable CompiledOp op, int depth) {
+		if (op == null || depth > 256) {
+			return null;
+		}
+		if (op instanceof CompiledOp.EffectOp effectOp) {
+			return effectOp.node();
+		}
+		for (CompiledOp.Child child : op.children()) {
+			EffectNode found = findEffectDeep(child.op(), depth + 1);
+			if (found != null) {
+				return found;
+			}
+		}
+		return null;
 	}
 
 	private List<CompiledOp> collectTriggerOps(CompiledOp source, @Nullable CompiledOp.ShapeOp shapeChild,
@@ -1317,9 +1564,23 @@ public final class CastInstanceService {
 		int targetCap = anchor.sourceOp() instanceof CompiledOp.EmitterOp emitter ? emitter.node().maxTargets() : 8;
 		ProgramRuntimeContext ctx = new ProgramRuntimeContext(level, owner, instance, config,
 				config.toBalanceDefaults(), center, direction, instance.power(), new CastHits(), 0, null, anchor);
+		if (anchor.kind() == EmitterKind.ZONE || anchor.kind() == EmitterKind.SIGIL) {
+			String form = anchorForm(anchor.kind());
+			Vec3 pulseCenter = center;
+			FormVisualEvents.sendNearby(level, pulseCenter, () -> FormVisualEvents.anchorPulse(
+					anchor.anchorId(), form, anchor.visualEffect(), anchor.visualMutation(),
+					pulseCenter, anchor.visualRadius(), anchor.intervalTicks()));
+		}
 		// Non-trigger pulse actions
 		for (CompiledOp action : anchor.actionOps()) {
 			executeOp(ctx.withHits(new CastHits()), action, shape, center, targetCap);
+		}
+		ResolvedCastPlan anchorPlan = instance.resolvedPlan();
+		ResolvedOperation anchorResolved = anchorPlan == null ? null
+				: anchorPlan.operation(anchor.sourceOp().nodeId());
+		if (anchorResolved != null && anchorResolved.burst().enabled()) {
+			applyResolvedBurst(ctx.withHits(new CastHits()), center, null,
+					anchorResolved.burst().radius(), findFirstEffect(anchor.actionOps()));
 		}
 		// ON_ENTER/ON_EXIT targets based on current eligible targets in shape.
 		List<CompiledOp> triggerOps = anchor.triggerOps();
@@ -1503,6 +1764,16 @@ public final class CastInstanceService {
 			}
 		}
 		if (anchor != null) {
+			if (anchor.kind() == EmitterKind.ZONE || anchor.kind() == EmitterKind.SIGIL) {
+				ServerLevel visualLevel = baseCtx.level();
+				if (visualLevel != null) {
+					String form = anchorForm(anchor.kind());
+					Vec3 impactPoint = effectiveCenter;
+					FormVisualEvents.sendNearby(visualLevel, impactPoint, () -> FormVisualEvents.anchorImpact(
+							anchor.anchorId(), form, anchor.visualEffect(), anchor.visualMutation(),
+							impactPoint, anchor.visualRadius()));
+				}
+			}
 			instance.setActiveTriggers(activeTriggersForInstance(instance.castId()));
 		}
 	}
@@ -1609,6 +1880,7 @@ public final class CastInstanceService {
 		anchors.clear();
 		instanceTriggerStates.clear();
 		scheduler.clear();
+		lastServer = null;
 		instancesStarted = 0;
 		instancesCompleted = 0;
 		instancesCancelled = 0;

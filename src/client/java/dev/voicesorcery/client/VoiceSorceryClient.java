@@ -6,14 +6,19 @@ import dev.voicesorcery.client.input.Keybinds;
 import dev.voicesorcery.client.render.CastHudRenderer;
 import dev.voicesorcery.client.render.ParticleTrails;
 import dev.voicesorcery.client.render.ProjectileRenderer;
+import dev.voicesorcery.client.render.vfx.FormVisualClient;
+import dev.voicesorcery.client.render.vfx.FormVisualRenderer;
 import dev.voicesorcery.client.ui.ArcaneTableScreen;
 import dev.voicesorcery.client.ui.RecordIncantationScreen;
 import dev.voicesorcery.client.voice.ClientConfig;
 import dev.voicesorcery.network.AdvancedForgePreviewS2C;
 import dev.voicesorcery.network.CastSyncS2C;
 import dev.voicesorcery.network.ForgePreviewS2C;
+import dev.voicesorcery.network.FormVisualS2C;
 import dev.voicesorcery.network.GrimoireSyncS2C;
 import dev.voicesorcery.network.ProgressSyncS2C;
+import dev.voicesorcery.network.SpellArchitectResultS2C;
+import dev.voicesorcery.network.SpellArchitectStatusS2C;
 import dev.voicesorcery.network.SpellFeedbackS2C;
 import dev.voicesorcery.network.TableSyncS2C;
 import dev.voicesorcery.network.VoiceAliasResultS2C;
@@ -22,11 +27,13 @@ import dev.voicesorcery.network.VoiceStateS2C;
 import dev.voicesorcery.registry.ModEntities;
 
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.fabricmc.fabric.api.client.rendering.v1.world.WorldRenderEvents;
 import net.fabricmc.loader.api.FabricLoader;
 
 import net.minecraft.client.Minecraft;
@@ -50,6 +57,7 @@ public class VoiceSorceryClient implements ClientModInitializer {
 		java.nio.file.Path configDir = FabricLoader.getInstance().getConfigDir();
 		ClientConfig clientConfig = ClientConfig.at(configDir);
 		inputController = new CastInputController(client, clientConfig);
+		FormVisualClient.init(clientConfig);
 
 		EntityRendererRegistry.register(ModEntities.FLICK_PROJECTILE, ProjectileRenderer::new);
 		HudElementRegistry.addLast(VoiceSorcery.id("cast_hud"),
@@ -59,7 +67,9 @@ public class VoiceSorceryClient implements ClientModInitializer {
 			if (controller != null) {
 				controller.tick(controllerClient);
 			}
+			FormVisualClient.tick(controllerClient);
 		});
+		WorldRenderEvents.AFTER_ENTITIES.register(FormVisualRenderer::render);
 
 		ClientPlayNetworking.registerGlobalReceiver(CastSyncS2C.TYPE, (payload, context) -> {
 			context.client().execute(() -> {
@@ -114,6 +124,8 @@ public class VoiceSorceryClient implements ClientModInitializer {
 				}));
 		ClientPlayNetworking.registerGlobalReceiver(SpellFeedbackS2C.TYPE, (payload, context) ->
 				context.client().execute(() -> ParticleTrails.showFeedback(payload)));
+		ClientPlayNetworking.registerGlobalReceiver(FormVisualS2C.TYPE, (payload, context) ->
+				context.client().execute(() -> FormVisualClient.accept(payload)));
 		ClientPlayNetworking.registerGlobalReceiver(VoiceResultS2C.TYPE, (payload, context) ->
 				context.client().execute(() -> {
 					CastInputController controller = CastInputController.instance();
@@ -135,6 +147,18 @@ public class VoiceSorceryClient implements ClientModInitializer {
 						screen.onAliasResult(payload);
 					}
 				}));
+		ClientPlayNetworking.registerGlobalReceiver(SpellArchitectStatusS2C.TYPE, (payload, context) ->
+				context.client().execute(() -> {
+					if (context.client().screen instanceof ArcaneTableScreen screen) {
+						screen.onSpellArchitectStatus(payload);
+					}
+				}));
+		ClientPlayNetworking.registerGlobalReceiver(SpellArchitectResultS2C.TYPE, (payload, context) ->
+				context.client().execute(() -> {
+					if (context.client().screen instanceof ArcaneTableScreen screen) {
+						screen.onSpellArchitectResult(payload);
+					}
+				}));
 		ClientPlayConnectionEvents.DISCONNECT.register((handler, gameClient) -> {
 			if (inputController != null) {
 				inputController.onDisconnect();
@@ -143,6 +167,13 @@ public class VoiceSorceryClient implements ClientModInitializer {
 			ProgressClientState.clear();
 			VoiceClientState.clear();
 			TableClientState.clear();
+			FormVisualClient.clear();
+		});
+		ClientLifecycleEvents.CLIENT_STOPPING.register(gameClient -> {
+			if (inputController != null) {
+				inputController.shutdown();
+			}
+			FormVisualClient.clear();
 		});
 	}
 }

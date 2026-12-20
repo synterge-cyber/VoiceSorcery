@@ -1,1067 +1,827 @@
-# VoiceSorcery v0.1.5 — Composable Core Implementation Plan
+# VoiceSorcery v0.2.2 — Truthful Spells, Unbounded Authoring, and Cost-Based Power
 
-> **Status:** planned (2026-12-19) — ready for implementation.
-> **Baseline:** live working tree at `gradle.properties` version `0.1.4` (latest
-> release commit `2265555`, with the uncommitted `roadmap.md` edit and untracked
-> local/recording artifacts present), Minecraft `1.21.11`, Fabric Loader
-> `0.20.1`, Fabric API `0.141.7+1.21.11`. Inspected live tree 2026-12-19.
-> v0.1.4 ships `build/libs/voicesorcery-0.1.4.jar`, 15 Words, 11 research
-> recipes, 12 mutations, 220 JUnit tests across 43 suites, and Phase 3–9
-> dedicated-server selftests plus the Phase 7 stress command.
+> **Status:** planned (2026-12-20) — ready for implementation.
+> **Baseline:** v0.2.1, Minecraft `1.21.11`, Fabric Loader `0.20.1`, Fabric API
+> `0.141.7+1.21.11`, Loom `1.19-SNAPSHOT`.
+> **Target:** v0.2.2. All phases form this update. Phase 1 stays self-contained
+> for independent review and verification, but it ships with the rest of the
+> release. v0.3.0 is reserved for a later, larger update.
+>
+> **Locked decisions from the product discussion:**
+> - A spell has one resolved form. Preview, cost, and execution read the same
+>   values; none of them independently reconstructs a spell from tiers.
+> - Authored aspects (area, radius, range, count, duration, potency, and the
+>   rest) have no low gameplay ceilings. Only technical safety ceilings remain,
+>   and reaching one is visible to the player.
+> - Costs are the balance mechanism: aether, channel time, and cooldown. Costs
+>   follow actual leverage and combinations; they are not a single linear
+>   "power points" number.
+> - A large spell is not forbidden by its price. It may be stored and shown as
+>   unaffordable until the player has enough capacity; affordability is not an
+>   authoring or validation error.
+> - Detonate has an independent blast radius. It is not a flat bonus attached
+>   to spell size.
+> - Effects never silently truncate targets. Technical limits are separate
+>   from gameplay and are reported, not disguised.
+> - Pending scheduled work keeps its cast alive. Skyfall's volley and ordinary
+>   delayed/repeated effects share the same lifetime rule.
+> - Visual magnitude scales with the resolved spell. Particle density has a
+>   rendering budget; the gameplay area does not.
+> - LLM authoring proposes concrete values. It does not choose hidden balance
+>   ceilings, and its output is validated and resolved by the server before the
+>   player sees a preview.
+> - Terrain destruction is out of scope. Large spells affect entities, produce
+>   feedback, and may leave visual scorch effects without changing blocks.
+
+---
 
 ## 1. Objective and scope
 
-**Theme:** build a general, bounded spell-program engine whose grammar can
-express arbitrary deterministic combinations of emitters, effects, shapes,
-timing, triggers, and costs. This is mostly architecture; there is no broad
-player-facing content release.
+The v0.2.1 feedback identifies one foundational problem and two narrow defects.
 
-**Done means:**
+- The Advanced/Guided authoring model accepts meaningful continuous values,
+  but runtime still converts them into an inherited `Blueprint` with coarse
+  size tiers, flat modifier bonuses, and hard area/target ceilings. The spell
+  the player builds, the spell the preview prices, and the spell that executes
+  can therefore be three different spells.
+- Detonate appears not to work when a size-0 spell is fired at the ground near
+  a mob. In the current model it does fire, but at a much smaller hidden radius
+  than the player has reason to expect.
+- Skyfall executes its first impact and loses the rest of its volley because
+  scheduled impacts depend on a cast instance that has already finished.
+- The Arcane Table tabs have names but no statement of purpose.
 
-- A versioned **spell program** exists as a bounded graph of typed nodes covering
-  emitters (`projectile`, `beam`, `cone`, `skyfall`, `zone`, `aura`; plus an
-  engine-only movement primitive for the legacy Blink migration), existing
-  Effects, shapes/targeting (`point`, `sphere`, `cone`, `line`, `self`, `zone`),
-  timing (`instant`, `charge`, `repeat`, `persist`, `delay`), triggers
-  (`on impact`, `on expiry`, `on enter`, `each tick`, plus an internal
-  `on damage taken` event needed to express existing Ward behavior), and costs
-  (`Aether`, `cooldown`, `charge time`, `health toll`).
-- A pure **compiler/validator** turns a graph into an immutable compiled spell.
-  Structural and parameter validation rejects cycles, trigger loops, unreachable
-  or impossible triggers, orphaned nodes, zero/negative intervals, over-budget
-  nodes, unsafe durations, incompatible node combinations, and cap violations
-  before execution. Validation and runtime behaviour never branch on spell
-  display names, page IDs, signatures, or hard-coded named compositions.
-- `Blueprint` is migrated into a deterministic one-stage program. Existing
-  schema-1 JSON, signatures, saved pages, previews, costs, and observable cast
-  behaviour remain identical. New schema-2 graph spells have their own
-  canonical codec and versioned signature scheme.
-- Preview, balance/cost preview, persisted canonical encoding, signatures, and
-  execution all consume the same compiled representation (with config-bound
-  caps resolved only for preview/execution, never for signatures).
-- The single-shot executor is replaced with a bounded **cast instance** and a
-  deterministic game-tick scheduler. Runtime primitives for charge, repeat,
-  persist, delay, triggers, and health toll work for debug/test programs. Per-
-  caster and per-server caps bound cast instances, persistent emitters,
-  triggers, scheduled work, and per-tick work.
-- Lifecycle cleanup is verified on death, logout/disconnect, entity/chunk
-  unload, world unload, server stop/reset, and normal expiry/completion.
-- A 30-second multi-caster stress run with persistent emitters/zones stays
-  within entity, tick, and cleanup budgets.
-- Graph builder, inspector, fixture, and debug-command tooling constructs and
-  inspects test graphs without hand-editing serialized data.
-- The simple forge UI and network protocol remain unchanged.
+The release fixes those defects by making resolved spell values authoritative,
+then removes the gameplay ceilings that made those values untrustworthy and
+replaces them with priced consequences. Presentation and authoring tools are
+updated to show the same numbers.
 
-### Out of scope (do not add or ship in v0.1.5)
+### Done means
 
-- Player-facing Advanced Forge UI, graph authoring through the Arcane Table,
-  shareable spell-code UI, or new simple-forge Words/Words tabs.
-- New player-facing Forms, Effects, Modifiers, mutations, research recipes,
-  trials, damage types, proficiency budgets, Master's Wand, Shout cast mode,
-  Vortex, or LLM authoring. Existing v0.1.4 catalogue/progression stays at 15
-  Words / 11 recipes / 12 mutations.
-- Rewriting damage/control formulas or balance numbers. Legacy pages keep their
-  exact v0.1.4 damage, cost, cooldown, status, and feedback behaviour.
-- Hard-coded or specially dispatched named spells. Any example composition
-  used in tests is only a non-normative fixture assembled from the same
-  primitives available to every program.
-- RNG/random spread/target choice/proc/crit, chunk loading from spell runtime,
-  block/world mutation, or persistent runtime state across server restarts.
-- Changing config schema `1`, `PlayerProgress` schema `1`, existing schema-1
-  `Blueprint` JSON, existing signatures, or existing network payload fields.
+- **Arcane Table tabs:** every tab states its purpose in one line when active,
+  exposes the same text as a tooltip, and includes it in narration. Labels stay
+  short enough for the existing seven-tab bar.
+- **Detonate:** a size-0 Ember spell with an authored 6-block detonation fires a
+  6-block burst. It affects every eligible mob in that burst, not an arbitrary
+  eight. The preview says "Impact burst: 6 blocks" before the cast.
+- **Skyfall:** a three-impact Skyfall produces three impacts on their scheduled
+  ticks, both standalone and from a persistent zone. Cancelling the cast, death,
+  logout, dimension change, or server stop leaves no pending impacts.
+- **Large spells:** a 20-block radius spell authored through Guided Forge, the
+  graph editor, or LLM authoring resolves as 20 blocks. It is not silently
+  reduced to the old 8-block limit, and its price reflects the area and potency
+  it delivers.
+- **Single truth:** for the same page and caster state, preview, charged cost,
+  and executed effect contain the same radius, count, duration, potency, and
+  targeting policy. A technical ceiling that changes an effective value appears
+  in that preview and in the resolved cast.
+- **Costs:** a larger, longer, stronger, or more numerous effect costs strictly
+  more on the relevant channels. Combining multipliers can cost more than
+  pricing each dial alone. No cost is based on how many mobs happened to be in
+  range. A spell costing more aether than the player owns remains authorable.
+- **Power fantasy:** a 20-block Ember impact reads as a 20-block event through
+  shockwave extent, light, sound, shake, and fallout particles. Lower particle
+  settings reduce density, never the visible extent of the blast or the
+  gameplay result.
+- **LLM authoring:** "a nuclear-sized ember spell" can resolve to a concrete
+  large-radius proposal with a visible price and visible numbers. The player can
+  edit those numbers before inscribing. Invalid or above-technical-limit output
+  is reported, never quietly downsized.
+- **Compatibility:** existing schema-2 pages still load. Legacy pages resolve
+  to their old effective values until edited, except where deliberate fixes
+  such as the Skyfall volley and removal of hidden target truncation apply.
 
----
+### Out of scope
 
-## 2. Current tree anchors (2026-12-19 inspection)
-
-Use these as starting points; inspect the live tree before editing.
-
-### Blueprint, validation, encoding, signatures
-
-- `blueprint/Blueprint.java`: `record Blueprint(int schema, Identifier form,
-  Identifier effect, List<Identifier> modifiers, int rangeLevel, int sizeLevel,
-  Identifier mutation)`; canonical modifier sorting; `BalanceDefaults.BLUEPRINT_SCHEMA_VERSION = 1`.
-- `blueprint/BlueprintCodec.java`: fixed JSON key order (`schema`, `form`,
-  `effect`, `modifiers`, `range`, `size`, optional `mutation`); canonical bytes
-  are pinned in `BlueprintCodecTest`.
-- `blueprint/SpellSignature.java`: SHA-256 of `BlueprintCodec.encode(blueprint)`
-  lowercase hex; no domain prefix. Used by `GrimoirePage`, `CodexEntry`,
-  `ProgressionService`, `TableRequestHandler`, and progress/codex saves.
-- `blueprint/BlueprintValidator.java`: pure catalogue validation returning
-  `Result(valid, canonical, weight, errors)` and `BlueprintError` codes; takes
-  `BalanceDefaults` and effective max modifiers; supports `ValidationContext`
-  with known Words and wand tier. Existing rules include per-Form modifier
-  metadata, conflict checks, dials, mutation/effect compatibility, and weight caps.
-- `balance/BalanceDefaults.java`: immutable weight/cooldown-base/area-factor/
-  wand caps/power maps plus cost/time formulas; `defaults()` builds from
-  `WordRegistry`/`MutationRegistry`.
-
-### Current cast path and legacy runtime state
-
-- `spell/CastService.java`: server-authoritative begin/channel/complete/cancel;
-  one active `CastSession` per player (`Map<UUID, CastSession>`); charges Aether
-  and cooldown exactly once at completion; owns `EffectScheduler`, `WardManager`,
-  `CombatStatusService`, `PendingPulseService`, and `SpellExecutor`; lifecycle
-  hooks already cover damage/after-death/player leave/entity unload/server
-  stopping and `reset()`.
-- `spell/SpellExecutor.java`: dispatches `Blueprint.form()` directly to the five
-  Form classes (`FlickForm`, `WardForm`, `BlinkForm`, `BeamForm`, `ConeForm`).
-  `execute(ServerPlayer, Blueprint, tier, pageId, castId)` builds `SpellContext`
-  with `SpellPower.of` and a fresh `CastHits`.
-- `spell/SpellContext.java`: carries `ServerLevel`, caster, raw `Blueprint`,
-  `BalanceDefaults`, `ServerConfig`, origin/direction, `SpellPower`, page/cast
-  IDs, and `CastHits`. Forms/modifiers/effects read `context.blueprint()` and
-  word-specific methods (`hasModifier`, `effectId`, `mutation`) directly.
-- `spell/CastSession.java`: stores `Blueprint` and `CostModel.Preview` only;
-  channel completion calls `SpellExecutor.execute` once. No cast instance,
-  post-completion timeline, trigger state, or per-cast budget exists.
-- `spell/FlickProjectile.java`: self-ticks as an entity, stores `Blueprint`/
-  `SpellPower`/hit guard/pierce state, spawns Split children, finalizes
-  Chain/Detonate/Quake pulse. Projectile count is bounded per caster by
-  `CastService.tryRegisterProjectile`/`releaseProjectile`.
-- `spell/EffectApplier.java`: central Effect application/target rules, shared
-  `areaRadius`, area bursts, Blink arrival, Quake pulse/implosion helpers, and
-  `CastHits` exclusion. It still consumes `Blueprint`/`SpellContext` and
-  dispatches effects via `SpellEffects`.
-- `spell/forms/*`: Flick, Ward, Blink, Beam, Cone orchestrate geometry,
-  effects, modifiers, feedback, and trial hooks directly.
-- `spell/effects/*`: Ember/Gale/Rime/Shock/Rend/Quake apply via `SpellContext`
-  and read config/mutation/blueprint fields. `spell/geometry/*` contains pure
-  `BeamGeometry`, `ConeGeometry`, `QuakePulse`, `TargetChainMath`.
-- `spell/modifiers/{ChainModifier,PierceModifier,DetonateModifier,SplitModifier}`:
-  general v0.1.4 modifiers read `Blueprint`/`SpellContext`; Split uses Form
-  metadata (`projectileProducing` + compatibility).
-- `spell/EffectScheduler.java`: simple bounded `PriorityQueue<Task>` with hard
-  `MAX_PENDING = 4096`, keyed only by `dueTick`. `PendingPulseService.java` is
-  an Aftershock-specific list of bounded records with pull + delayed blast and
-  owner cancellation. `WardManager.java` is a map of active Ward records and
-  triggers from the damage event.
-
-### Preview, costs, persistence, network, UI
-
-- `balance/CostModel.java`: computes weight/Aether/channel/cooldown/summary
-  from `Blueprint` + `BalanceDefaults`; `Preview` has 5 fields.
-- `balance/SpellPower.java`: computes tier damage/control and focus points
-  directly from `Blueprint` (size level + mutation + Split, capped at 4).
-- `balance/PreviewMetrics.java`: independently recomputes max targets, area
-  footprint, and expected nominal total damage from `Blueprint` + `ServerConfig`
-  + tier; records/document formulas in Javadoc; `PreviewMetricsTest` pins them.
-- `spell/SpellTargeting.java`, `spell/damage/DamageService.java`,
-  `spell/status/{CombatStatusService,StatusMath}.java` provide target/PvP
-  rules, typed damage, and bounded bleed/Sunder status cleanup.
-- `progression/{GrimoirePage,PlayerProgress,ProgressCodec,CodexEntry}.java`:
-  pages/codex store Blueprint JSON strings via `BlueprintCodec`;
-  `PlayerProgress.CURRENT_SCHEMA_VERSION = 1` fails closed on unknown schema.
-  `ProgressCodec` uses optional `blueprint`/`effective_blueprint` strings and
-  decodes them with `BlueprintCodec`.
-- `network/ForgeDraftC2S.java` carries canonical Blueprint JSON;
-  `ForgePreviewS2C` carries appended preview metrics; `TableSyncS2C`/
-  `GrimoireSyncS2C` encode page Blueprint JSON. `client/ui/ForgeTab.java` and
-  `PreviewPanel` are the unchanged simple-forge UI surface.
-- `table/TableRequestHandler.java` validates with `BlueprintValidator`, creates
-  signatures with `SpellSignature`, computes `CostModel`/`SpellPower`/
-  `PreviewMetrics`, and serves preview/sync. Keep its observable output and
-  payload fields unchanged.
-
-### Config and tests/tools
-
-- `config/ServerConfig.java`: schema `1`, additive deep merge + clamp, `caps`
-  and `spells` sections, `BalanceData`; old values are preserved; arrays reset
-  to defaults with a warning only when missing/wrong length.
-- `debug/{Phase3,Phase4,Phase5,Phase6,Phase8,Phase9}SelfTest.java`,
-  `debug/CastStressTest.java`; `command/DebugCommands.java` has
-  `/voicesorcery debug ... selftest` commands and `stress`; scripts
-  `scripts/phase3-selftest.py` through `phase9-selftest.py` and
-  `phase7-stress.py`.
-- Tests pinning old contracts that must stay green or be extended carefully:
-  `BlueprintCodecTest`, `BlueprintValidatorTest`, `SpellSignatureTest`,
-  `CostModelTest`, `PreviewMetricsTest`, `SpellPowerTest`, `SpellPowerPropagationTest`,
-  `BalanceDefaultsTest`, `BalanceBudgetTest`, `ServerConfigDefaultsTest`,
-  `ServerConfigMergeTest`, `ProgressCodecTest`, `CastPayloadCodecTest`,
-  `TableLayoutTest`, `WordRegistryTest`, `MutationRegistryTest`,
-  `TrialSelectionTest`, `SpokenNamesTest`, `DamageTypeResourceTest`,
-  `CastHitsTest`, geometry/modifier/effect tests, `StatusPolicyTest`,
-  `EffectScalingTest`, and all Phase selftests/stress.
+- Terrain, block, or structure destruction.
+- New combat resources, damage types, or status effects.
+- Replacing the existing server-hosted LLM transport or adding cloud providers.
+- Client-side spell calculation or client-authoritative costs.
+- A general redesign of the Arcane Table visual style.
+- Reworking speech recognition, shout capture, or microphone settings.
+- Per-target billing, encounter-based discounts, or refunds for missed shots.
 
 ---
 
-## 3. Settled design decisions
+## 2. Current-state findings
 
-### 3.1 Versioning, canonical encoding, signatures, and persistence
+These are the implementation facts the plan is built on. Names identify the
+current authority that must be removed or redirected.
 
-**Document model.** Introduce a sealed `SpellDocument` abstraction implemented by
-the existing `Blueprint` (schema `1`, legacy/simple forge) and new
-`SpellProgram` (schema `2`, graph programs). `SpellDocument` exposes schema
-version and canonical source encoding; it does not replace `Blueprint` in the
-simple-forge API.
+### 2.1 The continuous graph is lowered into a tiered blueprint
 
-- `program/SpellProgram.java` is a record:
-  - `int schema` (current value `2`);
-  - `String entryId`;
-  - `List<ProgramNode> nodes`;
-  - `List<ProgramEdge> edges`.
-- `blueprint/SpellDocumentCodec.java` is the single save/load dispatcher:
-  - schema `1` delegates **exactly** to `BlueprintCodec.encode`/`decode` (bytes
-    and accepted/rejected malformed inputs unchanged);
-  - schema `2` delegates to `SpellProgramCodec`;
-  - unknown/negative schemas fail closed with a clear exception and are preserved
-    by progress codec's existing fail-closed handling where applicable.
-- `program/SpellProgramCodec.java` encodes canonical JSON with fixed top-level
-  key order `schema`, `entry`, `nodes`, `edges`. Each node has `id`, `type`
-  (`emitter`/`effect`/`shape`/`timing`/`trigger`/`cost`), `kind` or `word`+
-  optional `mutation`, and sorted typed `params`. Each edge has `from`, `port`,
-  `to`. The decoder rejects unknown node types/kinds/param keys, duplicate IDs,
-  non-finite numbers, wrong JSON value kinds, and malformed graph structure;
-  it never silently drops nodes/edges/params.
+Schema-2 graph nodes carry numeric parameters such as emitter radius, shape
+radius, range, count, spacing, lifetime, speed, split count, and
+`detonateRadius`. The effect node carries a continuous `potency`.
 
-**Canonicalization.** Local node IDs and input node/edge ordering are editing
-labels only. After structural validation, the canonicalizer computes a stable
-traversal/ordering from `entryId` using `(node type, kind/word, sorted params,
-outgoing port/child structural order)` with deterministic tie-breakers and
-reassigns canonical IDs (`n0`, `n1`, ...). Equivalent graphs that differ only in
-node-ID labels, input list ordering, display name, owner, timestamps, page ID,
-or other cosmetic metadata produce identical canonical JSON, signatures, and
-compiled behaviour. Cycles, orphan/unreachable nodes, duplicate edges, and
-invalid ports are rejected before/without relying on traversal order.
+`CastInstanceService.synthesizeBlueprint` turns that graph into the older
+`Blueprint` for execution. It preserves the emitter kind and some booleans,
+but geometry is reconstructed from discrete levels. In particular:
 
-**Signature scheme.** Preserve legacy signatures exactly:
+- `detonateRadius > 0` becomes only the presence of the `DETONATE` modifier;
+  its numeric value is discarded.
+- The shape/emitter radius does not become the effect's area for every form.
+  The synthesized size level is only mapped for cones.
+- `EffectApplier.areaRadius(Blueprint, ServerConfig)` starts from
+  `spells.sizeRadii[sizeLevel]`, adds fixed Flare and Detonate bonuses, and
+  clamps to `spells.maxAreaRadius` (default and historical ceiling: 8 blocks).
+- Cost and preview code also consume the legacy blueprint, so changing a graph
+  value can change what the player sees without changing what executes, or
+  change what executes without being priced.
 
-- `SpellSignature.of(Blueprint)` remains SHA-256 over the exact UTF-8 bytes of
-  `BlueprintCodec.encode(blueprint)` (same 64 lowercase hex characters as
-  v0.1.4; `SpellSignatureTest` and saved codex pages stay pinned).
-- `SpellSignature.of(SpellProgram)` is versioned and domain-separated:
-  `SHA-256("voicesorcery:spell-program:v2\0" + SpellProgramCodec.encodeCanonical(program))`.
-  The prefix includes the program schema/signature scheme version so a schema-1
-  Blueprint can never collide with a graph program and future format versions
-  can evolve explicitly.
-- `SpellSignature.of(SpellDocument)` dispatches by schema; config/caps/wand tier
-  never affect a signature. Existing codex/progress signatures remain legacy
-  `of(Blueprint)` bytes.
+A 20-block graph radius cannot survive this path. This is the direct cause of
+the weak "nuclear" Ember result, independently of how its visuals were
+authored.
 
-**Persistence contract.**
+### 2.2 Detonate is a hidden, size-coupled one-block bonus
 
-- `GrimoirePage` gains `SpellDocument source()` / `effectiveSource()` (or
-  equivalent nullable-typed accessors) while keeping `blueprint()` and
-  `effectiveBlueprint()` as schema-1 compatibility accessors. Existing pages
-  load as schema-1 Blueprints; no saved page is rewritten or re-signed.
-- `ProgressCodec.PageData.blueprint`/`effective_blueprint` string fields accept
-  `SpellDocumentCodec` output. Schema-1 saves remain byte-for-byte the same JSON
-  and decode to the same pages. Schema-2 debug pages round-trip through
-  `PlayerProgress`/`GrimoirePage` without bumping
-  `PlayerProgress.CURRENT_SCHEMA_VERSION` (the embedded document carries its
-  own schema); unknown document schemas are skipped/failed closed as existing
-  invalid strings are, preserving raw progress safely.
-- In v0.1.5 schema-2 pages are **debug/test-only**: the simple Forge/Table and
-  client sync paths serve/accept schema-1 Blueprints only, and schema-2 debug
-  pages are not exposed in the simple Grimoire/Codex UI. Debug tooling can
-  validate, inspect, save/load, preview, and cast them server-side. This keeps
-  the simple forge UI/protocol unchanged and avoids inventing player-facing
-  graph authoring. Rollback docs note that schema-2 debug pages must be deleted
-  before downgrading to v0.1.4; schema-1 pages/saves work on both versions.
-- Runtime cast instances, persistent emitters, trigger states, scheduled tasks,
-  and toll state are server-memory only and are never serialized into
-  `PlayerProgress`, world data, or config.
-- Config schema stays `1`; all new fields are additive with defaults/clamps and
-  preserve existing operator values.
+For a size-0 spell, the current effective burst is:
 
-### 3.2 Spell program graph model
+- Detonate alone: `0 + 1 = 1 block`.
+- Detonate with Flare: `0 + 1 + 1 = 2 blocks`.
 
-New package `dev.voicesorcery.program` (with subpackages `model`, `validate`,
-`compile`, plus runtime under `dev.voicesorcery.spell.runtime`) contains the
-source model:
+A mob two blocks from a ground impact is measured from its body centre, above
+the impact point, and can fall just outside either radius. Ground impacts also
+run line-of-sight checks, which remain appropriate but cannot help a target
+outside the radius. The spell can therefore trigger correctly and still hit
+nothing, while the preview only says "within the radius cap."
 
-```java
-public sealed interface ProgramNode permits EmitterNode, EffectNode, ShapeNode,
-        TimingNode, TriggerNode, CostNode {
-    String id();
-    NodeCategory category();
-}
-public record ProgramEdge(String from, ProgramPort port, String to) {}
-```
+The old line-of-sight self-occlusion fix is not the problem being revisited
+here. The problems are that the blast radius is too small when size is zero,
+is coupled to size, and is not shown. `DetonateModifier` also applies the
+legacy eight-target detonation cap, which must not survive as a hidden limit.
 
-All node records use explicit typed fields/parameter records (not arbitrary
-untyped maps) so codec/validator/compiler share one schema. Each node kind has a
-`ProgramCapabilities` entry declaring allowed ports, compatible parent/child
-categories, accepted parameter ranges, timing/trigger requirements, and whether
-it is an action/anchor/source. Node IDs are local strings (`[a-z][a-z0-9_]{0,31}`
-before canonicalization) and are canonicalized away as described in 3.1.
+A direct-hit target is deliberately excluded from the secondary burst because
+it already received the direct effect. That double-hit guard stays; nearby
+eligible targets must all be considered.
 
-| Category | Kinds/types | Required typed parameters and meaning |
-|---|---|---|
-| **Emitter** | `PROJECTILE`, `BEAM`, `CONE`, `SKYFALL`, `ZONE`, `AURA`, plus engine-only `TELEPORT` (movement primitive for legacy Blink/self-motion; not a player Word) | `PROJECTILE`: speed/lifetime/target cap/pierce params; `BEAM`: range/hitRadius/target cap/falloff; `CONE`: range/half-angle/target cap; `SKYFALL`: deterministic bounded falling-impact pattern/height/count/spacing (test/debug only in v0.1.5); `ZONE`: stationary anchor placement/lifetime via timing/shape; `AURA`: owner-bound anchor; `TELEPORT`: blink distance/landing parameters. Emitters own outgoing `SHAPE`, `ACTION`, `TRIGGER`, `TIMING`, `COST` ports as declared by capabilities. |
-| **Effect** | `effect` = existing `EffectWord` id; optional `mutation` = existing `MutationContext` id; `potency` finite positive multiplier; `primary` boolean | Effect application action. Existing Ember/Gale/Rime/Shock/Rend/Quake implementations and damage/status targeting are reused; effect-specific parameters/mutations are read from compiled node data instead of `Blueprint`. Effectless actions are allowed only for movement/controller programs (for example legacy effectless Blink); otherwise a terminal action must include an Effect. |
-| **Shape/targeting** | `POINT`, `SPHERE`, `CONE`, `LINE`, `SELF`, `ZONE` | Typed geometry params (`radius`, `range`, `halfAngleDegrees`, `length`, `width`, optional offset/direction mode). `POINT` resolves a bounded server-side aim point from caster look (ray clipped to loaded chunks/solid blocks; no target-point protocol added). `SELF` is owner anchor; `ZONE` is an anchor shape; others are bounded target selectors. Shapes use loaded entities only, candidate/target caps, LOS where applicable, and deterministic `(distanceSquared, UUID)` order. |
-| **Timing** | `INSTANT`, `CHARGE(ticks)`, `REPEAT(count, intervalTicks)`, `PERSIST(durationTicks, intervalTicks)`, `DELAY(ticks)` | Wraps/sequences child execution. All durations/counts/intervals are positive integers (except instant has no timers); values are validated against program/caps limits and safe duration before compilation. `REPEAT` schedules finite child executions at deterministic ticks; `PERSIST` creates a finite-lived timeline/anchor; `DELAY` schedules one child after a positive delay; `CHARGE` holds a bounded charge phase before child execution. |
-| **Trigger** | `ON_IMPACT`, `ON_EXPIRY`, `ON_ENTER`, `EACH_TICK`, plus internal `ON_DAMAGE_TAKEN` (owner damage event used by legacy Ward) | `maxFires` positive bounded integer and optional trigger parameters (for example `ON_DAMAGE_TAKEN` Ward absorption/duration wiring from legacy lowering). A trigger has exactly an event source (parent `TRIGGER` edge) and one or more `ACTION` children. Trigger events fire forward only and never by identity/name. |
-| **Cost** | `AETHER(amount)`, `COOLDOWN(ticks)`, `CHARGE_TIME(ticks)`, `HEALTH_TOLL(hp)` | Root-attached program cost properties (validator rejects costs attached inside repeated/triggered sub-actions unless capability metadata explicitly allows a bounded static case). Cost nodes are aggregated into the compiled `CostPlan` and preview; `HEALTH_TOLL` is checked against the health floor before execution and charged once at cast start. |
+### 2.3 Skyfall's later impacts depend on a finished cast
 
-**Ports and edge validation.** `ProgramPort` values are explicit typed ports:
-`SHAPE`, `ACTION`, `TIMING`, `TRIGGER`, `COST`, and `NEXT` where a timing node
-wraps a child. Each category's target port contract is metadata-driven:
+`CastInstanceService.executeSkyfall` performs impact zero immediately. Every
+later impact is submitted through `scheduleForContext`. The scheduled callback
+returns unless the original cast instance still exists and is active. A
+standalone Skyfall has no persistent anchor to keep that instance alive, so
+the instance finishes after the first impact and the rest of the scheduled
+work does nothing.
 
-- Only valid node categories can attach to a port (for example an `ACTION`
-  accepts `EffectNode`/emitter/anchor/timing/trigger action subtree, `SHAPE`
-  accepts a `ShapeNode`, `TRIGGER` accepts a `TriggerNode`, `COST` accepts a
-  `CostNode`).
-- Emitters declare which shape kinds and timing wrappers they support.
-- `EffectNode` must reference an existing Effect Word; mutations must belong to
-  that Effect. Unknown IDs/categories produce explicit errors, never warnings.
-- A node may be shared only through a bounded DAG; compiler lowering expands
-  per-incoming-edge invocation state and enforces compiled-op/edge caps so
-  sharing cannot amplify work. (If implementation keeps single-parent nodes
-  initially, reject extra parents with `NODE_MULTIPLE_PARENTS`; in either case
-  the rule is explicit and tested.)
-- A program has exactly one `entryId`; every node must be reachable from the
-  entry in the directed parent→child orientation. Unreachable/orphan nodes and
-  cycles are rejected.
-- No production validation/runtime code may inspect spell names, display names,
-  page IDs, codex signatures, or fixture names to decide semantics. Word IDs
-  inside typed `EffectNode`/legacy-migration parameters are the only grammar
-  identifiers, and swapping effects/parameters must work without name branches.
+This is a lifetime rule bug, not a volley-position or animation bug. Delayed
+and repeated program effects can share the exposure. A persistent zone
+happening to keep an anchor alive is an accidental workaround, not a fix.
 
-### 3.3 Validation rules, negative fixtures, and new error codes
+### 2.4 The Table tabs have labels but no explanations
 
-Add `program/validate/ProgramValidator` (pure, no Minecraft level access) with a
-structured `ProgramValidationError(ProgramError code, String detail, String
-nodeId)` list and `ProgramError` enum localized under
-`voicesorcery.program.error.<lowercase_code>`. Validation returns every
-applicable error rather than silently repairing graphs. `SpellCompiler.compile`
-fails closed unless validation passes.
+`ArcaneTableScreen` defines the navigation labels in a private enum, while
+`TableTab` defines only `titleKey()` and a generic narration hint. There is no
+per-tab purpose string to render beneath the tab bar or attach as a tooltip.
+The labels "Advanced," "Codex," and "Grimoire" require prior knowledge.
 
-**Structural checks (always enforced):**
+### 2.5 The authoring and safety limits are mixed together
 
-- **Schema/entry/nodes/edges:** unsupported schema, missing/unknown entry, empty
-  program, duplicate node ID, invalid node ID, unknown node kind/type, unknown or
-  wrong-category Word/mutation, duplicate edge, unknown edge endpoint, invalid
-  port, malformed parameter, non-finite number, missing required child, and
-  category/port compatibility.
-- **Topology:** `CYCLE_DETECTED`, `ORPHAN_NODE`/`UNREACHABLE_NODE`,
-  `UNREACHABLE_TRIGGER` (trigger not reachable from entry/source),
-  `TRIGGER_LOOP_DETECTED` (any graph path where a trigger action can re-enter an
-  ancestor trigger or re-emit the event kind feeding an ancestor trigger; plus
-  static rejection of self-trigger/trigger-action-spawns-same-source patterns),
-  and missing-entry/disconnected components.
-- **Impossible triggers:** `ON_IMPACT` requires an emitter/shape with an impact
-  surface (not `AURA`, `SELF`-only, or pure shape); `ON_EXPIRY` requires a finite
-  timing source (`DELAY`/`CHARGE`/`REPEAT`/`PERSIST` with finite expiry);
-  `ON_ENTER` requires an anchored `ZONE`/stateful area source (not projectile/
-  beam/cone/aura/self); `EACH_TICK` requires a positive lifetime/interval source
-  (`PERSIST`/`REPEAT` or equivalent); `ON_DAMAGE_TAKEN` requires an owner-bound
-  self/persist context; every trigger requires at least one `ACTION` child and
-  `maxFires > 0`; triggers requiring an event that cannot be produced in the
-  graph are rejected (`IMPOSSIBLE_TRIGGER`/`TRIGGER_REQUIRES_FINITE_SOURCE`).
-- **Intervals/durations/params:** `ZERO_OR_NEGATIVE_INTERVAL` for any repeat/
-  persist interval <= 0; `INVALID_DELAY`/`INVALID_CHARGE_TIME` for <= 0 or above
-  limits; `INVALID_DURATION`/`UNSAFE_DURATION` for <= 0, non-finite, or above
-  `programMaxDurationTicks`; `INVALID_COUNT` for repeat count < 1 or above
-  `programMaxRepeatCount`; `PARAMETER_OUT_OF_RANGE` for shape/emitter/effect/
-  power/mutation values outside capability bounds; `NON_FINITE_PARAMETER` for
-  NaN/infinity; `MISSING_EFFECT`/`INVALID_ACTION_TERMINAL` where a branch has no
-  executable terminal action; `INVALID_WORD_CATEGORY` for non-Effect Word in an
-  Effect node and unknown/word mutation mismatch.
-- **Incompatible combinations:** capability metadata drives
-  `INCOMPATIBLE_NODE_COMBINATION` for unsupported emitter×shape (for example
-  `SELF` on a projectile-only delivery or `ZONE` trigger shape without anchor),
-  emitter×timing (persist only on anchor-capable emitters; charge/repeat/delay
-  on action-capable nodes), trigger×source event kind, cost×position (only
-  static root/program cost nodes unless explicitly supported), and shape
-  capacity/radius/angle conflicts. No per-spell-name exception table.
-- **Budgets/caps:** `NODE_LIMIT_EXCEEDED`, `EDGE_LIMIT_EXCEEDED`,
-  `EMITTER_LIMIT_EXCEEDED`, `EFFECT_LIMIT_EXCEEDED`, `TRIGGER_LIMIT_EXCEEDED`,
-  `COST_LIMIT_EXCEEDED`, `COMPILED_OP_LIMIT_EXCEEDED`, `OVER_BUDGET_NODE`,
-  `DURATION_LIMIT_EXCEEDED`, `REPEAT_LIMIT_EXCEEDED`, `TASK_BUDGET_EXCEEDED`,
-  `TOLL_LIMIT_EXCEEDED`, and `TOLL_EXCEEDS_HEALTH_FLOOR`. Counts are checked
-  against effective config caps (hard-ceiling clamped) before execution.
+Several checks described as server safety limits are balance limits in
+practice: maximum area radius, detonation target count, and per-effect target
+caps. Conversely, actual safety needs — entity scans, scheduled task counts,
+particle work, and packet sizes — need to stay bounded. The new model separates
+these categories before raising any limit.
 
-**Toll floor rule:** `ProgramValidator.ValidationContext` can include an optional
-caster max-health/available-health value; when provided, total health toll must
-leave at least `programMinHealthAfterToll` (or the configured floor) and
-otherwise fails `TOLL_EXCEEDS_HEALTH_FLOOR`. Runtime always rechecks actual
-caster health before applying a cast: if `currentHealth - toll < floor` the cast
-is rejected/cancelled before any branch/toll executes, leaving health untouched.
-A non-positive/zero toll is rejected or treated as no toll only by explicit
-validation rule; negative toll is always rejected.
+---
 
-**Negative fixture matrix (unit + world tests must cover):** trigger cycle,
-persist/expiry/trigger loop, orphan/unreachable node, `REPEAT` zero/negative
-interval, `DELAY`/persist negative/zero, `ON_ENTER` on projectile/beam/aura,
-`ON_EXPIRY` on instant/effect without lifetime, `EACH_TICK` without persist/
-repeat interval, `ON_IMPACT` on effectless/no-impact source, missing trigger
-action, unsupported emitter×shape/timing combinations, missing Effect on a
-non-movement action, unknown/wrong-category effect/mutation word, node/edge/
-emitter/effect/trigger/op count over caps, duration/repeat over caps, health
-toll beyond floor/limit, and duplicate/invalid IDs/edges. Each returns the
-specific code and never reaches compilation/execution.
+## 3. Settled design
 
-### 3.4 Legacy `Blueprint` migration and compatibility contract
+### 3.1 One resolved cast plan
 
-Keep `Blueprint`, its schema-1 record shape, `BlueprintCodec` canonical JSON,
-`BlueprintValidator` error codes/details, `CostModel.Preview` values,
-`SpellPower`, `PreviewMetrics`, and `SpellSignature.of(Blueprint)` exactly
-compatible externally. Internally, `program/compile/LegacyBlueprintMigrator`
-maps every valid schema-1 Blueprint deterministically to a one-stage
-`SpellProgram`/compiled program, and the compatibility facades validate/compile
-through the shared engine.
+Introduce an immutable server-side **resolved cast plan** as the only spell
+representation consumed by preview, cost, and execution.
 
-**Migration mapping (deterministic, config-aware only for resolved numeric
-values):**
+A resolver takes:
 
-| Legacy input | Program lowering |
-|---|---|
-| **Flick** Form | Root `PROJECTILE` emitter with `flickSpeed`/`flickLifetimeTicks`/single-target direct impact (or Pierce target cap/falloff when `pierce` present). Direct hit applies EffectNode as `primary=true`; impact point/actions feed area/Detonate/Split/Chain/Quake-pulse behavior as below. Cantrip remains a fixed effectless root projectile with its existing low-knockback path (migrated to a fixed parameterized program, not a named-spell branch). |
-| **Ward** Form | Owner-bound `PERSIST`/`ON_DAMAGE_TAKEN` trigger carrying existing Ward absorption/duration scaling and ending after one eligible attacker hit; action applies EffectNode `primary=true` to the attacker, then optional Detonate/Quake pulse/Chain actions exactly as v0.1.4. Damage-event hook reuses existing `CastService` damage callback. |
-| **Blink** Form | Engine `TELEPORT` movement emitter using existing Blink landing algorithm/distance dial/LOS/loaded-chunk rules; arrival action scheduled on the same next tick (`DELAY(1)` equivalent) applies arrival shape/Effect/Quake pulse/Chain; effectless Blink has no effect action. |
-| **Beam** Form | `BEAM` emitter using existing beam range/hitRadius geometry, loaded-ray/block LOS, candidate/target caps, deterministic ray order; without Pierce one primary target, with Pierce capped targets/falloff and primary only index 0; impact point/actions feed Detonate/Quake pulse/Chain. |
-| **Cone** Form | `CONE` emitter using existing cone range/half-angle geometry (Flare angle bonus), LOS/caps/nearest-primary ordering; impact point/pulse/Chain as v0.1.4. |
-| **Effect** (Ember/Gale/Rime/Shock/Rend/Quake) and **mutation** | `EffectNode` carrying the Effect Word id, optional mutation id (Cinder/Flare/Gust/Updraft/Deep Chill/Frostbite/Shock Chain/Overload/Deep Cut/Sunder/Aftershock/Concussion), potency, primary flag; existing Effect implementations are refactored to consume compiled node/effect parameters and a program-aware context instead of reading `Blueprint`. |
-| **Modifiers** | `PIERCE` -> emitter target-cap/falloff params; `CHAIN` -> impact/primary trigger/action params (existing chain range/max jumps/falloff and same-delivery exclusions); `DETONATE` -> impact `SPHERE` shape/action using shared area-radius formula; `SPLIT` -> impact `PROJECTILE` child action with existing child cap/potency/spread/lifetime/no-recursive-split. Split conflicts and max-modifier rules remain enforced by the schema-1 compatibility validator; graph equivalents use capability/parameter validation. |
-| **Quake pulse/Aftershock/Concussion** | Pulse shape/action at the Form impact point; Aftershock -> bounded delayed pull action + delayed second pulse action (existing delay/pull/potency/config semantics) scheduled by the new cast-instance scheduler instead of a separate Aftershock-specific service; Concussion -> EffectNode mutation params (extended stagger/Weakness merge). All caps/target selection/LOS/exclusions preserved. |
-| **Dials/modifiers/weights/costs** | Range/size/mutation/modifier/dial values are resolved through existing config/balance arrays and formulas into typed node params and `CostPlan`; legacy `CostModel`, `SpellPower` focus, `PreviewMetrics`, error codes, and weight caps reproduce exact v0.1.4 results. No schema-1 JSON is rewritten. |
+- a compiled schema-2 program or a legacy blueprint;
+- the page's effect, mutation, and parameter draft;
+- the caster's current rank, attunement, wand, and upgrades;
+- shout multipliers and other cast-mode modifiers;
+- the server's technical limits and balance tuning table.
 
-**Compatibility approach.** Existing Form/Effect/geometry classes may be
-refactored into parameterized helper/handler code used by the generic emitter/
-shape/effect executors; there must not be a permanent parallel legacy execution
-path selected by spell name. `SpellExecutor` becomes a compatibility entry point
-that compiles/starts a `CastInstance`; existing `CastSession`/`CastService`
-charge/cooldown/feedback/trial hooks stay observable-identical. Golden tests pin
-canonical JSON, signatures, validation errors, cost/preview metrics, and world
-cast outcomes for representative and exhaustive valid v0.1.4 Blueprints before
-removing the old direct dispatch. Existing simple forge UI/network call sites
-keep taking `Blueprint` and receive the same results via the shared compiled
-path.
+It produces a plan containing, per operation:
 
-### 3.5 Compiler, shared compiled representation, previews, and costs
+- delivery form, shape, origin rule, direction rule, range, radius or
+  dimensions, count, spacing, lifetime, and targeting policy;
+- effect id, mutation, potency, damage/status values, duration, and interval;
+- an optional independent impact burst, including its radius and eligibility
+  rules;
+- trigger/repeat structure and the conditions under which each part runs;
+- the cost vector and affordability result;
+- visual magnitude derived from the delivered values;
+- zero or more effective-value notes when a technical limit was applied.
 
-**Compiler API.**
+The plan is a snapshot. Scheduled impacts, repeat pulses, split children, and
+other descendants reference the same immutable plan and do not recompute
+geometry from mutable config or the caster's later equipment.
 
-```java
-public final class SpellCompiler {
-    public static CompileResult compile(SpellDocument source, CompileContext context);
-}
-public record CompileContext(BalanceDefaults balance, ServerConfig config,
-        @Nullable ProgramValidator.ValidationContext validationContext) {}
-```
+**Authority rules:**
 
-`CompileResult` is either immutable `CompiledSpell` or the validation errors.
-Compilation first runs structural/parameter validation, canonicalizes the
-graph, resolves config-bound limits/caps, and lowers nodes into immutable typed
-compiled operations. `CompiledSpell` includes at least:
+1. Preview resolves a draft with the current server state and sends the
+   displayed values and costs to the client. The client does not calculate an
+   independent spell.
+2. Casting resolves the inscribed page with the caster's current state. The
+   server charges that plan. If equipment changed since the preview, the
+   server's displayed-on-cast values are authoritative and are reported normally
+   in cast feedback.
+3. Execution consumes the plan directly for geometry, target eligibility,
+   potency, and scheduling. `Blueprint` may remain as legacy input, but no
+   runtime path may reconstruct an effect radius from legacy size tiers.
+4. Cost is computed from the plan, not from a parallel word-weight-only or
+   blueprint-only calculation.
 
-- `SpellDocument schema`/canonical source form (`canonicalDocumentJson()` via
-  `SpellDocumentCodec`; schema-1 canonical bytes remain legacy Blueprint JSON)
-  and source schema/ID;
-- `entryOp`, immutable compiled op DAG/tree (`CompiledOp` variants mirroring
-  emitter/effect/shape/timing/trigger/cost with resolved typed params, child
-  references, node path IDs, and declared cap limits);
-- `CostPlan` (`weight`, `aetherCost`, `channelTicks`, `cooldownTicks`,
-  optional `healthToll`, `chargeTicks` as applicable);
-- `PowerPlan` (legacy exact focus points/tier scaling; schema-2 v0.1.5 uses
-  tier base damage/control with focus 0 as a documented placeholder until
-  v0.2.0 proficiency);
-- resolved `ProgramLimits` (node/op/task/duration/trigger/emitter caps used by
-  preview and runtime), canonical source signature access, and inspection
-  methods for graph/tooling.
+**Migration shape:**
 
-Preview, balance/cost preview, save/canonical encoding, signature, and execution
-all go through shared codec/compiler/`CompiledSpell` APIs. Signatures/encoding
-never include config/caps; runtime/preview resolve caps from the same compile
-context so they cannot drift.
+- Add `resolveProgram(...)` and `resolveLegacy(...)` entry points that return
+  the same plan type. The legacy adapter computes the old effective values
+  once and makes them explicit, preserving old pages until they are edited.
+- Move geometry and target-policy inputs in `EffectApplier` and the form
+  handlers to explicit resolved values. Keep the well-tested candidate
+  filtering, line-of-sight, ordering, and status behavior; change where its
+  numbers come from.
+- Remove `synthesizeBlueprint` as an execution authority. Forms migrate in
+  groups: area/radius and Detonate first, then projectile/beam/cone, then
+  persistent zones, triggers, and the remaining effects.
+- Existing behavior lives behind parity tests during migration. A migrated
+  operation may not call the old tier calculation as a fallback.
 
-**Preview and metrics.**
+### 3.2 Continuous authoring without gameplay ceilings
 
-- Keep existing `Blueprint` overloads of `CostModel`, `PreviewMetrics`,
-  `SpellPower`, `BlueprintValidator` delegating to the compiled representation
-  and returning exactly the same records/outputs/error codes/details (golden
-  tests pin every existing case; no protocol field changes).
-- Add document/compiled overloads (`CostModel.preview(CompiledSpell)` or
-  `SpellDocument`, `PreviewMetrics.compute(CompiledSpell, ...)`,
-  `SpellPower.of(CompiledSpell, tier, balance)`). Add a debug-only
-  `ProgramPreview`/inspection record for schema-2 graphs carrying the same
-  metrics plus `healthToll`, resolved duration/charge/repeat counts, node/op
-  counts, and budget usage. Do not add fields to `ForgePreviewS2C`/
-  `TableSyncS2C`/`GrimoireSyncS2C` in this release.
-- Generic graph `PreviewMetrics` walks compiled ops: max target applications
-  summed per action/trigger/repeat/emitter with per-step `CastHits`/candidate/
-  target/entity caps; area footprint = largest applicable sphere/cone/line/zone
-  shape using pure geometry/cap helpers; expected nominal damage = per-target
-  Effect direct damage × node potency/hop falloff/delay potency, excluding DoT
-  ticks, conditional bonuses, armor/resistance/immunity, control-only effects,
-  and non-effect movement, capped by `CastHits.HARD_CAP`/configured caps. Legacy
-  migration emits the parameters needed for exact v0.1.4 results.
-- Graph cost rules are pure/deterministic and documented in `BalanceDefaults`/
-  `ProgramCostRules`: legacy programs keep exact v0.1.4 `CostModel` values via
-  compiled `CostPlan`; schema-2 graphs use additive node/parameter weights and
-  explicit root cost nodes (default base weight table: `PROJECTILE` 1, `BEAM` 3,
-  `CONE` 2, `SKYFALL` 3, `ZONE` 3, `AURA` 3, `TELEPORT` 3; shapes point/self 0,
-  sphere/cone/line/zone 2; timing instant 0, charge 1, repeat 1, persist 2,
-  delay 1; triggers 1; Effect node uses the Effect Word's balance weight plus
-  mutation weight if present; parameter surcharges: charge/delay/persist
-  `ceil(ticks/20)`, repeat `ceil((count-1)*interval/20)`, toll `ceil(hp/2)`;
-  Aether = `weight * aetherPerWeight` + explicit `AETHER` cost amounts, channel =
-  `channelBaseTicks + channelTicksPerWeight * weight` + explicit
-  `CHARGE_TIME`/root charge timing, cooldown = emitter base + `cooldownTicksPerWeight
-  * weight` + explicit `COOLDOWN`, with `healthToll` separate and caps enforced).
-  Tests pin the formula and caps; no proficiency budget is introduced yet.
-- `TableRequestHandler.buildPreview` and progression/sync builders compile
-  schema-1 drafts and consume the compiled results; observable preview JSON,
-  strings, and values stay byte/behaviour-compatible.
+Every authored dimension is represented as a real numeric value end to end.
+There is no conversion to "size 0/1/2" for execution or pricing.
 
-### 3.6 Bounded cast-instance runtime and deterministic scheduler
+The parameter registry used by validation, Guided Forge, the graph editor,
+preview, and LLM guidance is the single definition of each parameter's label,
+unit, default, and technical maximum. Adding a parameter must not require four
+separate ranges to be kept in sync.
 
-**Ownership and lifecycle.**
+Defaults are deliberate and visible:
 
-- Add `spell/runtime/CastInstanceService` (owned by `CastService`), `CastInstance`,
-  `ProgramScheduler`/`ScheduledProgramTask`, persistent emitter/trigger state,
-  and diagnostics counters. `CastService` keeps session/channel/cooldown/Aether
-  authority and completion charging; at completion it starts a `CastInstance`
-  from the compiled spell (legacy `Blueprint` casts compile via migration;
-  debug graph casts accept `SpellDocument`/fixture through the same start path).
-- `CastInstance` records immutable compiled spell/canonical ID, owner UUID,
-  dimension, origin/direction, resolved `SpellPower`, `CostPlan`/toll state,
-  page/cast IDs, runtime counters (active triggers, persistent emitters, queued
-  work, executed node/action count, trigger fires, schedule sequence), and state
-  (`ACTIVE`/`COMPLETED`/`CANCELLED`/`EXPIRED`/`FAILED`). One cast may own a
-  bounded tree of instant, delayed, repeated, persistent, and triggered work;
-  temporary/short-lived instances are removed on completion or cleanup.
-- Replace `EffectScheduler`/`PendingPulseService`/`WardManager` scheduling roles
-  with the generic scheduler/runtime (keeping compatibility accessors/tests as
-  needed). Existing status service/projectile entity cap cleanup remains wired.
-- `ProgramScheduler` uses a `PriorityQueue<ScheduledProgramTask>` ordered by
-  `(dueTick, castId, sequence)` (never by map/hash iteration). `sequence` is a
-  monotonically increasing per-instance int assigned at schedule time. Every
-  task is an opaque compiled-op invocation with immutable parameters, owner/cast
-  reference, and per-step `CastHits` scope; no unvalidated lambdas or arbitrary
-  user code. Cap queue size with `caps.maxScheduledProgramTasks`; when full,
-  reject the schedule and fail/cancel the affected branch safely with a debug
-  log (never drop silently or grow). Process at most
-  `caps.maxProgramTasksPerTick` due tasks per tick; remaining due tasks stay
-  queued in deterministic order, and stress tests assert bounded tick time.
-- Runtime tick driver: `CastService.tick` calls `CastInstanceService.tick(server,
-  now)` with the overworld/server game tick; persistent emitters/triggers tick
-  from their due schedule, never from a world entity tick or per-player loop.
-  All work on the server thread; no random APIs; no chunk loads; only loaded
-  levels/`getEntities` with bounded boxes/`hasChunkAt` checks.
+- Size/radius zero means no base area for that delivery. It does not imply a
+  one-block Detonate.
+- Detonate has a separate enabled state and radius. A Detonate spell can have
+  size zero and a 6-block blast.
+- Mutations that alter an aspect (for example Flare increasing radius) show
+  their contribution as a separate line. They do not silently change a hidden
+  tier.
 
-**Timing and trigger semantics.**
+#### Technical limits
 
-- `INSTANT`: executes child action(s) on the current tick in canonical order.
-- `CHARGE(ticks)`: creates instance charge state and schedules child release at
-  `now + ticks` with validation-bounded duration; cast cancel/lifecycle cleanup
-  cancels it before release. For debug/test programs release is automatic at
-  due tick; v0.2.0 can layer hold/release input and CastMode on the same state.
-  `CostNode(CHARGE_TIME)` contributes to preview total charge/channel cost.
-- `DELAY(ticks)`: schedule exactly one child invocation at `now + ticks`; positive
-  bounded delay; cancelled on owner cleanup/server reset.
-- `REPEAT(count, intervalTicks)`: schedule `count` child invocations at
-  `now + i*intervalTicks` for `i = 0..count-1` (or deterministic start semantics
-  documented and pinned), enforcing positive interval/count and
-  `maxProgramTasksPerCall`/duration caps before scheduling all or fail closed.
-  Each invocation gets a fresh bounded `CastHits` step guard so repeated pulses
-  can hit targets again while within-step chains/pierces/bursts still exclude
-  double hits; each step also enforces candidate/target caps.
-- `PERSIST(durationTicks, intervalTicks)` / `ZONE`/`AURA` emitters: create a
-  bounded persistent emitter anchor owned by the `CastInstance`:
-  - `ZONE` anchor is fixed at a resolved loaded `POINT`/aim center (no chunk
-    load; if chunks unload, it expires/cancels safely without loading them).
-  - `AURA` anchor follows the owner caster each tick; ends if caster is
-    removed/dead/logout/spectator or server stops.
-  - Each anchor has finite expiry (`<= programMaxDurationTicks`), interval > 0,
-    deterministic next-pulse schedule, per-anchor trigger states/hit guards,
-    and counts against per-caster/per-server persistent emitter caps. On normal
-    expiry emit `ON_EXPIRY` before removal (unless cancelled by cleanup). No
-    world entities are required for anchors; any emitted projectiles count
-    against existing projectile/entity caps.
-- **Trigger evaluation:** trigger nodes attach to a source via `TRIGGER` edge
-  and own `ACTION` children; each source/trigger pair has bounded fire count
-  `maxFires` and tracked state.
-  - `ON_IMPACT` fires from an emitter/shape when its delivery hits a target or
-    impact point; event payload (hit entity/target position/direction) is
-    deterministic.
-  - `ON_EXPIRY` fires once when a finite timing/anchor/repeat-schedule reaches
-    normal expiry; cleanup/cancellation does not fire expiry.
-  - `ON_ENTER` is valid only for anchored `ZONE`/stateful area shapes: on each
-    anchor evaluation it queries eligible loaded entities within caps, compares
-    UUIDs to a bounded inside-set (hard bounded by candidate cap/64, evicting on
-    leave/unload), and fires once for each newly entering eligible target; no
-    chunk loads, deterministic target order.
-  - `EACH_TICK` fires on each source interval pulse (requires positive persist/
-    repeat interval/lifetime), bounded by duration/`maxFires`.
-  - `ON_DAMAGE_TAKEN` runs from existing after-damage event for owner-bound
-    Ward-style persistence, validates eligible attacker/target rules, fires
-    bounded by `maxFires`, and ends the source as legacy Ward requires when
-    consumed.
-  - Fire actions in deterministic canonical order; increment per-trigger and
-    per-instance counters; enforce `caps.maxTriggerFiresPerNode` and
-    `caps.maxTriggerDepth` (nested trigger/action depth cap) defensively in
-    addition to static `TRIGGER_LOOP_DETECTED` validation. Impossible events
-    never schedule work.
+Keep a separate `SpellLimits` concept with configurable safety ceilings and
+absolute structural maxima. Initial technical defaults should comfortably
+support play well beyond 20 blocks — for example, a 64-block effect radius and
+a 1,024-entity candidate scan per operation — while staying bounded. Limits
+cover candidate evaluation, scheduled tasks, active plans, trigger depth, and
+packet size. They are not balance values and must not be tuned to make common
+spells weaker.
 
-**Emitter actions (v0.1.5 runtime scope).**
+Validation rejects values above the absolute technical maximum with the
+offending parameter and limit named. If a server administrator configures a
+lower technical ceiling, the resolver records the requested and effective
+values and the preview shows a warning. A runtime safety ceiling reached by an
+unpredictable condition must produce visible server feedback and must not
+quietly apply only part of an operation. Normal play should encounter these
+ceilings only under pathological entity or task loads.
 
-- `PROJECTILE`: bounded projectile delivery (existing Flick projectile entity/
-  behavior generalized to compiled actions; Split/pierce/impact actions use node
-  params, projectile cap/entity cleanup preserved). Tracked by cast instance for
-  cleanup; no new persistent projectile serialization.
-- `BEAM`, `CONE`: reuse pure existing geometry/ray/cone/LOS/cap helpers with
-  compiled emitter/shape/effect params; instant deterministic hit ordering.
-- `SKYFALL`: engine/test-only deterministic falling-impact emitter parameterized
-  by bounded count/spacing/height/delay; spawns at most cap projectiles/actions
-  at deterministic offsets/ticks over loaded chunks and applies the same
-  impact/shape/action pipeline; no new player Word/UI/model required in v0.1.5.
-- `ZONE`, `AURA`: anchor emitters as above, delivering shape/effect/trigger
-  actions at each interval with loaded-only target selection, candidate/target/
-  LOS caps, deterministic `(distanceSquared, UUID)` order and feedback cues;
-  stress tests cover multiple casters/zones/auras/projectiles.
-- `TELEPORT`: legacy Blink landing algorithm reused, loaded-safe and bounded;
-  arrival actions run via scheduler (`DELAY(1)` legacy mapping) and cleanup.
+#### Target-cap audit
 
-**Costs and toll execution.**
+Audit every per-effect target cap and decide whether it is a delivery property
+or a leftover gameplay ceiling:
 
-- Session/preview cost uses compiled `CostPlan`; simple-page casts charge Aether
-  and cooldown exactly once at channel completion as today. Explicit graph
-  `AETHER`/`COOLDOWN`/`CHARGE_TIME` cost nodes are aggregated into `CostPlan`
-  (no duplicate per-tick charge). `HEALTH_TOLL` is checked before starting the
-  instance/action against current health and `programMinHealthAfterToll`; if
-  insufficient, reject/cancel before any effect or toll mutation; otherwise
-  deduct the bounded toll once deterministically (`setHealth`/equivalent that
-  never kills below floor), emit bounded feedback if a cue is defined, and
-  continue. Preview/inspector show the exact cost and floor check. No negative
-  health/death from toll.
+- Detonate's target cap and Vortex's target cap are hidden balance ceilings;
+  replace them with full area eligibility subject to technical limits.
+- Authored counts such as split children, chain jumps, pierce targets, and
+  volley count are real properties. They are editable, displayed, priced, and
+  carried into the plan without being reduced to old maxima.
+- No effect may default to an undocumented small target count. If a form is
+  intentionally single-target, the preview says so and the rule is part of the
+  form definition.
 
-**Caps, cleanup hooks, diagnostics.**
+Area target selection keeps deterministic ordering and a single reservation
+guard per cast so a target is not struck twice by the same direct effect and
+its secondary burst. That is a double-hit rule, not a target cap.
 
-- New hard/config caps in `ServerConfig` (schema stays `1`; additive fields
-  clamped, existing operators preserved):
-  - `caps.maxProgramNodes` default `32` hard `64`;
-  - `caps.maxProgramEdges` default `64` hard `128`;
-  - `caps.maxCompiledOps` default `128` hard `256`;
-  - `caps.maxCastInstancesPerCaster` default `8` hard `16`;
-  - `caps.maxCastInstancesTotal` default `128` hard `256`;
-  - `caps.maxPersistentEmittersPerCaster` default `8` hard `16`;
-  - `caps.maxPersistentEmittersTotal` default `64` hard `128`;
-  - `caps.maxActiveTriggersPerCast` default `16` hard `32`;
-  - `caps.maxActiveTriggersTotal` default `128` hard `256`;
-  - `caps.maxScheduledProgramTasks` default `1024` hard `4096`;
-  - `caps.maxProgramTasksPerTick` default `256` hard `1024`;
-  - `caps.maxTriggerFiresPerNode` default `64` hard `256`;
-  - `caps.maxTriggerDepth` default `4` hard `8`;
-  - `spells.programMaxDurationTicks` default `400` clamp `1..1200`;
-  - `spells.programMaxDelayTicks` default `100` clamp `1..200`;
-  - `spells.programMaxChargeTicks` default `100` clamp `1..200`;
-  - `spells.programMaxIntervalTicks` default `100` clamp `1..200`;
-  - `spells.programMaxRepeatCount` default `16` clamp `1..64`;
-  - `spells.programMaxTollHp` default `10.0` clamp `0..50`;
-  - `spells.programMinHealthAfterToll` default `1.0` clamp `1..20` (and never
-    below 1.0; a caster at/below floor cannot pay a positive toll).
-  Existing caps/timeouts (`maxProjectilesPerCaster`, `maxCandidateEntitiesPerHit`,
-  `maxAreaRadius`, pending/status caps) remain and also bound graph output/projectiles.
-- Per-caster and per-server caps are checked before creating an instance,
-  anchor, trigger activation, or scheduling task; failures fail closed, log at
-  debug, and never partially create half-initialized state. `CastService.reset`
-  and server stop clear scheduler queue, instances, anchors, triggers, and
-  counters.
-- Register cleanup hooks in `CastService.registerEvents` (alongside existing
-  hooks): after-death (`ServerLivingEntityEvents.AFTER_DEATH`), player
-  logout/leave and disconnect (`ServerPlayerEvents.LEAVE` /
-  `ServerPlayConnectionEvents.DISCONNECT`), entity/chunk unload
-  (`ServerEntityEvents.ENTITY_UNLOAD`/chunk-unload hooks) for owner-bound
-  aura/ward/anchors/projectiles, world unload (`ServerWorldEvents.UNLOAD` for
-  that dimension's instances/anchors/tasks), server stopping/reset. Cleanup
-  discards owned projectiles/anchors, clears trigger/inside sets and scheduled
-  tasks, and never touches blocks/world saves; cancellation of a still-active
-  anchor does not fire ON_EXPIRY.
-- Expose diagnostics used by selftests/stress: `activeCastInstanceCount()`,
-  `activePersistentEmitterCount()`, `activeTriggerCount()`,
-  `pendingProgramTaskCount()`, per-caster counts, and cumulative/max counters.
-  No client classes in server packages; no RNG; no chunk-loading APIs in new
-  runtime/compiler/validator code (policy tests scan).
+### 3.3 Cost follows delivered potency
 
-### 3.7 Preview/cost/validation facades and unchanged simple UI
+Replace the old primary cost/cooldown calculation with a single balance
+function over the resolved plan. It returns a vector:
 
-- `BlueprintValidator` remains the schema-1 API used by table/progression and
-  returns identical `Result`/error codes/details/weight/canonical tests; it
-  compiles or migrates through shared validation/compiler logic and translates
-  graph errors to the existing `BlueprintError` codes for legacy failures.
-  Graph tooling uses `ProgramValidator`/`SpellCompiler` error records and
-  `voicesorcery.program.error.*` localization keys.
-- `CostModel`/`PreviewMetrics`/`SpellPower` keep existing Blueprint overloads
-  (delegating to compiled representation) and gain compiled/document overloads
-  for graph tests/tooling. `TableRequestHandler`, `ProgressionService`, and
-  `GrimoireSync`/`TableSync`/`ForgePreview` outputs remain compatible and
-  simple-forge network payloads do not grow.
-- `SpellContext` becomes program-aware (carries compiled op/effect params/
-  canonical source/step hit scope) with compatibility constructors for existing
-  tests/effects during refactor; effects/modifiers/forms consume compiled
-  parameters rather than raw `Blueprint` where required. Existing `Blueprint`
-  fields remain available on legacy accessors so old tests/APIs compile while
-  migrated behavior is pinned.
-- No new Words, recipes, trials, mutations, localization for catalogue content,
-  sounds, or UI tabs. Optional generic feedback cues for graph-only emitter/
-  trigger keys (if used by selftests) are handled by existing bounded
-  `SpellFeedback`/client fallback; no new UI/protocol fields.
+- **Aether:** the primary price of delivered damage, status, and repeated work.
+- **Channel time:** the price of size, complexity, and large simultaneous
+  effects; the caster commits time before the effect lands.
+- **Cooldown:** the price of burst and area, so the largest spells are events
+  rather than a rotation.
 
-### 3.8 Tooling, debug commands, and fixtures
+The channels are calculated from the same underlying work but are not scalar
+multiples of each other. If every channel were just "power × constant," the
+spell that spends the cheapest channel would always dominate. Large area should
+lean more on cooldown and channel time than a small precise spell; repeated
+output should lean on aether and channel time; a single huge hit should lean
+on cooldown. Exact coefficients live in one tuning table, not in individual
+spell definitions.
 
-- `program/SpellProgramBuilder`: fluent typed builder to construct programs
-  programmatically without JSON: e.g. `program().entryEmitter(Kind.ZONE)
-  .shape(ShapeKind.SPHERE).effect(WordRegistry.EMBER).timing(Timing.repeat(4,
-  20)).trigger(TriggerKind.ON_ENTER, ...).cost(Cost.healthToll(2)).build()`,
-  plus helper mutators (`withEffect`, `withParam`, `replaceNode`) and validation
-  via `SpellCompiler`; builder-created graphs remain ordinary schema-2 programs
-  with no special names.
-- `program/SpellProgramInspector`: deterministic inspection output/record for a
-  `SpellDocument`/fixture: canonical JSON, v1/v2 signature, parsed node/edge
-  listing, validation errors, compiled op tree, resolved caps, `CostPlan`/
-  `ProgramPreview` metrics, and capability report. No world/level dependency.
-- `debug/ProgramFixtures` + `command/DebugCommands` (debug-gated) expose
-  server-side tooling: `/voicesorcery debug program list|inspect <fixture>|cast
-  <fixture> [tier]|validate` using builder/fixture APIs (JSON import/export can
-  be via inspector output/selftest, no UI). Fixtures cover category matrix and
-  legacy examples but are non-normative test data; the engine has no fixture/
-  spell-name branches. `/voicesorcery debug phase10selftest` launches the
-  dedicated-server selftest.
-- New tests/examples construct graphs in Java via the builder and inspect via
-  the inspector, satisfying the no-hand-edited-serialized-data gate.
+**Work calculation:**
+
+- Radial ground coverage uses a quadratic area factor relative to a reference
+  radius. Lines, cones, and zones use their actual area or swept-volume
+  approximation.
+- Repeats, periodic pulses, volleys, and split children multiply the work they
+  multiply at execution. Duration with no repeat does not get charged as if it
+  emitted every tick.
+- Damage, status strength, and status duration use potency factors relative to
+  each effect's baseline.
+- Combined growth is convex where independent dials multiply. Increasing radius
+  and pulse count together must cost more than the sum of increasing each alone
+  at its old price. The interaction exponent/table is part of the tuning data.
+- Range that only delivers a fixed effect is cheaper than area or count, but it
+  is still priced when it expands where the spell can reach.
+- A delivery moving from one target to an area prices the new eligibility; it
+  does not charge for an assumed number of victims.
+
+Costs use saturating arithmetic so extreme but structurally valid values cannot
+overflow into a cheap or negative price. The same function prices a draft, an
+inscribed page, and a cast.
+
+**Billing rules:**
+
+- A deterministic plan can be fully priced and charged at cast start.
+- Repeated and conditional work has a displayed per-firing price and maximum
+  total. The server charges only firings that occur, reserves/checks the next
+  firing before it starts, and never charges above the displayed maximum. It
+  does not start a firing the caster cannot pay for; it stops that branch and
+  reports why. The preview distinguishes "cast cost" from "maximum if all
+  firings occur."
+- Preview and preview refresh never cost anything. Rejected casts charge
+  nothing.
+- A price above the player's pool is an affordability state. The spell remains
+  valid and inscribable; the preview shows the requirement and the player can
+  reduce an aspect or gain capacity. Cost must not become another hidden cap
+  that prevents extreme spells from existing.
+
+Initial tuning targets a 20-block, high-potency Ember blast as a castable
+late-progression event: substantial aether, a noticeable channel, and a long
+cooldown, but not an unavailable spell. No balance coefficient may impose a
+fixed maximum radius, target count, or spell count. Curves are adjusted from
+playtests, not by reinstating ceilings.
+
+### 3.4 Detonate
+
+Detonate becomes a normal, explicit part of the plan:
+
+- The Forge exposes Detonate as a choice with its own **blast radius** numeric
+  control. Turning it on without editing shows a visible, meaningful default,
+  not an implicit one-block rider. The Advanced graph's existing
+  `detonateRadius` parameter maps to the same field.
+- Radius zero with Detonate disabled means no burst. Detonate enabled requires
+  a positive radius. The plan records that radius directly.
+- At impact, the resolver's burst radius and eligibility are used. The burst is
+  centered on the actual impact point, uses the existing corrected sight origin
+  for ground/block impacts, and applies to every eligible living target in the
+  area, not the old cap of eight.
+- The directly struck target remains in the single-hit guard for that effect.
+  Other targets are not excluded by distance tiers, target counts, or whether
+  the impact was on a block or an entity.
+- A ground impact with a 6-block burst reaches mobs beside the impact as
+  intended. Body-centre measurement and line-of-sight remain; tests define the
+  boundary explicitly rather than relying on a vague radius label.
+- The preview reports the actual burst radius and its cost. The generic phrase
+  "within the radius cap" is removed from spell descriptions.
+
+This is delivered through the resolved plan rather than as a special case in
+`DetonateModifier`. The modifier applies a resolved burst; it does not derive
+one from `Blueprint` size.
+
+### 3.5 Skyfall and scheduled work
+
+Fix the lifetime invariant in the cast runtime:
+
+- A cast instance tracks its pending scheduled tasks in addition to anchors and
+  triggers.
+- While any task is pending, the instance remains active. Completion is
+  attempted only when pending tasks, anchors, and applicable triggers are all
+  gone.
+- Every schedule operation has one owner and one cancellation path. There is no
+  path that lets a callback run against an inactive instance created by normal
+  completion.
+- Caster death, logout, dimension change, explicit cancellation, and server
+  stop cancel pending tasks and release the instance immediately. The task
+  limit is enforced before accepting work, not by dropping accepted work later.
+- A Skyfall volley resolves its full count, spacing, impact points, effect, and
+  visual magnitude once. Impact zero and later impacts use the same plan, and
+  each impact gets its own hit guard so separate impacts can hit the same mob
+  on their own merits. Each impact emits its own visual event.
+- A persistent zone may start multiple volleys. Expiring the zone stops new
+  volleys but lets an already-started volley finish, unless the whole cast is
+  cancelled or the caster becomes invalid. This rule is documented and tested.
+
+Because delayed and repeated effects use the same scheduling path, their tests
+must pass with the new lifetime rule rather than Skyfall being patched alone.
+
+### 3.6 Preview and authoring UI
+
+The preview becomes the player's contract with the server.
+
+- Show the concrete resolved values, not tier names: base shape/area, range,
+  count, interval, duration, potency, independent impact burst, special
+  targeting, and total cost. Pending attacks and triggered branches are marked
+  as such.
+- Show a compact cost line (aether, channel, cooldown) and an expandable
+  breakdown by major contributor: base, area, repeats/count, potency, and
+  mutation. A larger number must have a visible reason for its price.
+- If a technical limit changed an effective value, show requested and effective
+  values and why. Cost-based unaffordability is styled as a requirement, not a
+  validation failure.
+- Basic Forge gains continuous numeric controls for the aspects it exposes,
+  including an explicit Detonate blast radius when Detonate is enabled. Numeric
+  entry is supported; steppers do not define the maximum. The server validates
+  and refreshes the preview after edits. While a refresh is pending, the old
+  figures are marked stale rather than presented as current.
+- Inscribe is blocked by structural/technical validation, not by an empty
+  aether pool. Casting reports inability to pay.
+- The Advanced graph editor and Guided Forge read labels, units, defaults, and
+  allowed technical ranges from the shared parameter registry. They do not
+  maintain separate lists that can drift.
+
+### 3.7 LLM authoring
+
+The server-hosted generator uses the same registry and preview as manual
+authoring:
+
+- Its guidance includes a concise list of dimensions, units, typical baseline
+  values, and representative price bands. It is told to express intent as
+  values and that the server will provide the exact cost. It is not given the
+  old low caps to default to.
+- Returned VS2 is validated and resolved without automatic balance clamping.
+  Above-technical-limit output produces a specific error the player can revise,
+  not a smaller spell. A valid but expensive spell shows its actual price.
+- The generated proposal is editable in Guided Forge before inscribing. The
+  player sees the numbers that will execute, including Detonate radius and
+  area, alongside the bill.
+- Add a regression fixture for a "nuclear-sized Ember" proposal that carries a
+  large radius (at least 20 blocks) and survives resolution unchanged. The
+  fixture tests the pipeline, not the exact wording produced by a model.
+- Generation remains outside combat and never bypasses the server's
+  validation, affordability, or casting rules.
+
+### 3.8 Magnitude-driven presentation
+
+Visuals are driven by a `visualMagnitude` resolved from the same operation
+values as gameplay. They never feed back into radius, damage, or cost.
+
+- The server sends bounded cosmetic events containing effect/mutation ids,
+  impact position, delivery extent, magnitude, timing, and a visual id for
+  grouping. It does not send client code or gameplay-authoritative values.
+- A radial impact scales its flash, expanding shockwave, light level, ember
+  fallout, lingering smoke, and sound with the resolved radius/potency. A
+  large Ember blast has a visible front that reaches its full radius; the
+  player should be able to judge the edge without measuring blocks.
+- Particle density and total count are sampled against a client rendering
+  budget. Sampling spreads particles across the whole affected area so a
+  reduced-density setting never looks like a smaller blast. Layered shape,
+  light, sound, and shake carry scale even at low density.
+- Shake has a client toggle and distance falloff. Sound has normal attenuation
+  and subtitles. Low-quality settings preserve the extent and timing of the
+  event.
+- Detonate gets a distinct secondary burst treatment at its own center and
+  radius. Skyfall emits one event per scheduled impact at the correct due time,
+  not a single event when the cast starts.
+
+### 3.9 Arcane Table tab descriptions
+
+Keep the seven existing tab labels; do not rely on longer names fitting every
+GUI scale. Give every tab a metadata entry with a title key and a
+`descriptionKey`. Both the navigation chrome and tab content use that metadata
+so the keys are not duplicated between the screen enum and `TableTab`.
+
+- A dedicated purpose strip directly below the tab bar shows the active tab's
+  one-line description. It updates on tab change, wraps to at most two lines at
+  narrow widths, and never overlaps scroll content; the existing shell layout
+  accounts for its height.
+- Hovering or focusing a tab shows the same text as a tooltip. Tab narration
+  includes the title and purpose.
+- Copy answers "what can I do here?":
+  - **Forge** — Build and cast a spell from words.
+  - **Codex** — Browse forms, effects, and how they behave.
+  - **Grimoire** — Manage your saved spell pages.
+  - **Research** — Unlock new words.
+  - **Upgrade** — Improve your wand and pages.
+  - **Guide** — Learn casting and spellcraft.
+  - **Advanced** — Build a custom spell as a node graph.
+- Localization coverage tests require every tab to have a nonempty title and
+  description in each shipped language.
+
+### 3.10 Compatibility, configuration, and protocol
+
+- Schema-2 graph documents remain readable and writable. Widened numeric
+  ranges do not require changing the schema version. Any new optional
+  parameters decode with explicit defaults and round-trip.
+- The legacy adapter preserves the old effective values of existing pages. When
+  a legacy page is opened for editing, the formerly implicit Detonate radius is
+  shown as its real value so the player can raise it. Intentional behavior
+  changes for legacy pages are limited to bug fixes such as the Skyfall volley
+  and removal of hidden target truncation.
+- Old gameplay ceilings such as the area-radius cap and per-effect target caps
+  are deprecated. They are not carried forward as the defaults of the new
+  technical limits; otherwise an upgraded server would silently keep the old
+  8-block ceiling. New technical-limit settings have their own names and high
+  safety defaults. A config load that finds only old keys logs a clear
+  migration notice and does not apply an old balance value as a technical cap.
+- The server resolves and prices; the client only displays and requests. Any
+  preview/plan payload expansion is covered by codec and network tests. If a
+  protocol version is introduced, a mismatched client receives a normal
+  incompatibility message rather than a decoding failure.
+- New costs are charged by the same server path that authorizes the cast, not
+  by a client prediction. A rejected cast leaves resources, cooldowns, and
+  scheduled work unchanged.
 
 ---
 
 ## 4. Execution phases
 
-Keep each phase a small commit. Run unit tests after each phase. Do not remove
-the legacy direct dispatch until legacy-migration/preview/signature compatibility
-tests are passing.
+Phases are ordered by dependency and risk. Phases 0 and 1 are small and can be
+verified independently, but every phase ships together as v0.2.2. Do not
+release intermediate cost behavior that has not completed the parity gate.
 
-### Phase 1 — Program model, codec, signatures, builder, validator, compiler skeleton, migration
+### Phase 0 — Reproductions and behavior characterization
 
-Files: new `program/{SpellDocument,SpellDocumentCodec,SpellProgram,SpellProgramCodec,
-ProgramNode,ProgramEdge,ProgramPort,NodeCategory,ProgramCapabilities,
-SpellProgramBuilder,SpellProgramInspector}.java`, `program/model/*.java`,
-`program/validate/{ProgramValidator,ProgramError,ProgramValidationError}.java`,
-`program/compile/{SpellCompiler,CompileContext,CompileResult,CompiledSpell,
-CompiledOp,ProgramLimits}.java`, `program/compile/LegacyBlueprintMigrator.java`;
-modify `blueprint/Blueprint.java`/`SpellSignature.java` (implement `SpellDocument`,
-add v2 signature overload), `balance/BalanceDefaults.java`/`config/ServerConfig.java`
-(new caps/params in 3.6/3.8 + clamps/defaults + merge tests).
+- Add failing or explicitly characterized tests for:
+  - a size-0 effect with an authored 6-block detonation fired at a block near a
+    mob;
+  - a standalone Skyfall with count 3 and spacing 10, and the same volley from a
+    persistent zone;
+  - a 20-block radius graph being clamped on the current path;
+  - preview, charged cost, and executed radius/count disagreeing after a graph
+    value changes.
+- Capture golden fixtures for representative legacy pages through
+  `resolveLegacy(...)` so migration can compare effective values and outcomes.
+- Add a small test harness for advancing scheduled work with a fake/injected
+  tick clock or the existing server test facilities, so lifetimes are tested
+  without sleeping.
 
-Steps:
+**Exit:** each reported defect has a failing or characterized reproduction;
+existing legacy behavior has a baseline independent of implementation details.
 
-1. Define sealed `SpellDocument` + schema-2 `SpellProgram` node/edge records and
-   `ProgramCapabilities` metadata/parameter bounds. Implement canonicalization
-   (node-ID/order independence) and strict `SpellProgramCodec` JSON encode/decode
-   with fixed key order/params sorting.
-2. Add versioned `SpellSignature.of(SpellProgram)` domain-separated hash and
-   `SpellSignature.of(SpellDocument)` dispatch; keep `of(Blueprint)` byte-exact.
-   Add `SpellDocumentCodec` dispatch (schema 1 exact `BlueprintCodec`, schema 2
-   program).
-3. Implement `ProgramValidator` with all structural/parameter/impossible-trigger/
-   loop/cap/toll errors and `ProgramError` localization keys; implement
-   `LegacyBlueprintMigrator` producing deterministic one-stage schema-2 programs
-   covering every v0.1.4 Form/Effect/Modifier/mutation/dial combination, plus
-   `SpellCompiler` skeleton returning immutable `CompiledSpell`/canonical ops
-   (stub runtime plans where needed).
-4. Implement `SpellProgramBuilder` and `SpellProgramInspector` initial APIs.
-   Add `ProgramFixtures` test/fixture helpers as needed.
-5. Add new `ServerConfig` caps/fields/clamps/defaults and update
-   `BalanceDefaultsTest`/`ServerConfigDefaultsTest`/`ServerConfigMergeTest`;
-   update `SpellSignatureTest`/`BlueprintCodecTest` with v1 exact-byte pins and
-   v2 canonical/signature pins.
-6. Add unit tests: `SpellProgramCodecTest`, `ProgramValidatorTest` (negative
-   fixtures), `LegacyMigrationTest` (exhaustive valid schema-1 canonical forms/
-   signatures/error mapping), `SpellCompilerTest` skeleton; extend policy tests
-   for no name/page/signature/RNG/chunk-load branching in program/compiler.
-7. Run `./gradlew test --tests 'dev.voicesorcery.*'` and `git diff --check`.
+### Phase 1 — Table purpose and cast-task lifetime
 
-### Phase 2 — Shared compiled preview/cost/power and persistence/table integration
+This phase is self-contained and can be verified before the spell-model work,
+but it ships as part of v0.2.2.
 
-Files: `balance/{CostModel,PreviewMetrics,SpellPower}.java`,
-`blueprint/BlueprintValidator.java`, `table/TableRequestHandler.java`,
-`progression/{GrimoirePage,PlayerProgress,ProgressCodec,CodexEntry,ProgressionService}.java`,
-`program/compile/{CostPlan,PowerPlan,ProgramPreview}.java` (or nested records),
-`network/{ForgeDraftC2S,ForgePreviewS2C,TableSyncS2C,GrimoireSyncS2C}.java`
-(only if type adaptation is needed without field changes), `program/SpellProgramInspector.java`;
-tests new `ProgramCostPreviewTest`, update `CostModelTest`, `PreviewMetricsTest`,
-`SpellPowerTest`, `BlueprintValidatorTest`, `BlueprintCodecTest`,
-`ProgressCodecTest`, `CastPayloadCodecTest`, `TableLayoutTest` if types changed.
+- Add tab metadata, purpose strip, tooltips, narration, layout height, and
+  localization tests. Verify all seven tabs at wide, narrow, and keyboard-only
+  navigation.
+- Add pending-task accounting to the cast runtime. Make completion and
+  cancellation go through one ownership model. Route Skyfall's later impacts
+  through it and verify each impact uses a fresh hit guard and emits its visual
+  event.
+- Cover delayed, repeated, zone-started, cancelled, dead/logged-out caster, and
+  dimension-change cases. Verify the task limit rejects new work up front and
+  no pending task remains after completion or cancellation.
 
-Steps:
+**Exit:** tabs explain themselves; a Skyfall volley completes all impacts;
+ordinary scheduled effects remain correct; no task outlives its cast.
 
-1. Implement generic compiled cost/power/preview plans: legacy migration yields
-   exact v0.1.4 `CostPlan`/focus/metrics; schema-2 graph cost/preview walks
-   compiled ops with caps/falloff/potency and returns deterministic `ProgramPreview`.
-2. Refactor `BlueprintValidator`/`CostModel`/`PreviewMetrics`/`SpellPower`
-   internals to compile/migrate schema-1 Blueprints through shared engine and
-   keep exact outputs/codes/details; add `SpellDocument`/`CompiledSpell`
-   overloads. Update table/progression/sync call sites to use compiled path
-   without payload field or JSON output changes.
-3. Extend persistence support carefully: `GrimoirePage` document accessors,
-   `ProgressCodec` schema-dispatch decode/encode of existing string fields,
-   schema-1 byte/behavior preservation, schema-2 program roundtrip; simple UI/
-   client sync excludes schema-2 debug pages; no progress schema bump.
-4. Add/update tests for shared compiled preview/cost equivalence across all
-   valid legacy examples, graph cost/preview caps/formulas, progress schema-1
-   byte compatibility, schema-2 program save/load roundtrip, old config merge
-   preservation, and table request preview outputs unchanged.
-5. Run unit tests + `git diff --check`.
+### Phase 2 — Resolved cast plan and legacy adapter
 
-### Phase 3 — Cast instances, deterministic scheduler, runtime primitives, and legacy execution migration
+- Introduce the immutable plan, its value objects, the shared parameter
+  registry, and the single server resolver. Separate `SpellLimits` from balance
+  tuning from the start.
+- Implement `resolveLegacy(...)` and preserve the Phase 0 fixtures. Implement
+  `resolveProgram(...)` for the operation kinds needed by area, projectile,
+  beam, cone, and Skyfall.
+- Route preview and execution geometry/targeting through the plan. Replace
+  runtime calls that derive radius from `Blueprint` tiers with the resolved
+  operation values. Keep candidate selection, line-of-sight, deterministic
+  ordering, and hit guards as shared mechanics fed by the plan.
+- Make `synthesizeBlueprint` non-authoritative for migrated operations. Add a
+  guard/test that migrated paths do not call the legacy area helper to
+  reconstruct a radius.
+- Add plan-to-preview and plan-to-cost extraction so both consume the same
+  values, even while the pricing formula is still the old one in this phase.
 
-Files: new `spell/runtime/{CastInstance,CastInstanceService,ProgramScheduler,
-ScheduledProgramTask,PersistentEmitter,TriggerState,ProgramRuntimeContext,
-CompiledOpExecutor}.java` (and emitter/shape/effect/trigger handlers as needed);
-modify `spell/{CastService,CastSession,SpellExecutor,SpellContext,EffectApplier,
-FlickProjectile,WardManager,EffectScheduler,PendingPulseService,SpellTargeting}.java`,
-`spell/forms/*`, `spell/effects/*`, `spell/modifiers/*`, `spell/status/*` only as
-needed to consume compiled node params/context; tests new
-`CastInstanceRuntimeTest`, `ProgramTimelineTest`, `ProgramTriggerTest`,
-`PersistentEmitterTest`, `ProgramTollTest`, `ProgramLifecycleTest`; update
-existing form/effect/modifier/geometry tests and `CastHitsTest`/policy tests.
+**Exit:** legacy parity fixtures pass; a plan's effective geometry is identical
+wherever it is read; no migrated operation silently derives area from a legacy
+size level.
 
-Steps:
+### Phase 3 — Continuous values and Detonate
 
-1. Add `CastInstanceService`/scheduler/caps/diagnostics and ownership records;
-   wire into `CastService.tick`/`reset`/events (death, logout/leave/disconnect,
-   entity/chunk unload, world unload, server stopping). Replace `EffectScheduler`/
-   `PendingPulseService`/`WardManager` scheduling internals with generic runtime
-   tasks/anchors/triggers while preserving compatibility accessors/behavior.
-2. Implement runtime execution for `INSTANT`/`CHARGE`/`DELAY`/`REPEAT`/`PERSIST`,
-   trigger kinds (including bounded ON_ENTER inside-set, ON_EXPIRY normal-only,
-   EACH_TICK intervals, ON_DAMAGE_TAKEN hook, fire/depth caps), toll checks, and
-   deterministic per-step `CastHits`/candidate ordering/tick budget processing.
-3. Implement emitter handlers for `PROJECTILE`, `BEAM`, `CONE`, `SKYFALL`,
-   `ZONE`, `AURA`, `TELEPORT` and refactor/parameterize existing Form/Effect/
-   geometry logic to consume compiled op parameters/context instead of reading
-   `Blueprint` for spell semantics. Implement legacy migrator lowering/
-   executable plans and route `SpellExecutor`/CastSession through cast instances;
-   remove old direct Form dispatch only after all legacy unit/world equivalence
-   checks pass.
-4. Wire `CostPlan` charging/toll/charge preview and projectile/entity cleanup
-   ownership; keep old simple forge costs/cooldowns/Aether/status/pulse results
-   identical. Ensure no random/chunk-load/block-scan/mob-ID/client-loading code
-   in new runtime paths.
-5. Add pure scheduler/timeline/trigger/toll/lifecycle tests and update existing
-   tests for program-aware context while keeping all v0.1.4 behavior assertions;
-   run unit tests + `git diff --check`.
+- Allow authored numeric values through compilation and resolution without
+  lowering them into tiers. Raise parameter definitions to technical maxima;
+  retain structural validation.
+- Implement the target-cap audit. Make Detonate an explicit resolved burst with
+  its own editable, priced radius and full area eligibility. Remove the
+  detonation eight-target ceiling and other hidden area target ceilings.
+  Preserve direct-hit double-damage protection and line-of-sight semantics.
+- Put Detonate's numeric control in the basic Forge when enabled, and connect
+  it to the existing graph parameter. Show its actual radius in preview copy.
+- Move remaining operation kinds onto the plan and delete the old runtime
+  recomputation paths. Old blueprint types remain only at the legacy input
+  boundary or inside effect-specific behavior that no longer determines
+  geometry.
 
-### Phase 4 — Tooling, world selftests, stress, and compatibility verification
+**Exit:** the 6-block ground-impact case hits nearby mobs as specified; a
+20-block graph spell resolves as 20; no runtime path lowers a requested radius,
+count, or target policy to a legacy tier. Cost may still be preliminary until
+Phase 4, so verification continues into that phase.
 
-Files: `command/DebugCommands.java`, `debug/ProgramFixtures.java`,
-`debug/Phase10SelfTest.java` (new), `scripts/phase10-selftest.py` (new),
-`debug/CastStressTest.java`, `scripts/phase7-stress.py`, updates to
-`debug/Phase{3,4,5,6,8,9}SelfTest.java` and matching scripts only where
-internal API counts change, and new/updated unit tests listed below.
+### Phase 4 — Cost model, preview, and LLM authoring
 
-Steps:
+- Replace the primary aether/cooldown/channel calculation with the shared cost
+  function over the plan. Add the tuning table, convex combination rules,
+  deterministic billing for repeats/triggers, and affordability state.
+- Update preview data and rendering to show concrete effective values, cost
+  channels, breakdown, pending-cost status, and technical-limit notices.
+  Remove the old tier-based cost display. Keep inscribe available for
+  cost-unaffordable spells.
+- Add server-side validation and charge ordering: resolve, validate, check the
+  first charge, commit cost and state atomically, then schedule/execute. A
+  rejected or unaffordable cast must not start scheduled descendants.
+- Update Guided Forge and LLM guidance to use the shared registry and real
+  ranges. Add the nuclear-Ember regression fixture and error handling for
+  above-technical-limit output without automatic downsizing.
+- Tune initial curves against representative spells: small spammable spells,
+  medium area spells, a 20-block high-potency Ember blast, long-duration zones,
+  and multi-impact volleys. Use playtest results to adjust the table, never a
+  new ceiling.
 
-1. Complete builder/inspector/fixture tooling and debug `program` subcommands
-   (`list`, `inspect`, `cast`, `validate`) + `phase10selftest`; ensure fixtures
-   are built/inspected programmatically and non-normative.
-2. Add `Phase10SelfTest` + `scripts/phase10-selftest.py` covering:
-   - legacy migration equivalence: schema-1 canonical JSON/signatures/validation
-     unchanged for representative/all matrix pages; compiled preview/cost/power
-     matches v0.1.4; world casts for Forms×Effects×mutations/modifiers retain
-     damage/control/status/cooldowns/trials (use existing dummies/arena, no
-     chunk loads);
-   - graph validity/canonicalization: builder-constructed synthetic combinations
-     across node categories validate, compile, preview, sign, save/load, and
-     execute; node-ID/order/display/page-metadata changes leave canonical bytes/
-     signature/behaviour unchanged; swapping Effects/params works without
-     identity branches; negative fixtures reject before execution;
-   - runtime timelines/triggers/emitters: Charge/Delay/Repeat/Persist timing
-     order, Zone/Aura/Skyfall/Projectile/Beam/Cone/Teleport execution,
-     EachTick/OnEnter/OnExpiry/OnImpact/OnDamageTaken fires and caps, toll
-     deduction/floor rejection, per-tick work caps, loaded-chunk safety;
-   - lifecycle cleanup on owner death, logout/disconnect, entity/chunk unload,
-     world unload, server stop/reset, normal expiry, and failed/cancelled casts:
-     assert zero leaked cast instances, persistent emitters, triggers, queued
-     tasks, projectiles, statuses, pending pulses; existing Ward/Quake behavior
-     still cleans up;
-   - preview/inspector localization/error codes, no client class loading, no
-     RNG/chunk-load/name-branch policy scans.
-3. Extend `CastStressTest` rotation to include schema-2 graph pages with
-   persistent zones/auras/repeat/triggers plus legacy pages; track/enforce
-   max instances, persistent emitters, active triggers, scheduled tasks,
-   projectiles/entities, statuses, pending work, per-tick work, drain to zero,
-   and bounded tick time (late avg <= early*2 + 3 ms). Update
-   `scripts/phase7-stress.py` expectations/log checks while preserving legacy
-   checks; run 30 s × 8-caster stress gate.
-4. Add/run unit suite covering 3.3/3.5/3.8/3.9 including composition matrix,
-   negative fixtures, persistence/migration, policy scans, and legacy regression;
-   run updated Phase 3–6, 8, 9 selftests and new Phase 10 sequentially; verify
-   old script PASS counts/results remain equivalent or document intentional
-   additive checks; verify dedicated server log has no client entrypoint.
+**Exit:** preview, charged cost, and execution agree; cost rises with area,
+multiplicity, potency, and their combinations; all three channels are visible;
+a size-0/6-block Detonate and a 20-block nuclear spell are valid and correctly
+priced; unaffordable spells remain authorable; LLM proposals show their real
+numbers and price.
 
-### Phase 5 — Verification, docs, release, and rollback checkpoint
+### Phase 5 — Magnitude-driven effects and feedback
 
-- Run full unit/build + dedicated-server selftest matrix and stress.
-- Bump `gradle.properties` to `version=0.1.5`; verify
-  `build/libs/voicesorcery-0.1.5.jar`.
-- Update `README.md` (v0.1.5 architecture: graph model/compiler/runtime,
-  caps/defaults, unchanged simple forge/network, legacy compatibility, new
-  debug/selftest commands, build/test output names), `docs/server-setup.md`
-  (new additive config caps/program defaults/clamps, rollback caveat for
-  debug schema-2 pages, unchanged old config values), `docs/playtest-notes.md`
-  (manual/automated checklist for legacy behavior, debug program inspection/cast,
-  lifecycle/stress evidence), `docs/test-report.md`, `PROGRESS.md` (v0.1.5
-  summary/evidence), and `roadmap.md` status when verification passes.
-- Commit as release checkpoint tagged `v0.1.5` with backup/tag instructions.
+- Extend cosmetic form events with resolved magnitude/extent and ensure
+  Detonate bursts and every Skyfall impact carry their own event.
+- Scale the existing in-house Ember/generic impact treatment to full extent:
+  flash, shockwave reach, embers, smoke, light, sound, and optional shake.
+  Add a meaningful secondary treatment for Detonate. Keep work within the
+  existing vanilla-particle/in-house renderer approach and no new VFX library.
+- Separate spatial extent from particle sampling. Implement client density/
+  quality controls and shake toggle, preserving full visible reach and correct
+  timing at every setting.
+- Keep visual event creation bounded and cosmetic only; test that disabling or
+  reducing effects never changes targets, damage, or cost.
+
+**Exit:** a 20-block Ember impact visibly reaches 20 blocks under every quality
+setting; a 6-block Detonate is distinct and readable; Skyfall shows one impact
+per due tick; effects remain client-safe and non-authoritative.
+
+### Phase 6 — Verification, documentation, and release checkpoint
+
+- Run the full automated and manual matrices below, including dedicated-server
+  and multiplayer checks.
+- Update player documentation: unbounded parameters, how radius/area and
+  combinations are priced, cost channels, affordability vs validation,
+  technical-limit notices, Detonate semantics, and Skyfall/zone behavior.
+- Update server documentation for technical limits and the deprecated old
+  balance caps, including the warning/migration behavior. Document that server
+  administrators can impose lower technical ceilings but that these are
+  reported as limits, not silently inherited balance.
+- Update `README.md`, `PROGRESS.md`, test report, and version metadata at the
+  release step. Archive the new manual evidence with the existing test notes.
+
+**Exit:** all gates pass; release notes describe the intentional behavior
+changes for legacy pages; no known path still prices or executes from hidden
+tier values.
 
 ---
 
 ## 5. Verification and tests
 
-### Unit / build commands
+### Automated gates
 
-```bash
-export JAVA_HOME=~/.local/jdk25   # or path to JDK 25; Loom 1.19 requires it
-./gradlew build test
-./gradlew test --tests 'dev.voicesorcery.*'
-git diff --check
-```
+- **Resolver tests:** the same input and caster state yields identical plans
+  from preview resolution and cast resolution; plans are immutable; scheduled
+  descendants retain their snapshot; rank/gear/shout modifiers are applied once.
+- **Legacy parity:** Phase 0 fixtures resolve to their old effective values,
+  except the explicitly listed fixes. Existing schema-2 documents round-trip
+  and are not rewritten on load.
+- **Detonate:** size 0 with radius 6 hits occupied positions within 6 and misses
+  beyond the defined boundary; a mob two blocks from a ground impact is hit;
+  block impacts and entity impacts both work; walls block where line-of-sight
+  should; the direct target is not double-struck; more than eight nearby mobs
+  are all affected up to the technical safety ceiling.
+- **Continuous values:** radius 20, counts, lifetimes, and other values above
+  old tiers survive from graph to resolved plan to execution. Above-absolute-
+  technical-limit input is rejected with a named limit, not lowered. A lower
+  server technical ceiling yields a visible note and matching effective values.
+- **Skyfall/scheduler:** three impacts land at ticks 0, 10, and 20; each emits
+  an event and applies effects; a zone can start multiple volleys; zone expiry
+  does not cancel a started volley; death, logout, dimension change,
+  cancellation, and server stop cancel everything; no pending tasks or active
+  instances remain; the task limit rejects overflow up front.
+- **Target policy:** no hidden per-effect target cap truncates an area effect.
+  Authored counts are honored. Deterministic nearest/UUID ordering is
+  preserved. Technical overflow is reported and is never a partial silent
+  application.
+- **Cost:** every tested increase in radius, coverage, repeat count, potency,
+  or their combination increases the relevant channels according to the tuning
+  table; combinations cost at least the convex expectation; no integer overflow
+  or negative cost occurs; very large costs are representable. The same plan
+  yields the same total for preview and charge.
+- **Billing:** preview refreshes charge nothing; rejected/affordable-check
+  failures charge nothing and schedule nothing; deterministic casts charge
+  once; repeated/conditional firings charge only when started and never exceed
+  the displayed maximum; insufficient next-firing funds stop that branch with
+  feedback.
+- **Preview/UI:** the preview exposes exact effective values and a cost
+  breakdown; unaffordable casts remain inscribable; stale preview state is
+  distinct; Detonate's actual radius is visible in the basic Forge and graph
+  editor. Localization tests cover all new labels and tab descriptions.
+- **LLM fixtures:** valid nuclear proposal remains large through validation and
+  resolution; above-limit output returns a named error and is not automatically
+  reduced; preview shows model-proposed values and server-calculated cost.
+  Generation failure or timeout never creates a charge or scheduled work.
+- **VFX:** visual events contain resolved extent/magnitude; particle count is
+  within client budget; sampling spans the whole area; disabling visuals or
+  lowering quality changes no gameplay outcome; Skyfall/Detonate events
+  are emitted at their own positions/times.
+- **Existing suites:** all prior program compilation, migration, cost, preview,
+  balance, modifier, network, and self-test suites must pass or be updated only
+  with an intentional documented behavior change.
 
-Required JUnit coverage (at minimum):
+### Manual client and server matrix
 
-- **Program model/codec/signature/persistence:** `SpellProgramCodecTest`
-  (canonical JSON/key order/params sorting, node-ID/order canonicalization,
-  strict malformed/unknown decode, roundtrip, schema versioning),
-  `SpellSignatureTest` (legacy bytes unchanged; v2 domain-separated stable hash;
-  config-independent; cosmetic metadata/node labels excluded),
-  `ProgressCodecTest` (schema-1 saves unchanged; schema-2 debug page save/load
-  roundtrip; fail-closed unknown document), `SpellDocumentCodecTest` if split.
-- **Validation/compiler/migration:** `ProgramValidatorTest` (all structural,
-  trigger-loop/impossible-trigger, interval/duration/cap/incompatible/toll
-  errors and negative fixtures), `SpellCompilerTest` (canonical op lowering,
-  shared compiled form, caps/limits, identity/order invariance),
-  `LegacyMigrationTest` (every valid v0.1.4 Form/Effect/Modifier/mutation/dial
-  canonical blueprint migrates deterministically; old canonical JSON/signatures/
-  errors/preview/cost/power pinned), `ProgramCompositionMatrixTest` (valid
-  programmatic combinations across emitters×effects×shapes×timing×triggers×
-  costs, effect/parameter swaps, synthetic non-reference graphs, node-ID/name
-  invariance).
-- **Preview/cost/power:** new `ProgramCostPreviewTest`; existing `CostModelTest`,
-  `PreviewMetricsTest`, `SpellPowerTest`, `SpellPowerPropagationTest`,
-  `BalanceDefaultsTest`, `BalanceBudgetTest`, `BlueprintValidatorTest`,
-  `ServerConfigDefaultsTest`, `ServerConfigMergeTest` green with legacy outputs
-  unchanged and new caps/formulas covered.
-- **Runtime:** `CastInstanceRuntimeTest`, `ProgramTimelineTest`,
-  `ProgramTriggerTest`, `PersistentEmitterTest`, `ProgramTollTest`,
-  `ProgramLifecycleTest`; existing `CastHitsTest`, `BeamGeometryTest`,
-  `ConeGeometryTest`, `QuakeEffectTest`, `QuakePulseTest`, `ChainModifierTest`,
-  `PierceModifierTest`, `DetonateModifierTest`, `ModifierRulesTest`,
-  `EffectScalingTest`, `Rime/Rend/ShockEffectTest`, `DamageServiceTest`,
-  `StatusMathTest`/`StatusPolicyTest`, `CastTuningTest`, `SpellSignatureTest`,
-  and no-client-load/no-RNG/no-chunk-load/no-name-branch policy scans.
-- **Protocol/UI:** `CastPayloadCodecTest` (unchanged payloads/roundtrip),
-  `TableLayoutTest` (simple 15-Word Forge unchanged), `BlueprintCodecTest`
-  (schema-1 exact bytes), `TrialSelectionTest`/`WordRegistryTest`/
-  `MutationRegistryTest`/`SpokenNamesTest`/`DamageTypeResourceTest` unchanged.
+Run with a real client and dedicated server, not only unit tests:
 
-### Dedicated-server world self-tests and stress
+1. **Detonate from the original report:** create or load a size-0 Ember spell,
+   enable Detonate at 6 blocks, shoot the ground two blocks from a mob, and
+   verify the hit and the preview copy. Also test direct impact, wall cover,
+   and ten nearby mobs.
+2. **Skyfall standalone and in a zone:** count 3+ with visible spacing; confirm
+   all impacts, visuals, sounds, and hits. Cancel mid-volley, die mid-volley,
+   and leave the dimension mid-volley; confirm nothing lands afterward.
+3. **Nuclear Ember:** ask the LLM for a nuclear-sized Ember spell; confirm the
+   proposal shows a real large radius (test at least 20), channel, cooldown, and
+   aether cost; edit radius down and up and watch values/cost update; cast in an
+   open area and at a wall. Confirm the effect reaches the shown radius and the
+   charge matches the preview at cast state.
+4. **Cost behavior:** compare a small Ember, a 20-block Ember, a repeated small
+   zone, and a multi-impact Skyfall. Confirm each costs more for the dimension
+   increased, that a high-cost spell remains inscribable, and that an
+   unaffordable cast fails cleanly without cooldown or task leakage.
+5. **Technical limit:** set a lower technical radius ceiling on a test server.
+   Confirm preview reports requested and effective values, casting matches the
+   effective value, and raising the ceiling back restores the full spell.
+   Confirm old config keys do not silently reinstate the 8-block cap.
+6. **Presentation:** verify a large blast at maximum and minimum particle
+   settings still visibly spans its radius, shake can be disabled, sound has
+   subtitles, and Detonate/Skyfall each have distinct, correctly timed
+   feedback.
+7. **Tabs:** view every tab at the narrowest supported window and largest GUI
+   scale; confirm the purpose strip never overlaps content, updates on tab
+   change, and is available via hover and keyboard narration.
+8. **Multiplayer:** player A casts a large spell; player B sees matching
+   visuals and takes the effects. The server, not either client, enforces cost,
+   limits, and targets. A client with a stale preview cannot cast at the stale
+   price.
 
-```bash
-# Use backups of ignored run/config/voicesorcery/server.json and
-# run/server.properties; scripts enable RCON/debug temporarily and restore.
-./gradlew runServer   # or let scripts launch it
-python3 scripts/phase3-selftest.py
-python3 scripts/phase4-selftest.py
-python3 scripts/phase5-selftest.py
-python3 scripts/phase6-selftest.py
-python3 scripts/phase8-selftest.py
-python3 scripts/phase9-selftest.py
-python3 scripts/phase10-selftest.py   # new v0.1.5 graph/legacy/lifecycle selftest
-python3 scripts/phase7-stress.py 30 8  # updated persistent graph+legacy stress
-```
+### Performance checks
 
-Exit criteria: all unit tests pass; existing Phase 3–6/8/9 selftests pass with
-their legacy checks intact (updated only where tooling/API requires); new Phase
-10 passes all checks (legacy equivalence, graph validation/compilation/preview/
-sign/save/load/execution, timeline/triggers/toll, cleanup on death/logout/
-disconnect/unload/world unload/server stop, no chunk load/client class/policy
-violations); 30 s multi-caster stress with persistent emitters/zones stays
-within entity/cap/tick budgets and leaks zero instances/anchors/triggers/tasks/
-projectiles/statuses/pulses; simple Forge/table preview/signature/cast outputs
-and network payloads unchanged; jar builds as `build/libs/voicesorcery-0.1.5.jar`.
+- Measure server tick time for a 20-block area operation with many entities,
+  a three-impact Skyfall, and overlapping zone volleys. Entity filtering and
+  deterministic ordering stay bounded by technical limits.
+- Confirm large visuals are client-side sampled within budget and do not
+  generate per-particle server traffic.
+- Run repeated cast/cancel cycles and assert scheduled task and instance counts
+  return to baseline.
 
 ---
 
-## 6. Risks, mitigations, rollback, and checks
+## 6. Risks, mitigations, and checks
 
-### Risks and mitigations
-
-- **Legacy behavior regressions while migrating Blueprint to graphs:** pin exact
-  v0.1.4 canonical JSON/signature/error/cost/preview/metrics and world outcomes
-  in `LegacyMigrationTest`/`Phase10SelfTest` before removing direct dispatch;
-  refactor Form/Effect/geometry code into parameterized handlers rather than
-  rewriting formulas; keep all existing unit/selftest assertions green; run
-  legacy pages through the new cast-instance scheduler.
-- **Validator/runtime identity branching or special-cased fixtures:** keep
-  decision logic on typed node kinds/params/capability metadata and Word IDs only
-  for Effect lookup/mutations; scan production packages for display names,
-  page IDs, signatures, fixture names, and hard-coded mob IDs; test renamed/re-
-  ID'd/reordered graphs and swapped Effects produce identical canonical bytes/
-  signatures/behaviour; no hidden named-spell shortcuts.
-- **Unbounded graphs/timelines/triggers/tasks or scheduler lag:** validate node/
-  edge/op counts, duration/interval/delay/charge/repeat/toll/trigger limits before
-  scheduling; per-caster/server instance, anchor, trigger, queue, per-tick work,
-  fire/depth caps; deterministic priority order with stable sequence; queue-full
-  fails closed; stress asserts bounded tick time and zero leaks; no chunk loads
-  or block scans in runtime.
-- **Trigger loops/recursion after dynamic graph construction:** static
-  `TRIGGER_LOOP_DETECTED`/impossible-trigger validation plus runtime fire/depth
-  caps and non-reentrant event propagation; negative fixtures plus world tests
-  exercise `ON_ENTER`/`EACH_TICK`/`ON_EXPIRY`/`ON_IMPACT`/`ON_DAMAGE_TAKEN`
-  combinations; actions cannot mutate graph or schedule unvalidated code.
-- **Lifecycle leaks of anchors/triggers/tasks/tolls/entities:** central
-  `CastInstanceService` ownership and cleanup hooks for death/logout/disconnect/
-  entity/chunk/world unload/server stop/reset; diagnostics counters asserted to
-  zero after drain; normal expiry fires ON_EXPIRY while cleanup cancellation does
-  not; existing projectile/status/pulse cleanup preserved and included in stress.
-- **Cost/preview drift between schema-1 and schema-2 paths:** single compiler ->
-  `CostPlan`/`PowerPlan`/compiled ops consumed by preview, tooling, and runtime;
-  legacy migration reproduces exact values with golden tests; graph cost/toll/
-  charge preview shown by inspector and rechecked at runtime (health floor);
-  no simple-protocol field growth.
-- **Persistence/rollback mismatch for debug graph pages:** keep schema-1
-  Blueprints/save bytes/signatures unchanged and progress schema `1`; store
-  schema-2 documents only as debug/test pages not exposed in simple UI/network;
-  test schema-2 save/load and fail-closed unknown documents; document rollback
-  caveat to delete debug graph pages before downgrading to v0.1.4; config stays
-  schema `1` with additive ignored fields; no persistent runtime state.
-- **Client/server contract changes sneaking into UI/protocol work:** do not add
-  Forge/Grimoire/Table/Cast payload fields or change simple forge request forms;
-  keep `CastPayloadCodecTest`/`TableLayoutTest`; verify no client entrypoint in
-  dedicated server log; graph authoring remains server/debug-only.
-
-### Rollback
-
-- Keep each phase in a small commit; tag release checkpoint `v0.1.5`.
-- No config schema bump (schema stays `1`, additive fields ignored by older
-  Gson), no `PlayerProgress` schema bump, no network payload changes, and no
-  persistent cast/anchor/trigger/toll state. Rollback is a code/docs/config
-  revert: restore `build/libs/voicesorcery-0.1.4.jar` and revert commits,
-  keeping backups of `run/config/voicesorcery/server.json` and world saves.
-- Existing v0.1.4 schema-1 pages, signatures, codex entries, configs, and casts
-  remain valid/castable on v0.1.5 and on rollback. Schema-2 debug graph pages
-  (created only by v0.1.5 debug/test tooling) are unknown to v0.1.4; delete them
-  before downgrading rather than expecting them to cast. Runtime state is in
-  memory only and disappears on restart/reset; no spell runtime modifies chunk/
-  block/world data. Extra new fields in `server.json` are ignored by v0.1.4
-  Gson and existing operator values stay intact; regenerate config to receive
-  v0.1.5 defaults if desired.
+| Risk | Mitigation |
+| --- | --- |
+| **Migration changes old spells unexpectedly** | Legacy adapter plus golden fixtures; intentional changes enumerated in tests and release notes; graph pages use authored values while legacy pages preserve old effective values until edited. |
+| **Preview and cast diverge again through a second calculation path** | One resolver and plan; preview/cast parity tests; remove legacy geometry recomputation as an authority; server sends preview results rather than letting the client price. |
+| **Large spells make small spells obsolete** | Price combinations convexly and spread cost over aether/channel/cooldown; include small, medium, and large archetypes in tuning tests. Do not solve it with caps. |
+| **Costs make large spells uncastable in practice** | Treat affordability separately from validity; tune the 20-block nuclear case as a real castable event; allow capacity growth; use cooldown and channel so aether alone is not always the blocker. |
+| **Cost exploits through combined dials or repeats** | Price the resolved plan including repeats, count, and interactions; property tests for monotonicity, overflow, and combination pricing; server-authoritative billing. |
+| **Entity or particle spikes from large areas** | Separate technical ceilings from balance; spread visual sampling across full extent; benchmark candidate scans; report technical overflow rather than partially applying silently. |
+| **Scheduled work leaks or cancels too aggressively** | One owner and cancellation path; pending-task accounting; tests for completion, zone expiry, death, logout, dimension change, and stop; task limits enforced at admission. |
+| **LLM output still produces weak or invalid spells** | Shared parameter registry and ranges; no automatic clamping; resolve and validate server-side; show numbers, cost, and named errors; regression fixture for the nuclear proposal. |
+| **UI clutter from continuous controls and cost detail** | Basic Forge exposes only relevant controls with a compact cost line and expandable breakdown; the graph editor remains the full-precision surface; responsive tests cover narrow layouts. |
+| **VFX work hides gameplay changes** | Magnitude is derived from the plan and is read-only to presentation; tests confirm visual toggles/quality never alter targets, damage, or charge. |
+| **Old server config silently keeps old ceilings** | Do not migrate deprecated balance caps into technical-limit defaults; new keys have high safety defaults; log a clear notice when old keys are found. |
 
 ### Checks to confirm during implementation
 
-- Confirm exact Fabric API 1.21.11 lifecycle symbols for world unload/chunk
-  unload/player disconnect (`ServerWorldEvents.UNLOAD`, `ServerEntityEvents`,
-  `ServerChunkEvents`, `ServerPlayerEvents.LEAVE`, `ServerPlayConnectionEvents`)
-  and restore server config/properties after every selftest script.
-- Confirm `CastPayloadCodecTest`/Phase5 preview checks/`TableRequestHandler`
-  constructor and string outputs remain unchanged while switching to compiled
-  representation; no schema-1 JSON bytes/signatures drift in `BlueprintCodecTest`,
-  `SpellSignatureTest`, `ProgressCodecTest`, or Phase 9 old-page checks.
-- Confirm every legacy Form/Effect/Modifier/mutation/dial/error/cap case migrates
-  and behaves identically before deleting old direct dispatch; keep a temporary
-  phase commit checkpoint to revert if runtime rewriting exposes gaps.
-- Confirm new config fields/caps merge/clamp safely with old config JSON and
-  existing custom overrides in `ServerConfigMergeTest`; confirm no client class
-  loading on dedicated server, no RNG/chunk loads/name branches, and stress
-  cleanup counters reach zero on every lifecycle path.
+- No migrated execution path calls `EffectApplier.areaRadius(Blueprint, ...)`,
+  a legacy size-tier lookup, or a per-effect target cap to decide gameplay.
+- A search for `maxAreaRadius`, detonation target caps, and related fields finds
+  only deprecated config handling and technical-limit tests, not balance
+  policy.
+- `detonateRadius` has one meaning from the UI/graph through the plan to the
+  burst; it is never reduced to a boolean.
+- Skyfall has no special lifetime exception; it uses the scheduler contract
+  shared by delayed and repeated effects.
+- No new numeric slider or validation metadata duplicates the parameter
+  registry.
+- Every target-selection path can point to the rule that prevents double
+  application, and to the separate technical ceiling that bounds scans.
+- Costs shown before inscribing and before casting both come from the server
+  resolver; the client never invents a price.
+- Visual quality settings change only cosmetic sampling and effects, never the
+  plan or its execution.

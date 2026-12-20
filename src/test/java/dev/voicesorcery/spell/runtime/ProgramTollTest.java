@@ -30,7 +30,7 @@ class ProgramTollTest {
 		CostPlan plan = compiled.costPlan();
 		// BEAM3 + EMBER2 + toll surcharge ceil(3/2)=2 = 7 weight
 		assertEquals(7, plan.weight());
-		assertEquals(7 * 5 + 3, plan.aetherCost());
+		assertEquals(44, plan.aetherCost());
 		assertEquals(3.0, plan.healthToll());
 		assertTrue(plan.hasHealthToll());
 	}

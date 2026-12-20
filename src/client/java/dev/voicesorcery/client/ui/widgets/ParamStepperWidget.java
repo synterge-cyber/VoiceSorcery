@@ -18,18 +18,30 @@ public final class ParamStepperWidget extends AbstractWidget {
 	private final double min;
 	private final double max;
 	private final double step;
+	private final @org.jetbrains.annotations.Nullable Component unit;
 	private final Consumer<Double> onChange;
 	private double value;
 
 	public ParamStepperWidget(int x, int y, int width, int height, Component title,
 			boolean integer, double min, double max, double initial, Consumer<Double> onChange) {
+		this(x, y, width, height, title, integer, min, max, initial,
+				integer ? 1.0 : defaultStep(min, max), null, onChange);
+	}
+
+	/** Guided recipe stepper with explicit step and optional localized unit suffix. */
+	public ParamStepperWidget(int x, int y, int width, int height, Component title,
+			boolean integer, double min, double max, double initial, double requestedStep,
+			@org.jetbrains.annotations.Nullable Component unit, Consumer<Double> onChange) {
 		super(x, y, width, height, title);
 		this.title = title == null ? Component.empty() : title;
 		this.integer = integer;
 		this.min = min;
 		this.max = max;
 		this.onChange = onChange;
-		this.step = integer ? 1.0 : defaultStep(min, max);
+		double safeStep = requestedStep > 0.0 && Double.isFinite(requestedStep)
+				? requestedStep : (integer ? 1.0 : defaultStep(min, max));
+		this.step = integer ? Math.max(1.0, Math.rint(safeStep)) : safeStep;
+		this.unit = unit;
 		this.value = clamp(initial);
 		updateMessage();
 	}
@@ -64,7 +76,8 @@ public final class ParamStepperWidget extends AbstractWidget {
 	private void updateMessage() {
 		String formatted = integer ? String.valueOf((int) Math.rint(value))
 				: String.format(Locale.ROOT, "%.2f", value);
-		setMessage(Component.literal(title.getString() + ": " + formatted));
+		String suffix = unit == null || unit.getString().isBlank() ? "" : " " + unit.getString();
+		setMessage(Component.literal(title.getString() + ": " + formatted + suffix));
 	}
 
 	private void nudge(int direction) {

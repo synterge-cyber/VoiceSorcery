@@ -12,6 +12,11 @@ import dev.voicesorcery.program.compile.CompileContext;
 import dev.voicesorcery.program.compile.CostPlan;
 import dev.voicesorcery.program.compile.SpellCompiler;
 import dev.voicesorcery.progression.MutationRegistry;
+import dev.voicesorcery.spell.EffectApplier;
+import dev.voicesorcery.spell.plan.EffectiveValueNote;
+import dev.voicesorcery.spell.plan.PlanResolver;
+import dev.voicesorcery.spell.plan.ResolvedCastPlan;
+import dev.voicesorcery.spell.plan.ResolvedOperation;
 import dev.voicesorcery.word.EffectWord;
 import dev.voicesorcery.word.FormWord;
 import dev.voicesorcery.word.ModifierWord;
@@ -53,12 +58,22 @@ public final class CostModel {
 
 	/** Preview from the shared compiled representation. */
 	public Preview preview(CompiledSpell compiled) {
+		return preview(compiled, new ServerConfig());
+	}
+
+	/** Preview from the shared compiled representation with resolved-plan values. */
+	public Preview preview(CompiledSpell compiled, ServerConfig config) {
 		Objects.requireNonNull(compiled, "compiled");
 		CostPlan plan = compiled.costPlan();
 		Blueprint blueprint = compiled.legacyBlueprint();
-		String summary = blueprint == null
-				? graphSummary(compiled, plan)
-				: summarize(blueprint, plan.weight(), blueprint.isCantrip());
+		String summary;
+		if (blueprint == null) {
+			ResolvedCastPlan resolved = PlanResolver.resolveProgram(compiled,
+					config == null ? new ServerConfig() : config);
+			summary = graphSummary(compiled, plan, resolved);
+		} else {
+			summary = summarize(blueprint, plan.weight(), blueprint.isCantrip());
+		}
 		return new Preview(plan.weight(), plan.aetherCost(), plan.channelTicks(), plan.cooldownTicks(), summary);
 	}
 
@@ -69,9 +84,34 @@ public final class CostModel {
 		return preview(compiled);
 	}
 
-	private static String graphSummary(CompiledSpell compiled, CostPlan plan) {
-		return "Graph spell: weight " + plan.weight() + ", " + compiled.opCount()
-				+ " compiled ops" + (plan.hasHealthToll() ? ", health toll " + plan.healthToll() : "") + ".";
+	private static String graphSummary(CompiledSpell compiled, CostPlan plan, ResolvedCastPlan resolved) {
+		StringBuilder summary = new StringBuilder("Graph spell: weight ").append(plan.weight())
+				.append(", ").append(compiled.opCount()).append(" compiled ops");
+		if (resolved != null && !resolved.operations().isEmpty()) {
+			summary.append("; resolved values: ");
+			boolean first = true;
+			for (ResolvedOperation operation : resolved.operations()) {
+				if (!first) {
+					summary.append(" | ");
+				}
+				first = false;
+				summary.append(operation.describeValues());
+			}
+			for (EffectiveValueNote note : resolved.notes()) {
+				summary.append("; technical limit ").append(note.describe());
+			}
+		}
+		if (plan.hasHealthToll()) {
+			summary.append("; health toll ").append(plan.healthToll());
+		}
+		summary.append("; cast cost: aether ").append(plan.aetherCost())
+				.append(", channel ").append(plan.channelTicks())
+				.append(" ticks, cooldown ").append(plan.cooldownTicks()).append(" ticks");
+		summary.append("; maximum if all firings occur: aether ").append(plan.aetherCost());
+		summary.append("; breakdown: base weight ").append(plan.weight())
+				.append(", area, reach, repeats/count, potency and mutation contributions");
+		summary.append('.');
+		return summary.toString();
 	}
 
 	/**
@@ -134,7 +174,9 @@ public final class CostModel {
 			} else if (modifierId.equals(WordRegistry.PIERCE)) {
 				summary.append(" Pierce: passes through additional targets with falloff.");
 			} else if (modifierId.equals(WordRegistry.DETONATE)) {
-				summary.append(" Detonate: adds an impact area burst within the radius cap.");
+				double burst = EffectApplier.areaRadius(blueprint, new ServerConfig());
+				summary.append(" Detonate: adds an impact area burst; Impact burst: ")
+						.append(formatNumber(burst)).append(" blocks.");
 			} else {
 				summary.append(' ').append(capitalize(displayName(modifier.id()))).append('.');
 			}
@@ -295,6 +337,13 @@ public final class CostModel {
 			return "Crush deals impact damage when Vortex displaces a target far enough";
 		}
 		return capitalize(displayName(mutationId));
+	}
+
+	private static String formatNumber(double value) {
+		if (Double.isFinite(value) && value == Math.rint(value)) {
+			return String.valueOf((long) value);
+		}
+		return java.math.BigDecimal.valueOf(value).stripTrailingZeros().toPlainString();
 	}
 
 	static String displayName(Identifier id) {

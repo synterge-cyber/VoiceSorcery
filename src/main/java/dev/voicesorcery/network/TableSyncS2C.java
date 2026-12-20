@@ -114,7 +114,9 @@ public record TableSyncS2C(
 			boolean budgetWithin,
 			String requiredTier,
 			String shareCode,
-			boolean codexAvailable
+			boolean codexAvailable,
+			List<String> formTags,
+			List<String> effectTags
 	) {
 		public PageView {
 			displayName = displayName == null ? "" : displayName;
@@ -142,6 +144,29 @@ public record TableSyncS2C(
 			powerLimit = Math.max(0, powerLimit);
 			requiredTier = requiredTier == null ? "" : requiredTier;
 			shareCode = shareCode == null ? "" : shareCode;
+			formTags = normalizeTags(formTags);
+			effectTags = normalizeTags(effectTags);
+		}
+
+		/** Backwards-compatible constructor for fixtures predating structured tags. */
+		public PageView(UUID id, String displayName, Blueprint blueprint, Blueprint effectiveBlueprint,
+				int rank, List<String> trials, List<String> completedTrials, String mutation,
+				String forgeBiome, long createdAt, boolean attuned, boolean activeAttuned,
+				int attunedIndex, int weight, int castAetherCost, int channelTicks, int cooldownTicks,
+				String effectSummary, boolean trialsComplete, List<MutationOptionView> mutationOptions,
+				int voiceChannelTicks, int voiceCooldownTicks, boolean shoutAvailable, String shoutReason,
+				int shoutAetherCost, int shoutCooldownTicks, int shoutChannelTicks, double shoutAreaBlocks,
+				double shoutExpectedDamage, boolean graph, String documentJson, String effectiveDocumentJson,
+				int rulesVersion, int complexityUsed, int complexityLimit, int powerUsed, int powerLimit,
+				boolean budgetWithin, String requiredTier, String shareCode, boolean codexAvailable) {
+			this(id, displayName, blueprint, effectiveBlueprint, rank, trials, completedTrials, mutation,
+					forgeBiome, createdAt, attuned, activeAttuned, attunedIndex, weight, castAetherCost,
+					channelTicks, cooldownTicks, effectSummary, trialsComplete, mutationOptions,
+					voiceChannelTicks, voiceCooldownTicks, shoutAvailable, shoutReason, shoutAetherCost,
+					shoutCooldownTicks, shoutChannelTicks, shoutAreaBlocks, shoutExpectedDamage,
+					graph, documentJson, effectiveDocumentJson, rulesVersion, complexityUsed, complexityLimit,
+					powerUsed, powerLimit, budgetWithin, requiredTier, shareCode, codexAvailable,
+					List.of(), List.of());
 		}
 
 		public PageView(UUID id, String displayName, Blueprint blueprint, Blueprint effectiveBlueprint,
@@ -154,7 +179,7 @@ public record TableSyncS2C(
 					forgeBiome, createdAt, attuned, activeAttuned, attunedIndex, weight, castAetherCost,
 					channelTicks, cooldownTicks, effectSummary, trialsComplete, mutationOptions,
 					voiceChannelTicks, voiceCooldownTicks, false, "", 0, 0, 0, 0.0, 0.0,
-					false, "", "", 0, 0, 0, 0, 0, true, "", "", true);
+					false, "", "", 0, 0, 0, 0, 0, true, "", "", true, List.of(), List.of());
 		}
 
 		public PageView(UUID id, String displayName, Blueprint blueprint, Blueprint effectiveBlueprint,
@@ -170,7 +195,7 @@ public record TableSyncS2C(
 					channelTicks, cooldownTicks, effectSummary, trialsComplete, mutationOptions,
 					voiceChannelTicks, voiceCooldownTicks, shoutAvailable, shoutReason, shoutAetherCost,
 					shoutCooldownTicks, shoutChannelTicks, shoutAreaBlocks, shoutExpectedDamage,
-					false, "", "", 0, 0, 0, 0, 0, true, "", "", true);
+					false, "", "", 0, 0, 0, 0, 0, true, "", "", true, List.of(), List.of());
 		}
 	}
 
@@ -191,7 +216,9 @@ public record TableSyncS2C(
 			boolean graph,
 			String documentJson,
 			int rulesVersion,
-			String shareCode
+			String shareCode,
+			List<String> formTags,
+			List<String> effectTags
 	) {
 		public CodexView {
 			signature = signature == null ? "" : signature;
@@ -200,6 +227,18 @@ public record TableSyncS2C(
 			documentJson = documentJson == null ? "" : documentJson;
 			rulesVersion = Math.max(0, rulesVersion);
 			shareCode = shareCode == null ? "" : shareCode;
+			formTags = normalizeTags(formTags);
+			effectTags = normalizeTags(effectTags);
+		}
+
+		/** Backwards-compatible constructor for fixtures predating structured tags. */
+		public CodexView(String signature, Blueprint blueprint, long firstForgedAt, int inscriptionCount,
+				int pageCount, boolean canReinscribe, String reinscribeError, boolean forgetAllowed,
+				int weight, int castAetherCost, int channelTicks, int cooldownTicks, String effectSummary,
+				boolean graph, String documentJson, int rulesVersion, String shareCode) {
+			this(signature, blueprint, firstForgedAt, inscriptionCount, pageCount, canReinscribe,
+					reinscribeError, forgetAllowed, weight, castAetherCost, channelTicks, cooldownTicks,
+					effectSummary, graph, documentJson, rulesVersion, shareCode, List.of(), List.of());
 		}
 
 		public CodexView(String signature, Blueprint blueprint, long firstForgedAt, int inscriptionCount,
@@ -207,7 +246,7 @@ public record TableSyncS2C(
 				int weight, int castAetherCost, int channelTicks, int cooldownTicks, String effectSummary) {
 			this(signature, blueprint, firstForgedAt, inscriptionCount, pageCount, canReinscribe,
 					reinscribeError, forgetAllowed, weight, castAetherCost, channelTicks, cooldownTicks,
-					effectSummary, false, "", 1, "");
+					effectSummary, false, "", 1, "", List.of(), List.of());
 		}
 	}
 
@@ -254,6 +293,9 @@ public record TableSyncS2C(
 			this(alreadyAdept, hasRankOne, materials, canUpgrade, false, false, List.of(), false);
 		}
 	}
+
+	/** Upper bound for structured form/effect tag lists on a synced view. */
+	public static final int MAX_TAGS = 32;
 
 	public static final Type<TableSyncS2C> TYPE = new Type<>(VoiceSorcery.id("table_sync"));
 	public static final StreamCodec<RegistryFriendlyByteBuf, TableSyncS2C> STREAM_CODEC = CustomPacketPayload.codec(
@@ -310,6 +352,8 @@ public record TableSyncS2C(
 			buffer.writeUtf(entry.documentJson(), 32768);
 			buffer.writeVarInt(entry.rulesVersion());
 			buffer.writeUtf(entry.shareCode(), 44000);
+			writeStrings(buffer, entry.formTags());
+			writeStrings(buffer, entry.effectTags());
 		}
 		buffer.writeVarInt(research.size());
 		for (ResearchView recipe : research) {
@@ -375,7 +419,9 @@ public record TableSyncS2C(
 					buffer.readBoolean(),
 					buffer.readUtf(32768),
 					buffer.readVarInt(),
-					buffer.readUtf(44000)
+					buffer.readUtf(44000),
+					readTags(buffer),
+					readTags(buffer)
 			));
 		}
 		int researchCount = buffer.readVarInt();
@@ -496,6 +542,8 @@ public record TableSyncS2C(
 		buffer.writeUtf(page.requiredTier(), 64);
 		buffer.writeUtf(page.shareCode(), 44000);
 		buffer.writeBoolean(page.codexAvailable());
+		writeStrings(buffer, page.formTags());
+		writeStrings(buffer, page.effectTags());
 	}
 
 	private static PageView readPage(RegistryFriendlyByteBuf buffer) {
@@ -552,12 +600,15 @@ public record TableSyncS2C(
 		String requiredTier = buffer.readUtf(64);
 		String shareCode = buffer.readUtf(44000);
 		boolean codexAvailable = buffer.readBoolean();
+		List<String> formTags = readTags(buffer);
+		List<String> effectTags = readTags(buffer);
 		return new PageView(id, displayName, blueprint, effective, rank, trials, completed, mutation, biome,
 				createdAt, attuned, active, attunedIndex, weight, aetherCost, channel, cooldown, summary,
 				trialsComplete, options, voiceChannel, voiceCooldown,
 				shoutAvailable, shoutReason, shoutAether, shoutCooldown, shoutChannel, shoutArea, shoutDamage,
 				graph, documentJson, effectiveDocumentJson, rulesVersion, complexityUsed, complexityLimit,
-				powerUsed, powerLimit, budgetWithin, requiredTier, shareCode, codexAvailable);
+				powerUsed, powerLimit, budgetWithin, requiredTier, shareCode, codexAvailable,
+				formTags, effectTags);
 	}
 
 	private static void writeMaterials(RegistryFriendlyByteBuf buffer, List<MaterialView> materials) {
@@ -576,6 +627,32 @@ public record TableSyncS2C(
 			materials.add(new MaterialView(buffer.readUtf(128), buffer.readVarInt(), buffer.readVarInt()));
 		}
 		return materials;
+	}
+
+	private static List<String> normalizeTags(List<String> values) {
+		if (values == null || values.isEmpty()) {
+			return List.of();
+		}
+		return values.stream()
+				.filter(value -> value != null && !value.isBlank())
+				.map(String::trim)
+				.map(value -> value.length() > 128 ? value.substring(0, 128) : value)
+				.distinct()
+				.sorted()
+				.limit(MAX_TAGS)
+				.toList();
+	}
+
+	private static List<String> readTags(RegistryFriendlyByteBuf buffer) {
+		int count = buffer.readVarInt();
+		if (count < 0 || count > MAX_TAGS) {
+			throw new IllegalArgumentException("Invalid table tag count: " + count);
+		}
+		List<String> values = new ArrayList<>(count);
+		for (int i = 0; i < count; i++) {
+			values.add(buffer.readUtf(128));
+		}
+		return values;
 	}
 
 	private static void writeStrings(RegistryFriendlyByteBuf buffer, List<String> values) {

@@ -12,7 +12,7 @@ import java.util.UUID;
  * a target. Excess entries beyond the hard cap fail closed (returns false).
  */
 public final class CastHits {
-	public static final int HARD_CAP = 64;
+	public static final int HARD_CAP = 4096;
 
 	private final Set<UUID> tracked = new LinkedHashSet<>();
 

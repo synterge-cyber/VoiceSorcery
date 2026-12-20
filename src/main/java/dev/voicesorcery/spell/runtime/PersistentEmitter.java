@@ -9,6 +9,7 @@ import java.util.UUID;
 
 import dev.voicesorcery.program.compile.CompiledOp;
 import dev.voicesorcery.program.model.EmitterKind;
+import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
@@ -31,6 +32,9 @@ public final class PersistentEmitter {
 	private final long armedUntilTick;
 	private long nextPulseTick;
 	private boolean active = true;
+	private @Nullable Identifier visualEffect;
+	private @Nullable Identifier visualMutation;
+	private double visualRadius;
 
 	public PersistentEmitter(
 			long anchorId,
@@ -184,5 +188,24 @@ public final class PersistentEmitter {
 			}
 		}
 		return count;
+	}
+
+	/** Client-display metadata cached at anchor creation; never gameplay authority. */
+	public void setVisualProfile(@Nullable Identifier effect, @Nullable Identifier mutation, double radius) {
+		this.visualEffect = effect;
+		this.visualMutation = mutation;
+		this.visualRadius = Double.isFinite(radius) && radius > 0.0 ? radius : 0.0;
+	}
+
+	public @Nullable Identifier visualEffect() {
+		return visualEffect;
+	}
+
+	public @Nullable Identifier visualMutation() {
+		return visualMutation;
+	}
+
+	public double visualRadius() {
+		return visualRadius;
 	}
 }

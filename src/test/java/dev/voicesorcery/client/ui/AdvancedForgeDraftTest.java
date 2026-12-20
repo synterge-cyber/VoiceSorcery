@@ -70,7 +70,7 @@ class AdvancedForgeDraftTest {
 				.map(ProgramNode::id).findFirst().orElseThrow();
 		assertTrue(draft.setParam(effectId, "potency", 99.0));
 		var effect = (dev.voicesorcery.program.model.EffectNode) draft.node(effectId);
-		assertEquals(4.0, effect.potency(), 1.0E-9, "client editor clamps to ParamSpec max");
+		assertEquals(16.0, effect.potency(), 1.0E-9, "client editor clamps to ParamSpec technical max");
 		assertFalse(draft.setParam(effectId, "potency", Double.NaN));
 		assertFalse(draft.setParam(effectId, "unknown", 1.0));
 

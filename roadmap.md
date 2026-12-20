@@ -1,4 +1,4 @@
-# VoiceSorcery Roadmap — v0.1.3 to v0.2.0
+# VoiceSorcery Roadmap — v0.1.3 to v0.2.1
 
 Status: **living roadmap**. Last updated 2026-12-20.
 
@@ -39,6 +39,7 @@ These apply to every milestone unless an explicit decision changes them:
 | **v0.1.4** | Complete (2026-12-19) | Delivery and modifiers | Beam, Cone, Quake, Chain, Pierce, Detonate, and generalized Split create distinct spell shapes |
 | **v0.1.5** | Complete (2026-12-19) | Composable core | Versioned schema-2 graph/codec/validator/compiler/legacy migration and bounded cast-instance timeline/trigger/toll runtime are implemented without changing existing pages, UI, or network payloads |
 | **v0.2.0** | Complete (2026-12-20) | Spellcraft | Zone/Aura/Sigil/Skyfall, Charge/Repeat/Persist/Trigger/Toll/Seek, explicit Shout cast mode, Vortex/Collapse/Crush, Master's Wand tier, proficiency budgets, Advanced Forge, reference composition fixtures, share codes; optional experimental LLM authoring deferred to v0.2.1 |
+| **v0.2.1** | Complete (2026-12-20) | Polish, Guided Forge, Hosted-Local LLM Authoring | Searchable/filterable Codex/Grimoire with structured tags, Research descriptions, Advanced requirement/missing-Word clarity, original 32×32 Master's Wand sprite + glint, OpenAL microphone backend + redesigned Voice Settings, contextual HUD (+ optional compact), effect-aware Sigil/Zone/Skyfall/Beam/Cone visuals, Guided Forge recipe layer with Expert toggle, server-hosted OpenAI-compatible LLM authoring on port 9935 (experimental, default-enabled, offline-safe) |
 
 Versions are sequential. Do not start the v0.1.5 graph implementation before the
 v0.1.4 vocabulary is settled; doing so would force the graph node contract to
@@ -410,6 +411,10 @@ Spellcraft.
 - Multi-zone, multi-caster, beam-heavy, and trigger-heavy stress scenarios stay
   within caps and clean up correctly.
 - No RNG and no runtime LLM execution.
+
+## v0.2.1 — Polish, Guided Forge, and Hosted-Local LLM Authoring
+
+**Status:** Complete (2026-12-20) — release `build/libs/voicesorcery-0.2.1.jar`. Delivers Codex/Grimoire structured-tag search/filter toolbar, Research Word descriptions, corrected Master's-vs-Adept requirement messages and missing-Word lists, original 32×32 Master's Wand sprite + subtle glint, OpenAL-first microphone capture with Java Sound fallback and redesigned Voice & Casting Settings, contextual HUD (plus optional `hudMode: ALWAYS_COMPACT`), effect-aware form visuals for Sigil/Zone/Skyfall/Beam/Cone with `vfxDetail` LOD and no new dependency, pure recipe catalog with Guided Forge default/Expert toggle, and experimental server-hosted host-local OpenAI-compatible LLM authoring on `127.0.0.1:9935` (default enabled, disabled/offline-safe, no client keys/endpoint/config, strict recipe-intent parsing + deterministic expansion/preview repair, no auto-inscribe). Aura visuals and LLM refinement chats remain out of scope. See [`PROGRESS.md`](PROGRESS.md) and [`docs/test-report.md`](docs/test-report.md) for automated evidence and the pending manual client/audio/model checklist.
 
 ## After v0.2.0 — candidate backlog, not scheduled
 

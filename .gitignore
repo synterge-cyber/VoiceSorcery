@@ -26,6 +26,10 @@ bin/
 /voicesorcery/
 *.local.json
 
+# Python caches
+__pycache__/
+*.pyc
+
 # OS
 .DS_Store
 Thumbs.db

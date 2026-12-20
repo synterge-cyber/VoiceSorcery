@@ -3,9 +3,12 @@ package dev.voicesorcery.progression;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+
+import javax.imageio.ImageIO;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -76,6 +79,40 @@ class MasterWandTest {
 		String lang = Files.readString(assets.resolve("lang/en_us.json"));
 		assertTrue(lang.contains("voicesorcery.wand.masters"));
 		assertTrue(lang.contains("voicesorcery.table.upgrade.masters_action"));
+	}
+
+	@Test
+	void mastersWandTextureIsOriginal32x32SpriteWithVisiblePixels() throws Exception {
+		Path itemDir = Path.of("src/main/resources/assets/voicesorcery/textures/item");
+		Path mastersPath = itemDir.resolve("masters_wand.png");
+		Path adeptPath = itemDir.resolve("adept_wand.png");
+		BufferedImage masters = ImageIO.read(mastersPath.toFile());
+		BufferedImage adept = ImageIO.read(adeptPath.toFile());
+		assertTrue(masters != null, "masters_wand.png must decode");
+		assertTrue(adept != null, "adept_wand.png must decode");
+		assertEquals(32, masters.getWidth());
+		assertEquals(32, masters.getHeight());
+		assertTrue(!java.util.Arrays.equals(Files.readAllBytes(mastersPath), Files.readAllBytes(adeptPath)),
+				"Master's sprite must differ from Adept's");
+		int opaque = 0;
+		java.util.Set<Integer> palette = new java.util.HashSet<>();
+		for (int y = 0; y < masters.getHeight(); y++) {
+			for (int x = 0; x < masters.getWidth(); x++) {
+				int argb = masters.getRGB(x, y);
+				if ((argb >>> 24) != 0) {
+					opaque++;
+					palette.add(argb & 0xFFFFFF);
+				}
+			}
+		}
+		assertTrue(opaque > 100, "Master's sprite must have a substantial opaque shape");
+		assertTrue(palette.size() >= 8, "Master's sprite needs a distinct palette");
+		String model = Files.readString(Path.of("src/main/resources/assets/voicesorcery/models/item/masters_wand.json"));
+		String definition = Files.readString(Path.of("src/main/resources/assets/voicesorcery/items/masters_wand.json"));
+		assertTrue(model.contains("voicesorcery:item/masters_wand"));
+		assertTrue(definition.contains("voicesorcery:item/masters_wand"));
+		String itemsSource = Files.readString(Path.of("src/main/java/dev/voicesorcery/registry/ModItems.java"));
+		assertTrue(itemsSource.contains("ENCHANTMENT_GLINT_OVERRIDE"));
 	}
 
 	@Test

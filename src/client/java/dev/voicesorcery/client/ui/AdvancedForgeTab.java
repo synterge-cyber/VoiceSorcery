@@ -9,6 +9,7 @@ import java.util.Set;
 import dev.voicesorcery.client.ui.layout.TableLayout;
 import dev.voicesorcery.client.ui.layout.TableStyle;
 import dev.voicesorcery.client.ui.widgets.AdvancedPreviewPanel;
+import dev.voicesorcery.client.ui.widgets.ConfirmationDialog;
 import dev.voicesorcery.client.ui.widgets.CycleButtonWidget;
 import dev.voicesorcery.client.ui.widgets.ParamStepperWidget;
 import dev.voicesorcery.client.ui.widgets.TableCardWidget;
@@ -19,8 +20,19 @@ import dev.voicesorcery.client.ui.widgets.UiKit;
 import dev.voicesorcery.network.AdvancedForgeConfirmC2S;
 import dev.voicesorcery.network.AdvancedForgeDraftC2S;
 import dev.voicesorcery.network.AdvancedForgePreviewS2C;
+import dev.voicesorcery.network.SpellArchitectCancelC2S;
+import dev.voicesorcery.network.SpellArchitectGenerateC2S;
+import dev.voicesorcery.network.SpellArchitectResultS2C;
+import dev.voicesorcery.network.SpellArchitectResultS2C.CandidateView;
+import dev.voicesorcery.network.SpellArchitectResultS2C.Status;
+import dev.voicesorcery.network.SpellArchitectStatusC2S;
+import dev.voicesorcery.network.SpellArchitectStatusS2C;
 import dev.voicesorcery.network.TableSyncS2C;
 import dev.voicesorcery.program.SpellcraftTemplates;
+import dev.voicesorcery.recipe.RecipeKnobSpec;
+import dev.voicesorcery.recipe.SpellRecipe;
+import dev.voicesorcery.recipe.SpellRecipeCatalog;
+import dev.voicesorcery.recipe.SpellRecipeSelection;
 import dev.voicesorcery.program.model.CostKind;
 import dev.voicesorcery.program.model.EffectNode;
 import dev.voicesorcery.program.model.EmitterKind;
@@ -43,6 +55,7 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.MultiLineEditBox;
 import net.minecraft.client.gui.layouts.FrameLayout;
 import net.minecraft.client.gui.layouts.GridLayout;
 import net.minecraft.client.gui.layouts.Layout;
@@ -60,6 +73,7 @@ import org.jetbrains.annotations.Nullable;
  */
 public final class AdvancedForgeTab extends TableTab {
 	private final AdvancedForgeState state = new AdvancedForgeState();
+	private final SpellArchitectClientState architectState = new SpellArchitectClientState();
 	private @Nullable TableScrollArea scrollArea;
 	private double scrollOffset;
 	private boolean resetScrollOnBuild = true;
@@ -69,6 +83,11 @@ public final class AdvancedForgeTab extends TableTab {
 	private String shareInput = "";
 	private @Nullable Component statusMessage;
 	private boolean statusGood;
+	private @Nullable MultiLineEditBox architectPromptBox;
+	private @Nullable TableTextWidget architectCounterWidget;
+	private @Nullable Button architectGenerateButton;
+	private boolean architectStatusRequested;
+	private boolean guidedRecipesExpanded;
 
 	private int addEmitterIndex;
 	private int addEffectIndex;
@@ -81,12 +100,7 @@ public final class AdvancedForgeTab extends TableTab {
 	private String edgeChildId = "";
 
 	public AdvancedForgeTab(ArcaneTableScreen screen) {
-		super(screen);
-	}
-
-	@Override
-	String titleKey() {
-		return "voicesorcery.table.tab.advanced";
+		super(screen, TableTabInfo.ADVANCED);
 	}
 
 	@Override
@@ -99,9 +113,23 @@ public final class AdvancedForgeTab extends TableTab {
 	@Override
 	void onActivated() {
 		requestPreview();
+		requestArchitectStatus();
+	}
+
+	@Override
+	void onDeactivated() {
+		cancelArchitectInternal();
+		architectStatusRequested = false;
 	}
 
 	void clearDraft() {
+		cancelArchitectInternal();
+		architectState.clear();
+		architectStatusRequested = false;
+		architectPromptBox = null;
+		architectCounterWidget = null;
+		architectGenerateButton = null;
+		guidedRecipesExpanded = false;
 		state.clearDraft();
 		shareInput = "";
 		statusMessage = null;
@@ -146,15 +174,31 @@ public final class AdvancedForgeTab extends TableTab {
 		}
 		int cardWidth = TableLayout.scrollContentWidth(contentWidth);
 		LinearLayout content = LinearLayout.vertical().spacing(TableStyle.SECTION_GAP);
-		content.addChild(buildTemplatesCard(font, cardWidth));
-		content.addChild(buildNameCard(font, cardWidth));
-		content.addChild(buildPreviewCard(cardWidth));
-		for (ProgramNode node : state.draft().nodes()) {
-			content.addChild(buildNodeCard(font, cardWidth, node));
+		content.addChild(buildModeCard(font, cardWidth));
+		if (state.mode() == AdvancedForgeState.Mode.EXPERT) {
+			if (state.customGraphNotice()) {
+				content.addChild(buildCustomGraphNoticeCard(font, cardWidth));
+			}
+			content.addChild(buildTemplatesCard(font, cardWidth));
+			content.addChild(buildNameCard(font, cardWidth));
+			content.addChild(buildPreviewCard(cardWidth));
+			for (ProgramNode node : state.draft().nodes()) {
+				content.addChild(buildNodeCard(font, cardWidth, node));
+			}
+			content.addChild(buildAddNodeCard(font, cardWidth));
+			content.addChild(buildEdgesCard(font, cardWidth));
+			content.addChild(buildShareCard(font, cardWidth));
+		} else {
+			Layout describePanel = buildDescribeSpellPanel(font, cardWidth);
+			if (describePanel != null) {
+				content.addChild(describePanel);
+			}
+			content.addChild(buildGuidedRecipesCard(font, cardWidth));
+			content.addChild(buildGuidedBuilderCard(font, cardWidth));
+			content.addChild(buildNameCard(font, cardWidth));
+			content.addChild(buildGuidedSummaryCard(font, cardWidth));
+			content.addChild(buildPreviewCard(cardWidth));
 		}
-		content.addChild(buildAddNodeCard(font, cardWidth));
-		content.addChild(buildEdgesCard(font, cardWidth));
-		content.addChild(buildShareCard(font, cardWidth));
 		if (statusMessage != null) {
 			content.addChild(TableTextWidget.wrapped(font, statusMessage,
 					Math.max(0, cardWidth - 2 * TableStyle.CARD_PAD),
@@ -163,6 +207,706 @@ public final class AdvancedForgeTab extends TableTab {
 		scrollArea = new TableScrollArea(Minecraft.getInstance(), content, contentWidth, contentHeight);
 		topLevelWidgets.add(scrollArea.container());
 		return scrollArea.scrollLayout();
+	}
+
+	private FrameLayout buildModeCard(Font font, int cardWidth) {
+		int innerWidth = Math.max(0, cardWidth - 2 * TableStyle.CARD_PAD);
+		LinearLayout content = LinearLayout.vertical().spacing(TableStyle.GAP);
+		content.addChild(TableTextWidget.wrapped(font,
+				Component.translatable("voicesorcery.advanced.mode_hint"), innerWidth,
+				UiKit.COLOR_MUTED, 2));
+		List<String> values = List.of("guided", "expert");
+		List<String> labels = List.of(
+				Component.translatable("voicesorcery.advanced.mode.guided").getString(),
+				Component.translatable("voicesorcery.advanced.mode.expert").getString());
+		String selected = state.isGuidedMode() ? "guided" : "expert";
+		content.addChild(new CycleButtonWidget(0, 0, innerWidth, TableStyle.BUTTON_HEIGHT,
+				Component.translatable("voicesorcery.advanced.mode"), values, labels, selected,
+				index -> switchMode(index == 0 ? AdvancedForgeState.Mode.GUIDED : AdvancedForgeState.Mode.EXPERT)));
+		return TableCards.panel(content, cardWidth, Component.translatable("voicesorcery.advanced.mode_title"));
+	}
+
+	private void switchMode(AdvancedForgeState.Mode nextMode) {
+		if (nextMode == state.mode()) {
+			return;
+		}
+		if (nextMode == AdvancedForgeState.Mode.EXPERT) {
+			cancelArchitectInternal();
+		}
+		boolean switched = state.setMode(nextMode);
+		if (nextMode == AdvancedForgeState.Mode.GUIDED && !switched) {
+			statusMessage = null;
+			statusGood = false;
+		}
+		screen.rebuildTableWidgets();
+	}
+
+	private FrameLayout buildCustomGraphNoticeCard(Font font, int cardWidth) {
+		int innerWidth = Math.max(0, cardWidth - 2 * TableStyle.CARD_PAD);
+		LinearLayout content = LinearLayout.vertical().spacing(TableStyle.GAP);
+		content.addChild(TableTextWidget.wrapped(font,
+				Component.translatable("voicesorcery.advanced.custom_graph.notice"), innerWidth,
+				UiKit.COLOR_WARNING, 4));
+		content.addChild(Button.builder(Component.translatable("voicesorcery.advanced.custom_graph.start_over"),
+				button -> confirmStartOverInGuided())
+				.bounds(0, 0, innerWidth, TableStyle.BUTTON_HEIGHT).build());
+		return TableCards.panel(content, cardWidth,
+				Component.translatable("voicesorcery.advanced.custom_graph.title"));
+	}
+
+	private void confirmStartOverInGuided() {
+		Runnable action = () -> {
+			state.startOverInGuided();
+			shareInput = "";
+			statusMessage = Component.translatable("voicesorcery.advanced.custom_graph.started_over");
+			statusGood = true;
+			screen.rebuildTableWidgets();
+			requestPreview();
+		};
+		if (state.isCustomGraph()) {
+			screen.showDialog(new ConfirmationDialog(
+					Component.translatable("voicesorcery.advanced.custom_graph.confirm_title"),
+					Component.translatable("voicesorcery.advanced.custom_graph.confirm_message"),
+					Component.translatable("voicesorcery.advanced.custom_graph.confirm_action"),
+					value -> action.run()));
+		} else {
+			action.run();
+		}
+	}
+
+	/**
+	 * Phase 6 insertion seam: the Describe-your-spell panel can return a card
+	 * layout here at the top of Guided mode and call
+	 * {@link #applyRecipeSelection(SpellRecipeSelection, String)} when a
+	 * candidate is chosen, without rewriting Guided internals.
+	 */
+	@Nullable
+	Layout buildDescribeSpellPanel(Font font, int cardWidth) {
+		int innerWidth = Math.max(0, cardWidth - 2 * TableStyle.CARD_PAD);
+		LinearLayout content = LinearLayout.vertical().spacing(TableStyle.GAP);
+		content.addChild(TableTextWidget.singleLine(font,
+				Component.translatable("voicesorcery.spellcraft.badge.experimental"), innerWidth,
+				UiKit.COLOR_WARNING));
+		if (architectState.statusKnown() && !architectState.isEnabled()) {
+			content.addChild(TableTextWidget.wrapped(font,
+					Component.translatable("voicesorcery.spellcraft.status.disabled"), innerWidth,
+					UiKit.COLOR_MUTED, 2));
+			architectPromptBox = null;
+			architectCounterWidget = null;
+			architectGenerateButton = null;
+			return TableCards.panel(content, cardWidth,
+					Component.translatable("voicesorcery.spellcraft.title"));
+		}
+		content.addChild(TableTextWidget.wrapped(font,
+				Component.translatable("voicesorcery.spellcraft.hint"), innerWidth, UiKit.COLOR_MUTED, 3));
+		content.addChild(buildArchitectExamples(font, innerWidth));
+		int boxHeight = Math.max(TableStyle.FIELD_HEIGHT * 2, 36);
+		MultiLineEditBox box = MultiLineEditBox.builder()
+				.setPlaceholder(Component.translatable("voicesorcery.spellcraft.placeholder"))
+				.setShowBackground(true)
+				.setShowDecorations(true)
+				.build(font, innerWidth, boxHeight, Component.translatable("voicesorcery.spellcraft.title"));
+		box.setCharacterLimit(SpellArchitectClientState.MAX_PROMPT_CHARS);
+		box.setValue(architectState.prompt());
+		box.setValueListener(value -> {
+			architectState.setPrompt(value);
+			updateArchitectControls();
+		});
+		architectPromptBox = box;
+		content.addChild(box);
+		TableTextWidget counter = TableTextWidget.singleLine(font,
+				Component.translatable("voicesorcery.spellcraft.counter", architectState.prompt().length(),
+						SpellArchitectClientState.MAX_PROMPT_CHARS),
+				innerWidth, UiKit.COLOR_MUTED);
+		architectCounterWidget = counter;
+		content.addChild(counter);
+		int half = Math.max(0, (innerWidth - TableStyle.GAP) / 2);
+		Button generate = Button.builder(Component.translatable("voicesorcery.spellcraft.action.generate"),
+				button -> generateArchitect())
+				.bounds(0, 0, half, TableStyle.BUTTON_HEIGHT).build();
+		generate.active = architectState.canGenerate();
+		architectGenerateButton = generate;
+		Button cancel = Button.builder(Component.translatable("voicesorcery.spellcraft.action.cancel"),
+				button -> cancelArchitect(true))
+				.bounds(0, 0, half, TableStyle.BUTTON_HEIGHT).build();
+		cancel.active = architectState.isWaiting();
+		LinearLayout buttons = LinearLayout.horizontal().spacing(TableStyle.GAP);
+		buttons.addChild(generate);
+		buttons.addChild(cancel);
+		buttons.arrangeElements();
+		content.addChild(buttons);
+		content.addChild(TableTextWidget.wrapped(font, architectStatusLine(), innerWidth,
+				architectStatusColor(), 4));
+		String detail = architectState.lastDetailKey();
+		if (!detail.isBlank() && !detail.equals("voicesorcery.spellcraft.detail.ready")
+				&& !detail.equals("voicesorcery.spellcraft.detail.cancelled")) {
+			Component detailText = detail.startsWith("voicesorcery.spellcraft.")
+					? Component.translatableWithFallback(detail, detail)
+					: Component.literal(detail);
+			content.addChild(TableTextWidget.wrapped(font, detailText, innerWidth, UiKit.COLOR_MUTED, 2));
+		}
+		appendArchitectCandidates(font, innerWidth, content);
+		return TableCards.panel(content, cardWidth,
+				Component.translatable("voicesorcery.spellcraft.title"));
+	}
+
+	private LinearLayout buildArchitectExamples(Font font, int innerWidth) {
+		List<String[]> examples = List.of(
+				new String[] { "voicesorcery.spellcraft.example.trap", "voicesorcery.spellcraft.example.trap_prompt" },
+				new String[] { "voicesorcery.spellcraft.example.chain", "voicesorcery.spellcraft.example.chain_prompt" },
+				new String[] { "voicesorcery.spellcraft.example.beam", "voicesorcery.spellcraft.example.beam_prompt" });
+		LinearLayout row = LinearLayout.horizontal().spacing(TableStyle.GAP);
+		int chipWidth = Math.max(0, (innerWidth - 2 * TableStyle.GAP) / 3);
+		for (String[] example : examples) {
+			Button chip = Button.builder(Component.translatable(example[0]), button -> {
+				String text = Component.translatable(example[1]).getString();
+				architectState.setPrompt(text);
+				if (architectPromptBox != null) {
+					architectPromptBox.setValue(architectState.prompt());
+				}
+				updateArchitectControls();
+			}).bounds(0, 0, chipWidth, TableStyle.CHIP_HEIGHT).build();
+			row.addChild(chip);
+		}
+		row.arrangeElements();
+		return row;
+	}
+
+	private void appendArchitectCandidates(Font font, int innerWidth, LinearLayout content) {
+		if (!architectState.hasCandidates()) {
+			return;
+		}
+		content.addChild(TableTextWidget.singleLine(font,
+				Component.translatable("voicesorcery.spellcraft.candidates.title"), innerWidth,
+				UiKit.COLOR_ACCENT));
+		for (int index = 0; index < architectState.candidates().size(); index++) {
+			CandidateView candidate = architectState.candidates().get(index);
+			int candidateIndex = index;
+			LinearLayout cardContent = LinearLayout.vertical().spacing(2);
+			String name = SpellArchitectClientState.candidateName(candidate);
+			String recipeTitle = SpellArchitectClientState.recipeTitle(candidate.recipeId());
+			cardContent.addChild(TableTextWidget.wrapped(font,
+					Component.translatable("voicesorcery.spellcraft.candidate.summary", name, recipeTitle),
+					innerWidth, UiKit.COLOR_TEXT, 3));
+			if (!candidate.assumptions().isEmpty()) {
+				cardContent.addChild(TableTextWidget.wrapped(font,
+						Component.translatable("voicesorcery.spellcraft.candidate.assumption",
+								candidate.assumptions().get(0)),
+						innerWidth, UiKit.COLOR_MUTED, 2));
+			}
+			boolean selected = architectState.selectedCandidateIndex() == index;
+			Button select = Button.builder(Component.translatable(selected
+					? "voicesorcery.spellcraft.candidate.selected"
+					: "voicesorcery.spellcraft.candidate.select"),
+					button -> selectArchitectCandidate(candidateIndex))
+					.bounds(0, 0, innerWidth, TableStyle.BUTTON_HEIGHT).build();
+			cardContent.addChild(select);
+			content.addChild(TableCards.panel(cardContent, innerWidth,
+					Component.translatable("voicesorcery.spellcraft.candidates.title")));
+		}
+	}
+
+	private void updateArchitectControls() {
+		if (architectCounterWidget != null) {
+			architectCounterWidget.setText(Component.translatable("voicesorcery.spellcraft.counter",
+					architectState.prompt().length(), SpellArchitectClientState.MAX_PROMPT_CHARS));
+		}
+		if (architectGenerateButton != null) {
+			architectGenerateButton.active = architectState.canGenerate();
+		}
+	}
+
+	private Component architectStatusLine() {
+		if (!architectState.statusKnown()) {
+			return Component.translatable("voicesorcery.spellcraft.status.checking");
+		}
+		if (!architectState.isEnabled()) {
+			return Component.translatable("voicesorcery.spellcraft.status.disabled");
+		}
+		if (!architectState.isReachable()) {
+			return Component.translatable("voicesorcery.spellcraft.status.offline");
+		}
+		if (architectState.isWaiting()) {
+			return Component.translatable("voicesorcery.spellcraft.status.waiting");
+		}
+		if (architectState.lastStatus() != null) {
+			return Component.translatable(architectState.lastMessageKey());
+		}
+		return Component.translatable("voicesorcery.spellcraft.status.ready");
+	}
+
+	private int architectStatusColor() {
+		if (!architectState.statusKnown()) {
+			return UiKit.COLOR_MUTED;
+		}
+		if (!architectState.isEnabled()) {
+			return UiKit.COLOR_MUTED;
+		}
+		if (!architectState.isReachable()) {
+			return UiKit.COLOR_WARNING;
+		}
+		if (architectState.isWaiting()) {
+			return UiKit.COLOR_INFO;
+		}
+		Status status = architectState.lastStatus();
+		if (status == null) {
+			return UiKit.COLOR_MUTED;
+		}
+		return switch (status) {
+			case SUCCESS -> UiKit.COLOR_GOOD;
+			case INVALID, FAILED, TIMEOUT, UNAVAILABLE, NOT_ELIGIBLE, BUSY, RATE_LIMITED -> UiKit.COLOR_WARNING;
+			case CANCELLED -> UiKit.COLOR_MUTED;
+		};
+	}
+
+	private void requestArchitectStatus() {
+		if (!canAuthor() || architectStatusRequested) {
+			return;
+		}
+		architectStatusRequested = true;
+		screen.sendSpellArchitectStatus(new SpellArchitectStatusC2S());
+	}
+
+	void onArchitectStatus(SpellArchitectStatusS2C payload) {
+		if (payload == null) {
+			return;
+		}
+		architectState.applyStatus(payload);
+		screen.rebuildTableWidgets();
+	}
+
+	void onArchitectResult(SpellArchitectResultS2C payload) {
+		if (payload == null || !architectState.acceptResult(payload)) {
+			return;
+		}
+		if (architectState.lastStatus() == Status.SUCCESS && architectState.hasCandidates()) {
+			for (int index = 0; index < architectState.candidates().size(); index++) {
+				if (SpellArchitectClientState.selectionFor(architectState.candidates().get(index)) != null) {
+					applyArchitectCandidate(index);
+					return;
+				}
+			}
+			statusMessage = Component.translatable("voicesorcery.advanced.recipe_invalid");
+			statusGood = false;
+		}
+		screen.rebuildTableWidgets();
+	}
+
+	private void generateArchitect() {
+		String prompt = architectState.prompt();
+		int requestId = architectState.beginGenerate(prompt);
+		if (requestId < 0) {
+			return;
+		}
+		screen.sendSpellArchitectGenerate(new SpellArchitectGenerateC2S(requestId, prompt));
+		screen.rebuildTableWidgets();
+	}
+
+	private void cancelArchitect(boolean rebuild) {
+		cancelArchitectInternal();
+		if (rebuild) {
+			screen.rebuildTableWidgets();
+		}
+	}
+
+	private void cancelArchitectInternal() {
+		if (!architectState.isWaiting()) {
+			return;
+		}
+		int requestId = architectState.activeRequestId();
+		architectState.cancelLocal();
+		screen.sendSpellArchitectCancel(new SpellArchitectCancelC2S(requestId));
+	}
+
+	void onScreenClosed() {
+		cancelArchitectInternal();
+	}
+
+	private void selectArchitectCandidate(int index) {
+		applyArchitectCandidate(index);
+	}
+
+	private void applyArchitectCandidate(int index) {
+		CandidateView view = architectState.selectCandidate(index);
+		if (view == null) {
+			return;
+		}
+		boolean loaded = false;
+		if (view.documentJson() != null && !view.documentJson().isBlank()) {
+			loaded = state.importDraft(view.documentJson());
+			if (loaded) {
+				state.setName(SpellArchitectClientState.candidateName(view));
+			}
+		} else {
+			SpellRecipeSelection selection = SpellArchitectClientState.selectionFor(view);
+			loaded = selection != null && state.applyRecipeSelection(selection,
+					SpellArchitectClientState.candidateName(view));
+		}
+		if (!loaded) {
+			statusMessage = Component.translatable("voicesorcery.advanced.recipe_invalid");
+			statusGood = false;
+			screen.rebuildTableWidgets();
+			return;
+		}
+		shareInput = "";
+		statusMessage = Component.translatable("voicesorcery.advanced.recipe_loaded");
+		statusGood = true;
+		screen.rebuildTableWidgets();
+		requestPreview();
+	}
+
+	/** Trusted Guided selection loader used by Phase 6 candidate cards and tests. */
+	public boolean applyRecipeSelection(SpellRecipeSelection selection, @Nullable String name) {
+		if (!state.applyRecipeSelection(selection, name)) {
+			statusMessage = Component.translatable("voicesorcery.advanced.recipe_invalid");
+			statusGood = false;
+			screen.rebuildTableWidgets();
+			return false;
+		}
+		shareInput = "";
+		statusMessage = Component.translatable("voicesorcery.advanced.recipe_loaded");
+		statusGood = true;
+		screen.rebuildTableWidgets();
+		requestPreview();
+		return true;
+	}
+
+	public boolean applyRecipeSelection(SpellRecipeSelection selection) {
+		return applyRecipeSelection(selection, null);
+	}
+
+	private FrameLayout buildGuidedRecipesCard(Font font, int cardWidth) {
+		int innerWidth = Math.max(0, cardWidth - 2 * TableStyle.CARD_PAD);
+		LinearLayout content = LinearLayout.vertical().spacing(TableStyle.GAP);
+		content.addChild(Button.builder(Component.translatable(guidedRecipesExpanded
+				? "voicesorcery.advanced.guided.recipes_collapse"
+				: "voicesorcery.advanced.guided.recipes_expand"), button -> {
+			guidedRecipesExpanded = !guidedRecipesExpanded;
+			screen.rebuildTableWidgets();
+		}).bounds(0, 0, innerWidth, TableStyle.BUTTON_HEIGHT).build());
+		if (!guidedRecipesExpanded) {
+			return TableCards.panel(content, cardWidth,
+					Component.translatable("voicesorcery.advanced.guided.recipes_title"));
+		}
+		content.addChild(TableTextWidget.wrapped(font,
+				Component.translatable("voicesorcery.advanced.guided.recipes_hint"), innerWidth,
+				UiKit.COLOR_MUTED, 2));
+		Set<Identifier> knownWords = knownWords(screen.sync());
+		content.addChild(TableTextWidget.singleLine(font,
+				Component.translatable("voicesorcery.advanced.guided.presets_title"), innerWidth,
+				UiKit.COLOR_ACCENT));
+		addRecipeGrid(font, innerWidth, SpellRecipeCatalog.presets(), knownWords, content);
+		content.addChild(TableTextWidget.singleLine(font,
+				Component.translatable("voicesorcery.advanced.guided.families_title"), innerWidth,
+				UiKit.COLOR_ACCENT));
+		addRecipeGrid(font, innerWidth, SpellRecipeCatalog.families(), knownWords, content);
+		return TableCards.panel(content, cardWidth,
+				Component.translatable("voicesorcery.advanced.guided.recipes_title"));
+	}
+
+	private void addRecipeGrid(Font font, int innerWidth, List<SpellRecipe> recipes,
+			Set<Identifier> knownWords, LinearLayout content) {
+		TableLayout.GridPlan plan = TableLayout.grid(innerWidth, 150, recipes.size(), TableStyle.GAP);
+		int columns = Math.max(1, plan.columns());
+		int cellWidth = Math.max(0, plan.cellWidth());
+		GridLayout grid = new GridLayout();
+		grid.columnSpacing(TableStyle.GAP).rowSpacing(TableStyle.GAP);
+		for (int index = 0; index < recipes.size(); index++) {
+			SpellRecipe recipe = recipes.get(index);
+			SpellRecipeSelection selection = recipe.defaultSelection();
+			SpellRecipeCatalog.BuildResult result = SpellRecipeCatalog.build(selection);
+			List<Identifier> required = result.success() ? result.requiredWords() : recipe.requiredWords();
+			List<Identifier> missing = required.stream()
+					.filter(id -> !knownWords.contains(id))
+					.toList();
+			String tier = SpellRecipeCatalog.requiredTier(selection);
+			Button button = Button.builder(Component.translatable(recipe.titleKey()),
+					buttonWidget -> selectGuidedRecipe(recipe.id()))
+					.bounds(0, 0, cellWidth, TableStyle.BUTTON_HEIGHT).build();
+			TableTextWidget description = TableTextWidget.wrapped(font,
+					Component.translatable(recipe.descriptionKey()), cellWidth, UiKit.COLOR_MUTED, 4);
+			TableTextWidget meta = TableTextWidget.wrapped(font,
+					Component.translatable("voicesorcery.advanced.guided.recipe_meta",
+							Component.translatable(recipe.roleKey()), UiKit.wandName(tier)),
+					cellWidth, UiKit.COLOR_INFO, 3);
+			TableTextWidget badge = TableTextWidget.wrapped(font, requirementBadges(tier, missing),
+					cellWidth, missing.isEmpty() ? UiKit.COLOR_MUTED : UiKit.COLOR_WARNING, 4);
+			LinearLayout cell = LinearLayout.vertical().spacing(1);
+			cell.addChild(button);
+			cell.addChild(description);
+			cell.addChild(meta);
+			cell.addChild(badge);
+			cell.arrangeElements();
+			grid.addChild(cell, index / columns, index % columns);
+		}
+		grid.arrangeElements();
+		content.addChild(grid);
+	}
+
+	private static Component requirementBadges(String tier, List<Identifier> missing) {
+		Component tierName = UiKit.wandName(tier);
+		if (missing.isEmpty()) {
+			return Component.translatable("voicesorcery.advanced.template_requires", tierName);
+		}
+		String names = missing.stream()
+				.map(id -> UiKit.wordName(id).getString())
+				.reduce((left, right) -> left + ", " + right)
+				.orElse("");
+		return Component.translatable("voicesorcery.advanced.template_requires_missing", tierName, names);
+	}
+
+	private void selectGuidedRecipe(String recipeId) {
+		if (state.selectGuidedRecipe(recipeId)) {
+			statusMessage = Component.translatable("voicesorcery.advanced.recipe_loaded");
+			statusGood = true;
+			guidedRecipesExpanded = false;
+		} else {
+			statusMessage = Component.translatable("voicesorcery.advanced.recipe_missing");
+			statusGood = false;
+		}
+		shareInput = "";
+		screen.rebuildTableWidgets();
+		requestPreview();
+	}
+
+	private FrameLayout buildGuidedBuilderCard(Font font, int cardWidth) {
+		int innerWidth = Math.max(0, cardWidth - 2 * TableStyle.CARD_PAD);
+		SpellRecipe recipe = state.guidedRecipe();
+		SpellRecipeSelection selection = state.guidedSelection();
+		LinearLayout content = LinearLayout.vertical().spacing(TableStyle.GAP);
+		content.addChild(TableTextWidget.wrapped(font,
+				Component.translatable("voicesorcery.advanced.guided.current_recipe",
+						Component.translatable(recipe.titleKey()), Component.translatable(recipe.roleKey())),
+				innerWidth, UiKit.COLOR_ACCENT, 3));
+		content.addChild(TableTextWidget.wrapped(font, Component.translatable(recipe.descriptionKey()),
+				innerWidth, UiKit.COLOR_MUTED, 3));
+		String currentGroup = "";
+		for (RecipeKnobSpec spec : recipe.knobs()) {
+			if (!spec.isVisible(selection)) {
+				continue;
+			}
+			if (!spec.groupKey().isBlank() && !spec.groupKey().equals(currentGroup)) {
+				currentGroup = spec.groupKey();
+				content.addChild(TableTextWidget.singleLine(font, Component.translatable(currentGroup),
+						innerWidth, UiKit.COLOR_ACCENT));
+			}
+			content.addChild(buildGuidedKnobWidget(innerWidth, recipe, spec, selection));
+			content.addChild(TableTextWidget.wrapped(font, guidedKnobHelp(recipe, spec, selection),
+					innerWidth, UiKit.COLOR_MUTED, 6));
+			if (spec.isConditional()) {
+				RecipeKnobSpec parent = recipe.knob(spec.condition().knobId());
+				Component parentLabel = parent == null ? Component.literal(spec.condition().knobId())
+						: Component.translatable(parent.labelKey());
+				content.addChild(TableTextWidget.wrapped(font,
+						Component.translatable("voicesorcery.advanced.guided.conditional_note", parentLabel),
+						innerWidth, UiKit.COLOR_INFO, 2));
+			}
+		}
+		return TableCards.panel(content, cardWidth,
+				Component.translatable("voicesorcery.advanced.guided.builder_title"));
+	}
+
+	private AbstractWidget buildGuidedKnobWidget(int width, SpellRecipe recipe, RecipeKnobSpec spec,
+			SpellRecipeSelection selection) {
+		Component label = Component.translatable(spec.labelKey());
+		if (spec.type() == RecipeKnobSpec.Type.BOOLEAN) {
+			boolean current = selection.bool(spec.id(), spec.defaultBoolean());
+			return new CycleButtonWidget(0, 0, width, TableStyle.BUTTON_HEIGHT, label,
+					List.of("false", "true"),
+					List.of(Component.translatable("voicesorcery.advanced.off").getString(),
+							Component.translatable("voicesorcery.advanced.on").getString()),
+					String.valueOf(current), index -> applyGuidedKnobChange(spec.id(), index == 1));
+		}
+		if (spec.isChoice()) {
+			List<RecipeKnobSpec.Choice> choices = recipe.choicesFor(spec.id(), selection);
+			List<String> values = new ArrayList<>();
+			List<String> labels = new ArrayList<>();
+			for (RecipeKnobSpec.Choice choice : choices) {
+				values.add(choice.id());
+				labels.add(Component.translatableWithFallback(choice.labelKey(), "").getString());
+			}
+			String current = selection.string(spec.id(), spec.defaultString());
+			if (!values.contains(current)) {
+				current = values.isEmpty() ? "" : values.get(0);
+			}
+			return new CycleButtonWidget(0, 0, width, TableStyle.BUTTON_HEIGHT, label, values, labels,
+					current, index -> {
+						if (index >= 0 && index < values.size()) {
+							applyGuidedKnobChange(spec.id(), values.get(index));
+						}
+					});
+		}
+		Component unit = null;
+		if (spec.hasUnit()) {
+			Component translated = Component.translatable(spec.unitKey());
+			if (!translated.getString().isBlank()) {
+				unit = translated;
+			}
+		}
+		boolean integer = spec.type() == RecipeKnobSpec.Type.INTEGER;
+		double value = integer ? selection.integer(spec.id(), spec.defaultInteger())
+				: selection.number(spec.id(), spec.defaultNumber());
+		return new ParamStepperWidget(0, 0, width, TableStyle.BUTTON_HEIGHT, label, integer,
+				spec.min(), spec.max(), value, spec.step(), unit,
+				next -> applyGuidedKnobChange(spec.id(), integer
+						? (Object) Integer.valueOf((int) Math.rint(next))
+						: (Object) Double.valueOf(next)));
+	}
+
+	private void applyGuidedKnobChange(String knobId, @Nullable Object value) {
+		boolean changed = state.setGuidedKnob(knobId, value);
+		if (changed) {
+			statusMessage = null;
+			statusGood = false;
+		}
+		screen.rebuildTableWidgets();
+		if (changed) {
+			requestPreview();
+		}
+	}
+
+	private Component guidedKnobHelp(SpellRecipe recipe, RecipeKnobSpec spec, SpellRecipeSelection selection) {
+		Component description = Component.translatable(spec.descriptionKey());
+		Component optionDescription = selectedOptionDescription(recipe, spec, selection);
+		Component base = description;
+		if (optionDescription != null && !optionDescription.getString().isBlank()) {
+			base = Component.empty().append(description).append(" ").append(optionDescription);
+		}
+		Component defaultText = formatKnobValue(recipe, spec, spec.defaultValue(), selection);
+		return Component.translatable("voicesorcery.advanced.guided.knob_help", base, defaultText);
+	}
+
+	private @Nullable Component selectedOptionDescription(SpellRecipe recipe, RecipeKnobSpec spec,
+			SpellRecipeSelection selection) {
+		if (spec.type() == RecipeKnobSpec.Type.WORD_SLOT) {
+			Identifier effect = selection.effect();
+			return effect == null ? null : UiKit.wordDescription(effect);
+		}
+		if (spec.type() == RecipeKnobSpec.Type.MUTATION_SLOT) {
+			String mutation = selection.mutationId();
+			for (RecipeKnobSpec.Choice choice : recipe.choicesFor(spec.id(), selection)) {
+				if (choice.id().equals(mutation)) {
+					return choice.descriptionKey().isBlank() ? null
+							: Component.translatable(choice.descriptionKey());
+				}
+			}
+			return null;
+		}
+		if (spec.type() == RecipeKnobSpec.Type.CHOICE) {
+			String current = selection.string(spec.id(), spec.defaultString());
+			for (RecipeKnobSpec.Choice choice : spec.choices()) {
+				if (choice.id().equals(current)) {
+					return choice.descriptionKey().isBlank() ? null
+							: Component.translatable(choice.descriptionKey());
+				}
+			}
+		}
+		return null;
+	}
+
+	private Component formatKnobValue(SpellRecipe recipe, RecipeKnobSpec spec, @Nullable Object raw,
+			SpellRecipeSelection selection) {
+		return switch (spec.type()) {
+			case CHOICE -> {
+				String current = raw == null ? spec.defaultString() : String.valueOf(raw);
+				Component labelValue = Component.literal(current);
+				for (RecipeKnobSpec.Choice choice : spec.choices()) {
+					if (choice.id().equals(current)) {
+						labelValue = Component.translatableWithFallback(choice.labelKey(), current);
+						break;
+					}
+				}
+				yield labelValue;
+			}
+			case WORD_SLOT -> {
+				Identifier id = raw instanceof String text ? UiKit.parseIdentifier(text) : null;
+				yield id == null ? Component.translatable("voicesorcery.advanced.none") : UiKit.wordName(id);
+			}
+			case MUTATION_SLOT -> {
+				String current = raw == null ? "" : String.valueOf(raw).trim();
+				if (current.isEmpty()) {
+					yield Component.translatable("voicesorcery.recipe.knob.mutation.none");
+				}
+				Identifier id = UiKit.parseIdentifier(current);
+				yield id == null ? Component.empty() : UiKit.mutationName(id);
+			}
+			case BOOLEAN -> Boolean.TRUE.equals(raw)
+					? Component.translatable("voicesorcery.advanced.on")
+					: Component.translatable("voicesorcery.advanced.off");
+			case INTEGER -> {
+				int value = raw instanceof Number number ? (int) Math.round(number.doubleValue())
+						: spec.defaultInteger();
+				Component text = Component.literal(String.valueOf(value));
+				yield spec.hasUnit() ? Component.empty().append(text).append(" ")
+						.append(Component.translatable(spec.unitKey())) : text;
+			}
+			case NUMBER -> {
+				double value = raw instanceof Number number ? number.doubleValue() : spec.defaultNumber();
+				String number = java.math.BigDecimal.valueOf(value).stripTrailingZeros().toPlainString();
+				Component text = Component.literal(number);
+				yield spec.hasUnit() ? Component.empty().append(text).append(" ")
+						.append(Component.translatable(spec.unitKey())) : text;
+			}
+		};
+	}
+
+	private FrameLayout buildGuidedSummaryCard(Font font, int cardWidth) {
+		int innerWidth = Math.max(0, cardWidth - 2 * TableStyle.CARD_PAD);
+		SpellRecipe recipe = state.guidedRecipe();
+		SpellRecipeSelection selection = state.guidedSelection();
+		LinearLayout content = LinearLayout.vertical().spacing(TableStyle.GAP);
+		content.addChild(TableTextWidget.wrapped(font,
+				Component.translatable("voicesorcery.advanced.guided.summary_heading",
+						Component.translatable(recipe.titleKey()), Component.translatable(recipe.roleKey())),
+				innerWidth, UiKit.COLOR_ACCENT, 3));
+		content.addChild(TableTextWidget.wrapped(font, Component.translatable(recipe.descriptionKey()),
+				innerWidth, UiKit.COLOR_TEXT, 4));
+		Identifier effect = selection.effect();
+		Identifier mutation = selection.mutation();
+		Component effectName = effect == null ? Component.translatable("voicesorcery.advanced.none")
+				: UiKit.wordName(effect);
+		Component mutationName = mutation == null ? Component.translatable("voicesorcery.advanced.none")
+				: UiKit.mutationName(mutation);
+		content.addChild(TableTextWidget.wrapped(font,
+				Component.translatable("voicesorcery.advanced.guided.summary_carries", effectName, mutationName),
+				innerWidth, UiKit.COLOR_INFO, 4));
+		String choicesSummary = guidedChoicesSummary(recipe, selection);
+		if (!choicesSummary.isBlank()) {
+			content.addChild(TableTextWidget.wrapped(font,
+					Component.translatable("voicesorcery.advanced.guided.summary_choices", choicesSummary),
+					innerWidth, UiKit.COLOR_MUTED, 8));
+		}
+		CandidateView generated = architectState.hasCandidates() ? architectState.selectedCandidate() : null;
+		if (generated != null) {
+			for (String assumption : generated.assumptions()) {
+				content.addChild(TableTextWidget.wrapped(font,
+						Component.translatable("voicesorcery.spellcraft.candidate.assumption", assumption),
+						innerWidth, UiKit.COLOR_MUTED, 3));
+			}
+			for (String unsupported : generated.unsupportedRequests()) {
+				content.addChild(TableTextWidget.wrapped(font,
+						Component.translatable("voicesorcery.spellcraft.candidate.unsupported", unsupported),
+						innerWidth, UiKit.COLOR_WARNING, 3));
+			}
+		}
+		return TableCards.panel(content, cardWidth,
+				Component.translatable("voicesorcery.advanced.guided.summary_title"));
+	}
+
+	private String guidedChoicesSummary(SpellRecipe recipe, SpellRecipeSelection selection) {
+		List<String> parts = new ArrayList<>();
+		for (RecipeKnobSpec spec : recipe.knobs()) {
+			if (!spec.isVisible(selection) || SpellRecipe.EFFECT_KNOB.equals(spec.id())
+					|| SpellRecipe.MUTATION_KNOB.equals(spec.id())) {
+				continue;
+			}
+			Object value = selection.value(spec.id());
+			Component label = Component.translatable(spec.labelKey());
+			Component formatted = formatKnobValue(recipe, spec, value == null ? spec.defaultValue() : value,
+					selection);
+			parts.add(label.getString() + ": " + formatted.getString());
+		}
+		return String.join(" · ", parts);
 	}
 
 	private Layout buildLockedContent(Font font, int contentWidth, int contentHeight) {
@@ -188,6 +932,7 @@ public final class AdvancedForgeTab extends TableTab {
 				Component.translatable("voicesorcery.advanced.templates_hint"), innerWidth,
 				UiKit.COLOR_MUTED, 2));
 		List<SpellcraftTemplates.Template> templates = SpellcraftTemplates.all();
+		Set<Identifier> knownWords = knownWords(screen.sync());
 		TableLayout.GridPlan plan = TableLayout.grid(innerWidth, 116, templates.size(), TableStyle.GAP);
 		int columns = Math.max(1, plan.columns());
 		GridLayout grid = new GridLayout();
@@ -198,11 +943,37 @@ public final class AdvancedForgeTab extends TableTab {
 					"voicesorcery.advanced.template." + template.id(), template.displayName());
 			Button button = Button.builder(label, b -> selectTemplate(template.id()))
 					.bounds(0, 0, Math.max(0, plan.cellWidth()), TableStyle.BUTTON_HEIGHT).build();
-			grid.addChild(button, index / columns, index % columns);
+			List<Identifier> missing = template.missingWords(knownWords);
+			Component badges = templateBadges(template, missing);
+			TableTextWidget badgeText = TableTextWidget.wrapped(font, badges, Math.max(0, plan.cellWidth()),
+					missing.isEmpty() ? UiKit.COLOR_MUTED : UiKit.COLOR_WARNING, 3);
+			LinearLayout cell = LinearLayout.vertical().spacing(1);
+			cell.addChild(button);
+			cell.addChild(badgeText);
+			cell.arrangeElements();
+			grid.addChild(cell, index / columns, index % columns);
 		}
 		grid.arrangeElements();
 		content.addChild(grid);
 		return TableCards.panel(content, cardWidth, Component.translatable("voicesorcery.advanced.templates_title"));
+	}
+
+	private static Set<Identifier> knownWords(@Nullable TableSyncS2C sync) {
+		Set<Identifier> known = new LinkedHashSet<>();
+		if (sync == null) {
+			return known;
+		}
+		for (String raw : sync.knownWords()) {
+			Identifier id = UiKit.parseIdentifier(raw);
+			if (id != null) {
+				known.add(id);
+			}
+		}
+		return known;
+	}
+
+	private static Component templateBadges(SpellcraftTemplates.Template template, List<Identifier> missing) {
+		return requirementBadges(template.requiredTier(), missing);
 	}
 
 	private void selectTemplate(String templateId) {
@@ -698,17 +1469,12 @@ public final class AdvancedForgeTab extends TableTab {
 		if (preview == null) {
 			return Component.translatable("voicesorcery.table.preview.loading");
 		}
+		Component blocker = AdvancedPreviewPanel.primaryBlocker(preview);
+		if (blocker != null) {
+			return blocker;
+		}
 		if (!preview.previewAvailable()) {
 			return Component.translatable("voicesorcery.table.preview.unavailable");
-		}
-		if (!preview.nameError().isEmpty()) {
-			return UiKit.errorText(preview.nameError(), "");
-		}
-		if (!preview.errors().isEmpty()) {
-			return AdvancedPreviewPanel.errorText(preview.errors().get(0));
-		}
-		if (!preview.affordable()) {
-			return Component.translatable("voicesorcery.table.preview.not_affordable");
 		}
 		return Component.translatable("voicesorcery.table.preview.inscription_cost",
 				preview.paperCost(), preview.inscriptionAetherCost(), preview.paperHave(), preview.aetherHave());
@@ -721,13 +1487,10 @@ public final class AdvancedForgeTab extends TableTab {
 			return UiKit.COLOR_WARNING;
 		}
 		AdvancedForgePreviewS2C preview = state.preview();
-		if (preview == null || !preview.previewAvailable()) {
+		if (preview == null) {
 			return UiKit.COLOR_MUTED;
 		}
-		if (!preview.nameError().isEmpty() || !preview.errors().isEmpty() || !preview.affordable()) {
-			return UiKit.COLOR_BAD;
-		}
-		return UiKit.COLOR_GOOD;
+		return AdvancedPreviewPanel.primaryBlocker(preview) == null ? UiKit.COLOR_GOOD : UiKit.COLOR_BAD;
 	}
 
 	@Override

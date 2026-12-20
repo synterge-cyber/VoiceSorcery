@@ -12,6 +12,7 @@ import dev.voicesorcery.network.AdvancedForgePreviewS2C;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
 import org.jetbrains.annotations.Nullable;
 
 /** Server-authoritative Advanced Forge preview card with full budget/Shout/error data. */
@@ -82,9 +83,15 @@ public final class AdvancedPreviewPanel {
 			return lines;
 		}
 		if (preview.previewAvailable()) {
+			Component requiredName = preview.requiredTier().isEmpty()
+					? Component.translatable("voicesorcery.wand.none")
+					: UiKit.wandName(preview.requiredTier());
 			lines.add(line(Component.translatable("voicesorcery.advanced.preview.stats",
-					preview.weight(), preview.castAetherCost(), preview.requiredTier().isEmpty()
-							? "?" : preview.requiredTier()), UiKit.COLOR_TEXT, 2, 0));
+					preview.weight(), preview.castAetherCost(), requiredName), UiKit.COLOR_TEXT, 2, 0));
+			if (!preview.requiredTier().isEmpty() || !preview.heldTier().isEmpty()) {
+				lines.add(line(tierRequirementText(preview),
+						tierRequirementMet(preview) ? UiKit.COLOR_GOOD : UiKit.COLOR_WARNING, 2, 0));
+			}
 			lines.add(line(Component.translatable("voicesorcery.table.preview.scaling",
 					Component.translatableWithFallback("voicesorcery.wand." + preview.powerTier(),
 							preview.powerTier()),
@@ -156,6 +163,11 @@ public final class AdvancedPreviewPanel {
 				lines.add(line(Component.translatable("voicesorcery.table.preview.not_ready"), UiKit.COLOR_BAD, 2, 2));
 			}
 		}
+		if (!preview.missingWords().isEmpty()) {
+			lines.add(line(missingWordsText(preview), UiKit.COLOR_BAD, 3, 0));
+			lines.add(line(Component.translatable("voicesorcery.table.preview.missing_words_hint"),
+					UiKit.COLOR_MUTED, 2, 2));
+		}
 		if (!preview.nameError().isEmpty()) {
 			lines.add(line(UiKit.errorText(preview.nameError(), ""), UiKit.COLOR_BAD, 2, 0));
 		}
@@ -192,5 +204,89 @@ public final class AdvancedPreviewPanel {
 			return Component.translatableWithFallback(error.translationKey(), fallback.getString());
 		}
 		return UiKit.errorText(error.code(), error.detail());
+	}
+
+	public static String missingWordNames(AdvancedForgePreviewS2C preview) {
+		if (preview == null || preview.missingWords().isEmpty()) {
+			return "";
+		}
+		List<String> names = new ArrayList<>();
+		for (String raw : preview.missingWords()) {
+			Identifier id = UiKit.parseIdentifier(raw);
+			names.add(id == null ? raw : UiKit.wordName(id).getString());
+		}
+		return String.join(", ", names);
+	}
+
+	public static Component missingWordsText(AdvancedForgePreviewS2C preview) {
+		return Component.translatable("voicesorcery.table.preview.missing_words", missingWordNames(preview));
+	}
+
+	public static Component tierRequirementText(AdvancedForgePreviewS2C preview) {
+		if (preview == null) {
+			return Component.empty();
+		}
+		Component required = UiKit.wandName(preview.requiredTier());
+		Component held = UiKit.wandName(preview.heldTier());
+		return Component.translatable("voicesorcery.table.preview.tier_requirement", required, held);
+	}
+
+	public static boolean tierRequirementMet(@Nullable AdvancedForgePreviewS2C preview) {
+		if (preview == null) {
+			return false;
+		}
+		String required = preview.requiredTier() == null ? "" : preview.requiredTier().trim().toLowerCase(Locale.ROOT);
+		String held = preview.heldTier() == null ? "" : preview.heldTier().trim().toLowerCase(Locale.ROOT);
+		if (required.isEmpty()) {
+			return true;
+		}
+		if ("masters".equals(required)) {
+			return "masters".equals(held);
+		}
+		if ("adept".equals(required)) {
+			return "adept".equals(held) || "masters".equals(held);
+		}
+		return required.equals(held);
+	}
+
+	/**
+	 * Primary structured blocker for the footer and Inscribe disabled reason.
+	 * Returns null only when the preview is available and can be inscribed.
+	 */
+	public static @Nullable Component primaryBlocker(@Nullable AdvancedForgePreviewS2C preview) {
+		if (preview == null) {
+			return Component.translatable("voicesorcery.table.preview.loading");
+		}
+		if (!preview.tierOk()) {
+			return Component.translatable("voicesorcery.table.reason.adept_required");
+		}
+		if (!preview.requiredTier().isEmpty() && !tierRequirementMet(preview)) {
+			return Component.translatable("voicesorcery.table.reason.masters_required");
+		}
+		if (!preview.missingWords().isEmpty()) {
+			return missingWordsText(preview);
+		}
+		if (!preview.nameError().isEmpty()) {
+			return UiKit.errorText(preview.nameError(), "");
+		}
+		if (!preview.errors().isEmpty()) {
+			return errorText(preview.errors().get(0));
+		}
+		if (!preview.ownershipOk()) {
+			return Component.translatable("voicesorcery.table.reason.word_not_owned");
+		}
+		if (!preview.complexityOk() || !preview.powerOk() || !preview.budgetWithin()) {
+			return Component.translatable("voicesorcery.table.reason.budget_exceeded");
+		}
+		if (!preview.affordable()) {
+			return Component.translatable("voicesorcery.table.preview.not_affordable");
+		}
+		if (!preview.previewAvailable()) {
+			return Component.translatable("voicesorcery.table.preview.unavailable");
+		}
+		if (!preview.canInscribe()) {
+			return Component.translatable("voicesorcery.table.preview.not_ready");
+		}
+		return null;
 	}
 }

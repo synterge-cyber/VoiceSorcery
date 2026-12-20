@@ -66,7 +66,9 @@ public record AdvancedForgePreviewS2C(
 		List<String> trials,
 		int voiceChannelTicks,
 		int voiceCooldownTicks,
-		String authoredDocumentJson
+		String authoredDocumentJson,
+		String heldTier,
+		List<String> missingWords
 ) implements CustomPacketPayload {
 	public record PreviewError(String code, String detail, String translationKey) {
 		public PreviewError {
@@ -80,6 +82,7 @@ public record AdvancedForgePreviewS2C(
 	public static final int MAX_CODE = SpellShareCode.MAX_CODE_CHARS;
 	public static final int MAX_ERRORS = 32;
 	public static final int MAX_TRIALS = 8;
+	public static final int MAX_MISSING_WORDS = 32;
 	public static final Type<AdvancedForgePreviewS2C> TYPE = new Type<>(VoiceSorcery.id("advanced_forge_preview"));
 	public static final StreamCodec<RegistryFriendlyByteBuf, AdvancedForgePreviewS2C> STREAM_CODEC =
 			CustomPacketPayload.codec(AdvancedForgePreviewS2C::write, AdvancedForgePreviewS2C::read);
@@ -130,6 +133,37 @@ public record AdvancedForgePreviewS2C(
 		voiceChannelTicks = Math.max(0, voiceChannelTicks);
 		voiceCooldownTicks = Math.max(0, voiceCooldownTicks);
 		authoredDocumentJson = authoredDocumentJson == null ? "" : authoredDocumentJson;
+		heldTier = heldTier == null ? "" : heldTier.trim();
+		if (heldTier.length() > 64) {
+			heldTier = heldTier.substring(0, 64);
+		}
+		missingWords = normalizeMissingWords(missingWords);
+	}
+
+	/** Backwards-compatible constructor for fixtures predating heldTier/missingWords. */
+	public AdvancedForgePreviewS2C(int requestId, boolean previewAvailable, List<PreviewError> errors,
+			String nameError, String canonicalDocumentJson, String shareCode, String signature, int weight,
+			int castAetherCost, int channelTicks, int cooldownTicks, int chargeTicks, int durationTicks,
+			double healthToll, int maxTargets, double areaBlocks, double expectedTotalDamage,
+			String effectSummary, String controlNote, int complexityUsed, int complexityLimit, int powerUsed,
+			int powerLimit, int basePowerLimit, int chargeAllowance, int tollAllowance, boolean budgetWithin,
+			boolean knownSignature, int paperCost, int inscriptionAetherCost, int paperHave, int aetherHave,
+			boolean affordable, boolean canInscribe, boolean sessionValid, boolean ownershipOk, boolean tierOk,
+			boolean complexityOk, boolean powerOk, String requiredTier, String powerTier,
+			double damageMultiplier, double controlMultiplier, int focusPoints, boolean shoutAvailable,
+			String shoutReason, int shoutAetherCost, int shoutCooldownTicks, int shoutChannelTicks,
+			double shoutAreaBlocks, double shoutExpectedDamage, List<String> trials, int voiceChannelTicks,
+			int voiceCooldownTicks, String authoredDocumentJson) {
+		this(requestId, previewAvailable, errors, nameError, canonicalDocumentJson, shareCode, signature,
+				weight, castAetherCost, channelTicks, cooldownTicks, chargeTicks, durationTicks, healthToll,
+				maxTargets, areaBlocks, expectedTotalDamage, effectSummary, controlNote, complexityUsed,
+				complexityLimit, powerUsed, powerLimit, basePowerLimit, chargeAllowance, tollAllowance,
+				budgetWithin, knownSignature, paperCost, inscriptionAetherCost, paperHave, aetherHave,
+				affordable, canInscribe, sessionValid, ownershipOk, tierOk, complexityOk, powerOk,
+				requiredTier, powerTier, damageMultiplier, controlMultiplier, focusPoints, shoutAvailable,
+				shoutReason, shoutAetherCost, shoutCooldownTicks, shoutChannelTicks, shoutAreaBlocks,
+				shoutExpectedDamage, trials, voiceChannelTicks, voiceCooldownTicks, authoredDocumentJson,
+				"", List.of());
 	}
 
 	public static AdvancedForgePreviewS2C invalid(int requestId, String code, String detail) {
@@ -139,7 +173,8 @@ public record AdvancedForgePreviewS2C(
 						"voicesorcery.program.error." + (code == null ? "invalid_program" : code))),
 				"", "", "", "", 0, 0, 0, 0, 0, 0, 0.0, 0, 0.0, 0.0, "", "",
 				0, 0, 0, 0, 0, 0, 0, false, false, 0, 0, 0, 0, false, false, false, false, false,
-				false, false, "", "", 0.0, 0.0, 0, false, "", 0, 0, 0, 0.0, 0.0, List.of(), 0, 0, "");
+				false, false, "", "", 0.0, 0.0, 0, false, "", 0, 0, 0, 0.0, 0.0, List.of(), 0, 0, "",
+				"", List.of());
 	}
 
 	private void write(RegistryFriendlyByteBuf buffer) {
@@ -206,6 +241,11 @@ public record AdvancedForgePreviewS2C(
 		buffer.writeVarInt(voiceChannelTicks);
 		buffer.writeVarInt(voiceCooldownTicks);
 		buffer.writeUtf(authoredDocumentJson, MAX_JSON);
+		buffer.writeUtf(heldTier, 64);
+		buffer.writeVarInt(missingWords.size());
+		for (String word : missingWords) {
+			buffer.writeUtf(word, 128);
+		}
 	}
 
 	private static AdvancedForgePreviewS2C read(RegistryFriendlyByteBuf buffer) {
@@ -272,6 +312,15 @@ public record AdvancedForgePreviewS2C(
 		int voiceChannelTicks = buffer.readVarInt();
 		int voiceCooldownTicks = buffer.readVarInt();
 		String authoredDocumentJson = buffer.readUtf(MAX_JSON);
+		String heldTier = buffer.readUtf(64);
+		int missingCount = buffer.readVarInt();
+		if (missingCount < 0 || missingCount > MAX_MISSING_WORDS) {
+			throw new IllegalArgumentException("Invalid missing word count: " + missingCount);
+		}
+		List<String> missingWords = new ArrayList<>(missingCount);
+		for (int i = 0; i < missingCount; i++) {
+			missingWords.add(buffer.readUtf(128));
+		}
 		return new AdvancedForgePreviewS2C(requestId, previewAvailable, errors, nameError,
 				canonicalDocumentJson, shareCode, signature, weight, castAetherCost, channelTicks,
 				cooldownTicks, chargeTicks, durationTicks, healthToll, maxTargets, areaBlocks,
@@ -281,7 +330,22 @@ public record AdvancedForgePreviewS2C(
 				canInscribe, sessionValid, ownershipOk, tierOk, complexityOk, powerOk, requiredTier,
 				powerTier, damageMultiplier, controlMultiplier, focusPoints, shoutAvailable, shoutReason,
 				shoutAetherCost, shoutCooldownTicks, shoutChannelTicks, shoutAreaBlocks,
-				shoutExpectedDamage, trials, voiceChannelTicks, voiceCooldownTicks, authoredDocumentJson);
+				shoutExpectedDamage, trials, voiceChannelTicks, voiceCooldownTicks, authoredDocumentJson,
+				heldTier, missingWords);
+	}
+
+	private static List<String> normalizeMissingWords(List<String> values) {
+		if (values == null || values.isEmpty()) {
+			return List.of();
+		}
+		return values.stream()
+				.filter(value -> value != null && !value.isBlank())
+				.map(String::trim)
+				.map(value -> value.length() > 128 ? value.substring(0, 128) : value)
+				.distinct()
+				.sorted()
+				.limit(MAX_MISSING_WORDS)
+				.toList();
 	}
 
 	@Override

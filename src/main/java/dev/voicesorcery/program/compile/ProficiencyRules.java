@@ -221,8 +221,17 @@ public final class ProficiencyRules {
 	private static int shapeAreaBlocks(ShapeNode shape, ServerConfig config) {
 		double area = switch (shape.kind()) {
 			case SPHERE, ZONE -> {
-				double cap = Math.min(ServerConfig.HARD_MAX_AREA_RADIUS_CAP, config.spells.maxAreaRadius);
-				double radius = Math.min(cap, Math.max(0.0, shape.radius()));
+				double raw = Math.max(0.0, shape.radius());
+				double radius;
+				if (raw <= 4.0) {
+					double cap = Math.min(ServerConfig.HARD_MAX_AREA_RADIUS_CAP, config.spells.maxAreaRadius);
+					radius = Math.min(cap, raw);
+				} else {
+					// Above the classic tactical range, proficiency scoring grows
+					// sub-linearly; cost (aether/channel/cooldown) carries the scale
+					// instead of rejecting large authored spells as budget errors.
+					radius = Math.min(64.0, 4.0 + 0.5 * (Math.log(raw / 4.0) / Math.log(2.0)));
+				}
 				yield Math.PI * radius * radius;
 			}
 			case CONE -> Math.toRadians(Math.max(0.0, shape.halfAngleDegrees()))

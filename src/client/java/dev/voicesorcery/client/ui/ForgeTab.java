@@ -77,12 +77,7 @@ public final class ForgeTab extends TableTab {
 	private double previewScrollOffset;
 
 	public ForgeTab(ArcaneTableScreen screen) {
-		super(screen);
-	}
-
-	@Override
-	String titleKey() {
-		return "voicesorcery.table.tab.forge";
+		super(screen, TableTabInfo.FORGE);
 	}
 
 	@Override
@@ -249,6 +244,7 @@ public final class ForgeTab extends TableTab {
 		stackedLayout = true;
 		int innerWidth = TableLayout.scrollContentWidth(contentWidth);
 		LinearLayout content = LinearLayout.vertical().spacing(TableStyle.SECTION_GAP);
+		addStatusLines(content, font, innerWidth, sync);
 		content.addChild(buildPickerCard(font, innerWidth));
 		content.addChild(buildDialsCard(font, innerWidth, sync));
 		content.addChild(buildNoteCard(font, innerWidth));
@@ -269,6 +265,7 @@ public final class ForgeTab extends TableTab {
 		stackedLayout = false;
 		int leftInner = TableLayout.scrollContentWidth(regions.left().width());
 		LinearLayout leftContent = LinearLayout.vertical().spacing(TableStyle.SECTION_GAP);
+		addStatusLines(leftContent, font, leftInner, sync);
 		leftContent.addChild(buildPickerCard(font, leftInner));
 		leftContent.addChild(buildDialsCard(font, leftInner, sync));
 		leftContent.addChild(buildNoteCard(font, leftInner));
@@ -292,6 +289,13 @@ public final class ForgeTab extends TableTab {
 				regions.previewViewport().width(), regions.previewViewport().height());
 		topLevelWidgets.add(previewScroll.container());
 		return leftScroll.scrollLayout();
+	}
+
+	private static void addStatusLines(LinearLayout content, Font font, int innerWidth, TableSyncS2C sync) {
+		content.addChild(TableTextWidget.wrapped(font, UiKit.tableStatusLine(sync), innerWidth,
+				UiKit.COLOR_TEXT, 2));
+		content.addChild(TableTextWidget.wrapped(font, UiKit.tableCapsLine(sync), innerWidth,
+				UiKit.COLOR_MUTED, 2));
 	}
 
 	private FrameLayout buildPickerCard(Font font, int cardWidth) {

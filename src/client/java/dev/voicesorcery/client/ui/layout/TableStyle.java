@@ -24,19 +24,20 @@ public final class TableStyle {
 
 	/** TabNavigationBar always renders at y = 0 with a fixed 24 px height. */
 	public static final int TAB_BAR_HEIGHT = 24;
-	/** Header height when the title and two status lines can sit side by side. */
-	public static final int HEADER_HEIGHT_WIDE = 24;
-	/** Header height when the title and two status lines need three stacked lines. */
-	public static final int HEADER_HEIGHT_NARROW = 32;
+	/** Dedicated purpose strip directly below the tab bar (up to two wrapped lines). */
+	public static final int PURPOSE_HEIGHT = 22;
+	/**
+	 * The old always-visible header title/status block was removed; tab content
+	 * starts directly below the tab bar/notice. Kept as zero-height tokens so
+	 * existing shell rects stay non-overlapping and testable.
+	 */
+	public static final int HEADER_HEIGHT_WIDE = 0;
+	public static final int HEADER_HEIGHT_NARROW = 0;
 	public static final int NOTICE_HEIGHT = 20;
 	public static final int FOOTER_HEIGHT = 22;
 	public static final int FOOTER_ROW_HEIGHT = 18;
-	/**
-	 * HeaderAndFooterLayout reserves a fixed 30 px margin between its header
-	 * frame and its contents frame; TableLayout mirrors that gap so chrome and
-	 * tab content never overlap.
-	 */
-	public static final int CONTENT_GAP = 30;
+	/** Small breathing gap between the tab bar or notice and the content area. */
+	public static final int CONTENT_GAP = 4;
 
 	/** ScrollableLayout insets its content 10 px from the left edge. */
 	public static final int SCROLL_INSET = 10;

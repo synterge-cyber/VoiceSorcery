@@ -1,11 +1,12 @@
 package dev.voicesorcery.client.input;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
-import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 
 import dev.voicesorcery.client.CastClientState;
 import dev.voicesorcery.client.ProgressClientState;
@@ -13,6 +14,9 @@ import dev.voicesorcery.client.VoiceClientState;
 import dev.voicesorcery.client.ui.VoiceSettingsScreen;
 import dev.voicesorcery.client.voice.AudioCapture;
 import dev.voicesorcery.client.voice.ClientConfig;
+import dev.voicesorcery.client.voice.MicrophoneDevice;
+import dev.voicesorcery.client.voice.MicrophoneService;
+import dev.voicesorcery.client.voice.MicrophoneStream;
 import dev.voicesorcery.client.voice.VoiceCalibration;
 import dev.voicesorcery.client.voice.VoiceInputService;
 import dev.voicesorcery.network.CastBeginC2S;
@@ -123,7 +127,22 @@ public final class CastInputController implements VoiceInputService.Events {
 	private @Nullable GrimoireSyncS2C lastGrimoireSeen;
 	private @Nullable ProgressSyncS2C lastProgressSeen;
 	private @Nullable Boolean microphoneAvailableCache;
-	private @Nullable List<AudioCapture.CaptureDevice> microphoneDevices;
+	private final MicrophoneService microphones = new MicrophoneService();
+	private final ExecutorService microphoneExecutor = Executors.newSingleThreadExecutor(runnable -> {
+		Thread thread = new Thread(runnable, "voicesorcery-microphone");
+		thread.setDaemon(true);
+		return thread;
+	});
+	private volatile List<MicrophoneDevice> microphoneDevices = List.of();
+	private volatile String microphoneBackendId = "";
+	private volatile boolean microphoneRefreshPending;
+	private volatile boolean savedMicrophoneMissing;
+	private volatile @Nullable Component microphoneNotice;
+	private boolean microphoneNoticeIsMissing;
+	private volatile @Nullable MicrophoneDevice activeMicrophoneDevice;
+	private long voiceStartSequence;
+	private @Nullable String activeCaptureSelectionKey;
+	private boolean shutdown;
 
 	public CastInputController(Minecraft client, ClientConfig config) {
 		this.client = client;
@@ -292,66 +311,320 @@ public final class CastInputController implements VoiceInputService.Events {
 		this.feedbackUntilNanos = System.nanoTime() + Math.max(200L, durationMs) * 1_000_000L;
 	}
 
-	/** Available Java Sound capture mixers, refreshed when the settings screen opens. */
-	public List<AudioCapture.CaptureDevice> microphoneDevices() {
-		if (microphoneDevices == null) {
-			refreshMicrophoneDevices();
-		}
-		return List.copyOf(microphoneDevices);
+	/** Cached friendly capture devices for the active backend; never blocks. */
+	public List<MicrophoneDevice> microphoneDevices() {
+		return microphones == null ? List.of() : List.copyOf(microphoneDevices);
 	}
 
-	public void refreshMicrophoneDevices() {
-		microphoneDevices = AudioCapture.listCaptureDevices();
-	}
-
-	/** Null means automatic selection. */
+	/** Persisted saved device ID (stable raw backend ID), or null for Automatic. */
 	public @Nullable String selectedMicrophoneDevice() {
 		return config.microphoneDevice();
 	}
 
-	/**
-	 * Persists the chosen capture mixer. If the microphone is currently open
-	 * (voice casting or a temporary test), restarts it on the new device.
-	 */
-	public boolean selectMicrophoneDevice(@Nullable String deviceName) {
-		String normalized = deviceName == null ? null : deviceName.trim();
-		if (normalized != null && normalized.isEmpty()) {
-			normalized = null;
+	/** Effective device currently selected/resolved, or null for Automatic. */
+	public @Nullable MicrophoneDevice activeMicrophoneDevice() {
+		return activeMicrophoneDevice;
+	}
+
+	/** Backend ID that produced the current device list ("openal"/"javasound"). */
+	public String activeMicrophoneBackendId() {
+		return microphoneBackendId;
+	}
+
+	public boolean microphoneRefreshPending() {
+		return microphoneRefreshPending;
+	}
+
+	public boolean savedMicrophoneMissing() {
+		return savedMicrophoneMissing;
+	}
+
+	public @Nullable Component microphoneNotice() {
+		return microphoneNotice;
+	}
+
+	/** Asynchronously enumerates devices, migrates legacy selections, and retries seen devices. */
+	public void refreshMicrophoneDevices() {
+		if (shutdown) {
+			return;
 		}
-		if (Objects.equals(config.microphoneDevice(), normalized)) {
+		microphoneRefreshPending = true;
+		try {
+			microphoneExecutor.execute(() -> {
+				MicrophoneService.Snapshot snapshot = null;
+				MicrophoneService.Selection selection = null;
+				try {
+					snapshot = microphones.refresh();
+					selection = microphones.resolve(snapshot, config.microphoneBackend(), config.microphoneDevice());
+					if (selection.migrate()) {
+						config.setMicrophoneSelection(selection.migratedBackend(), selection.migratedDeviceId());
+					}
+				} catch (Throwable throwable) {
+					LOGGER.debug("Microphone refresh failed: {}", throwable.toString());
+				}
+				final MicrophoneService.Snapshot finalSnapshot = snapshot;
+				final MicrophoneService.Selection finalSelection = selection;
+				try {
+					client.execute(() -> finishMicrophoneRefresh(finalSnapshot, finalSelection));
+				} catch (RuntimeException exception) {
+					microphoneRefreshPending = false;
+				}
+			});
+		} catch (RejectedExecutionException exception) {
+			microphoneRefreshPending = false;
+		}
+	}
+
+	private void finishMicrophoneRefresh(@Nullable MicrophoneService.Snapshot snapshot,
+			@Nullable MicrophoneService.Selection selection) {
+		microphoneRefreshPending = false;
+		if (shutdown || snapshot == null || selection == null) {
+			return;
+		}
+		applyMicrophoneSnapshot(snapshot, selection);
+		if (activeCaptureSelectionKey == null || !voice.isRunning()) {
+			return;
+		}
+		String nextKey = selectionKey(selection);
+		if (!activeCaptureSelectionKey.equals(nextKey)) {
+			restartCaptureForCurrentSelection();
+		}
+	}
+
+	private void applyMicrophoneSnapshot(MicrophoneService.Snapshot snapshot,
+			@Nullable MicrophoneService.Selection selection) {
+		microphoneBackendId = snapshot.backendId();
+		microphoneDevices = snapshot.devices();
+		if (selection == null) {
+			return;
+		}
+		activeMicrophoneDevice = selection.effectiveDevice();
+		savedMicrophoneMissing = selection.missingSavedDevice();
+		if (selection.missingSavedDevice()) {
+			setMicrophoneNotice(Component.translatable("voicesorcery.settings.device_missing_notice"), true);
+		} else if (microphoneNoticeIsMissing) {
+			setMicrophoneNotice(null, false);
+		}
+	}
+
+	private void setMicrophoneNotice(@Nullable Component notice, boolean missing) {
+		microphoneNotice = notice;
+		microphoneNoticeIsMissing = missing;
+	}
+
+	private static String selectionKey(@Nullable MicrophoneService.Selection selection) {
+		if (selection == null) {
+			return "";
+		}
+		if (selection.openBackendId() == null || selection.openDeviceId() == null) {
+			return "auto";
+		}
+		return selection.openBackendId() + "|" + selection.openDeviceId();
+	}
+
+	/**
+	 * Persists the chosen backend/device. Switching while voice casting or a
+	 * microphone test is active stops the old capture and starts the new one;
+	 * an active test is restarted on the newly-selected device.
+	 */
+	public boolean selectMicrophoneDevice(@Nullable String backendId, @Nullable String deviceId) {
+		String normalizedDevice = deviceId == null || deviceId.isBlank() ? null : deviceId.trim();
+		String normalizedBackend = normalizedDevice == null ? null : normalizeBackendValue(backendId);
+		if (Objects.equals(config.microphoneBackend(), normalizedBackend)
+				&& Objects.equals(config.microphoneDevice(), normalizedDevice)) {
+			setMicrophoneNotice(Component.translatable("voicesorcery.settings.device_selected"), false);
 			return true;
 		}
-		config.setMicrophoneDevice(normalized);
+		config.setMicrophoneSelection(normalizedBackend, normalizedDevice);
 		microphoneAvailableCache = null;
+		boolean restartTest = calibrationPending;
+		boolean shouldRestart = mode == CastInputMode.VOICE || temporaryMicForTest
+				|| voice.isRunning() || restartTest;
 		calibrationPending = false;
 		lastCalibration = VoiceCalibration.Result.unavailable("not_tested");
 		lastCalibrationMixer = "";
-		boolean wasRunning = voice.isRunning();
-		if (!wasRunning) {
+		savedMicrophoneMissing = false;
+		activeMicrophoneDevice = findCachedDevice(normalizedBackend, normalizedDevice);
+		setMicrophoneNotice(Component.translatable("voicesorcery.settings.device_selected"), false);
+		if (!shouldRestart) {
+			stopVoice();
 			return true;
 		}
-		voice.stop();
 		boolean voiceMode = mode == CastInputMode.VOICE;
-		if (!voiceMode && !temporaryMicForTest) {
-			return true;
+		stopVoice();
+		if (restartTest) {
+			return testMicrophone();
 		}
-		VoiceInputService.StartResult result = startVoice();
-		if (!result.success()) {
-			microphoneAvailableCache = Boolean.FALSE;
-			temporaryMicForTest = false;
-			if (voiceMode) {
-				mode = CastInputMode.KEYBOARD;
-				config.setVoiceCastingEnabled(false);
-				notifyFallback(result.errorCode(), true);
-			}
-			return false;
+		if (voiceMode) {
+			startVoiceAsync((success, errorCode) -> {
+				if (!success) {
+					microphoneAvailableCache = Boolean.FALSE;
+					temporaryMicForTest = false;
+					if (sessionReady && mode == CastInputMode.VOICE) {
+						mode = CastInputMode.KEYBOARD;
+						config.setVoiceCastingEnabled(false);
+						setMicrophoneNotice(Component.translatable("voicesorcery.settings.device_failed"), false);
+						notifyFallback(errorCode, true);
+					}
+					return;
+				}
+				microphoneAvailableCache = Boolean.TRUE;
+			});
+		} else if (temporaryMicForTest) {
+			return testMicrophone();
 		}
-		microphoneAvailableCache = Boolean.TRUE;
 		return true;
 	}
 
-	private VoiceInputService.StartResult startVoice() {
-		return voice.start(config.microphoneDevice());
+	/** Backwards-compatible single-argument selection using the active backend. */
+	public boolean selectMicrophoneDevice(@Nullable String deviceName) {
+		String normalized = deviceName == null || deviceName.isBlank() ? null : deviceName.trim();
+		if (normalized == null) {
+			return selectMicrophoneDevice(null, null);
+		}
+		String backend = microphoneBackendId.isBlank() ? config.microphoneBackend() : microphoneBackendId;
+		return selectMicrophoneDevice(backend, normalized);
+	}
+
+	private @Nullable MicrophoneDevice findCachedDevice(@Nullable String backendId, @Nullable String deviceId) {
+		if (deviceId == null) {
+			return null;
+		}
+		for (MicrophoneDevice device : microphoneDevices) {
+			if (device.id().equals(deviceId)) {
+				return device;
+			}
+		}
+		return null;
+	}
+
+	private static @Nullable String normalizeBackendValue(@Nullable String backend) {
+		if (backend == null || backend.isBlank()) {
+			return null;
+		}
+		String value = backend.trim().toLowerCase(java.util.Locale.ROOT);
+		return "openal".equals(value) || "javasound".equals(value) ? value : null;
+	}
+
+	private void stopVoice() {
+		voiceStartSequence++;
+		voice.stop();
+		activeCaptureSelectionKey = null;
+	}
+
+	/**
+	 * Starts capture off the render thread. The worker refreshes devices,
+	 * migrates legacy selections, resolves a missing saved device to Automatic,
+	 * and opens the backend stream before handing it back to the main thread.
+	 */
+	private void startVoiceAsync(java.util.function.BiConsumer<Boolean, String> callback) {
+		if (shutdown) {
+			callback.accept(false, "engine_failed");
+			return;
+		}
+		final long operation = ++voiceStartSequence;
+		try {
+			microphoneExecutor.execute(() -> {
+				MicrophoneService.Snapshot snapshot = null;
+				MicrophoneService.Selection selection = null;
+				MicrophoneStream opened = null;
+				AudioCapture.CaptureException failure = null;
+				try {
+					snapshot = microphones.refresh();
+					selection = microphones.resolve(snapshot, config.microphoneBackend(), config.microphoneDevice());
+					if (selection.migrate()) {
+						config.setMicrophoneSelection(selection.migratedBackend(), selection.migratedDeviceId());
+					}
+					try {
+						opened = microphones.open(selection.openBackendId(), selection.openDeviceId());
+					} catch (AudioCapture.CaptureException exception) {
+						failure = exception;
+					} catch (RuntimeException exception) {
+						failure = new AudioCapture.CaptureException("engine_failed",
+								exception.getMessage() == null ? exception.toString() : exception.getMessage());
+					}
+				} catch (Throwable throwable) {
+					failure = new AudioCapture.CaptureException("engine_failed",
+							throwable.getMessage() == null ? throwable.toString() : throwable.getMessage());
+				}
+				final MicrophoneService.Snapshot finalSnapshot = snapshot;
+				final MicrophoneService.Selection finalSelection = selection;
+				final MicrophoneStream finalOpened = opened;
+				final AudioCapture.CaptureException finalFailure = failure;
+				try {
+					client.execute(() -> finishVoiceStart(operation, finalSnapshot, finalSelection,
+							finalOpened, finalFailure, callback));
+				} catch (RuntimeException exception) {
+					closeQuietly(finalOpened);
+				}
+			});
+		} catch (RejectedExecutionException exception) {
+			callback.accept(false, "engine_failed");
+		}
+	}
+
+	private void finishVoiceStart(long operation, @Nullable MicrophoneService.Snapshot snapshot,
+			@Nullable MicrophoneService.Selection selection, @Nullable MicrophoneStream opened,
+			@Nullable AudioCapture.CaptureException failure,
+			java.util.function.BiConsumer<Boolean, String> callback) {
+		if (operation != voiceStartSequence || shutdown) {
+			closeQuietly(opened);
+			return;
+		}
+		if (snapshot != null) {
+			applyMicrophoneSnapshot(snapshot, selection);
+		}
+		if (failure != null || opened == null) {
+			closeQuietly(opened);
+			callback.accept(false, failure == null ? "no_device" : failure.code());
+			return;
+		}
+		VoiceInputService.StartResult result = voice.startOpened(opened);
+		if (!result.success()) {
+			closeQuietly(opened);
+			callback.accept(false, result.errorCode());
+			return;
+		}
+		activeCaptureSelectionKey = selectionKey(selection);
+		callback.accept(true, "");
+	}
+
+	private static void closeQuietly(@Nullable MicrophoneStream stream) {
+		if (stream == null) {
+			return;
+		}
+		try {
+			stream.close();
+		} catch (RuntimeException ignored) {
+			// Close failures are not fatal during shutdown/fallback.
+		}
+	}
+
+	private void restartCaptureForCurrentSelection() {
+		boolean restartTest = calibrationPending;
+		boolean voiceMode = mode == CastInputMode.VOICE;
+		boolean temporaryTest = temporaryMicForTest;
+		stopVoice();
+		if (restartTest) {
+			testMicrophone();
+			return;
+		}
+		if (voiceMode) {
+			startVoiceAsync((success, errorCode) -> {
+				if (!success) {
+					microphoneAvailableCache = Boolean.FALSE;
+					if (sessionReady && mode == CastInputMode.VOICE) {
+						mode = CastInputMode.KEYBOARD;
+						config.setVoiceCastingEnabled(false);
+						notifyFallback(errorCode, true);
+					}
+				} else {
+					microphoneAvailableCache = Boolean.TRUE;
+				}
+			});
+		} else if (temporaryTest) {
+			testMicrophone();
+		}
 	}
 
 	public void tick(Minecraft client) {
@@ -423,28 +696,27 @@ public final class CastInputController implements VoiceInputService.Events {
 		boolean requested = explicit == null || explicit;
 		if (!requested) {
 			mode = CastInputMode.KEYBOARD;
-			if (voice.isRunning()) {
-				voice.stop();
-			}
+			stopVoice();
 		} else if (VoiceClientState.known() && !VoiceClientState.available()) {
 			mode = CastInputMode.KEYBOARD;
-			if (voice.isRunning()) {
-				voice.stop();
-			}
+			stopVoice();
 			if (explicit != null && explicit) {
 				notifyFallback("voice_unavailable", true);
 			}
 		} else {
 			// Until the server's voice-state packet arrives, start the microphone
-			// optimistically; onVoiceState(false) falls back cleanly if needed.
-			VoiceInputService.StartResult result = startVoice();
-			if (result.success()) {
-				mode = CastInputMode.VOICE;
-			} else {
-				mode = CastInputMode.KEYBOARD;
-				config.setVoiceCastingEnabled(false);
-				notifyFallback(result.errorCode(), true);
-			}
+			// optimistically off-thread; onVoiceState(false) falls back cleanly if needed.
+			mode = CastInputMode.VOICE;
+			startVoiceAsync((success, errorCode) -> {
+				if (!sessionReady) {
+					return;
+				}
+				if (!success) {
+					mode = CastInputMode.KEYBOARD;
+					config.setVoiceCastingEnabled(false);
+					notifyFallback(errorCode, true);
+				}
+			});
 		}
 	}
 
@@ -456,18 +728,20 @@ public final class CastInputController implements VoiceInputService.Events {
 		if (!available) {
 			if (mode == CastInputMode.VOICE) {
 				cancelListening();
-				voice.stop();
+				stopVoice();
 				temporaryMicForTest = false;
+				calibrationPending = false;
 				mode = CastInputMode.KEYBOARD;
 				notifyFallback("voice_unavailable", true);
 			}
 			return;
 		}
-		if (mode == CastInputMode.KEYBOARD && config.voiceModeRequested()) {
-			VoiceInputService.StartResult result = startVoice();
-			if (result.success()) {
-				mode = CastInputMode.VOICE;
-			}
+		if (mode == CastInputMode.KEYBOARD && config.voiceModeRequested() && !voice.isRunning()) {
+			startVoiceAsync((success, errorCode) -> {
+				if (success && sessionReady && mode == CastInputMode.KEYBOARD && config.voiceModeRequested()) {
+					mode = CastInputMode.VOICE;
+				}
+			});
 		}
 	}
 
@@ -555,9 +829,14 @@ public final class CastInputController implements VoiceInputService.Events {
 	public void toggleMode() {
 		if (mode == CastInputMode.VOICE) {
 			cancelListening();
+			if (calibrationPending) {
+				voice.cancelCalibration();
+				calibrationPending = false;
+				lastCalibration = VoiceCalibration.Result.unavailable("not_tested");
+			}
 			mode = CastInputMode.KEYBOARD;
 			config.setVoiceCastingEnabled(false);
-			voice.stop();
+			stopVoice();
 			temporaryMicForTest = false;
 			showFeedback(Component.translatable("voicesorcery.voice.mode.keyboard_on"), FeedbackTone.INFO, 1800L);
 			return;
@@ -568,16 +847,32 @@ public final class CastInputController implements VoiceInputService.Events {
 					FeedbackTone.WARNING, 2600L);
 			return;
 		}
-		VoiceInputService.StartResult result = startVoice();
-		if (!result.success()) {
-			mode = CastInputMode.KEYBOARD;
-			config.setVoiceCastingEnabled(false);
-			notifyFallback(result.errorCode(), true);
+		if (voice.isRunning()) {
+			if (calibrationPending) {
+				voice.cancelCalibration();
+				calibrationPending = false;
+				lastCalibration = VoiceCalibration.Result.unavailable("not_tested");
+			}
+			temporaryMicForTest = false;
+			mode = CastInputMode.VOICE;
+			config.setVoiceCastingEnabled(true);
+			showFeedback(Component.translatable("voicesorcery.voice.mode.voice_on"), FeedbackTone.INFO, 2200L);
 			return;
 		}
 		mode = CastInputMode.VOICE;
 		config.setVoiceCastingEnabled(true);
-		showFeedback(Component.translatable("voicesorcery.voice.mode.voice_on"), FeedbackTone.INFO, 2200L);
+		startVoiceAsync((success, errorCode) -> {
+			if (!sessionReady) {
+				return;
+			}
+			if (!success) {
+				mode = CastInputMode.KEYBOARD;
+				config.setVoiceCastingEnabled(false);
+				notifyFallback(errorCode, true);
+				return;
+			}
+			showFeedback(Component.translatable("voicesorcery.voice.mode.voice_on"), FeedbackTone.INFO, 2200L);
+		});
 	}
 
 	private void cycleSelection() {
@@ -613,12 +908,22 @@ public final class CastInputController implements VoiceInputService.Events {
 
 	private void startVoiceListening() {
 		if (!voice.isRunning()) {
-			VoiceInputService.StartResult result = startVoice();
-			if (!result.success()) {
-				fallbackToKeyboard(result.errorCode());
-				return;
-			}
+			startVoiceAsync((success, errorCode) -> {
+				if (!success) {
+					fallbackToKeyboard(errorCode);
+					return;
+				}
+				if (sessionReady && mode == CastInputMode.VOICE && client.screen == null
+						&& client.options != null && client.options.keyUse.isDown() && gestureHeld) {
+					beginVoiceListening();
+				}
+			});
+			return;
 		}
+		beginVoiceListening();
+	}
+
+	private void beginVoiceListening() {
 		if (VoiceClientState.known() && !VoiceClientState.available()) {
 			showFeedback(Component.translatable("voicesorcery.cast.feedback.voice_unavailable"),
 					FeedbackTone.WARNING, 2400L);
@@ -793,12 +1098,11 @@ public final class CastInputController implements VoiceInputService.Events {
 	private void fallbackToKeyboard(String errorCode) {
 		listening = false;
 		voice.cancelListening();
-		if (voice.isRunning()) {
-			voice.stop();
-		}
+		stopVoice();
 		mode = CastInputMode.KEYBOARD;
 		config.setVoiceCastingEnabled(false);
 		temporaryMicForTest = false;
+		calibrationPending = false;
 		notifyFallback(errorCode, true);
 	}
 
@@ -909,6 +1213,10 @@ public final class CastInputController implements VoiceInputService.Events {
 		calibrationPending = false;
 		lastCalibration = result == null ? VoiceCalibration.Result.unavailable("engine_failed") : result;
 		lastCalibrationMixer = mixerDescription == null ? "" : mixerDescription;
+		if (temporaryMicForTest && mode == CastInputMode.KEYBOARD) {
+			stopVoice();
+			temporaryMicForTest = false;
+		}
 	}
 
 	@Override
@@ -916,36 +1224,94 @@ public final class CastInputController implements VoiceInputService.Events {
 		if (!sessionReady) {
 			return;
 		}
+		if (temporaryMicForTest && mode == CastInputMode.KEYBOARD) {
+			calibrationPending = false;
+			lastCalibration = VoiceCalibration.Result.unavailable(errorCode);
+			lastCalibrationMixer = "";
+			temporaryMicForTest = false;
+			stopVoice();
+			setMicrophoneNotice(Component.translatable("voicesorcery.settings.test_failed",
+					errorText(errorCode)), false);
+			return;
+		}
 		fallbackToKeyboard(errorCode);
 	}
 
 	public boolean testMicrophone() {
-		if (!voice.isRunning()) {
-			VoiceInputService.StartResult result = startVoice();
-			if (!result.success()) {
+		if (shutdown) {
+			return false;
+		}
+		if (voice.isRunning()) {
+			return beginCalibrationNow();
+		}
+		if (mode == CastInputMode.KEYBOARD) {
+			temporaryMicForTest = true;
+		}
+		calibrationPending = true;
+		lastCalibration = VoiceCalibration.Result.unavailable("not_tested");
+		lastCalibrationMixer = "";
+		startVoiceAsync((success, errorCode) -> {
+			if (!success) {
 				microphoneAvailableCache = Boolean.FALSE;
-				lastCalibration = VoiceCalibration.Result.unavailable(result.errorCode());
+				lastCalibration = VoiceCalibration.Result.unavailable(errorCode);
 				lastCalibrationMixer = "";
 				calibrationPending = false;
-				return false;
+				temporaryMicForTest = false;
+				setMicrophoneNotice(Component.translatable("voicesorcery.settings.test_failed",
+						errorText(errorCode)), false);
+				return;
 			}
 			microphoneAvailableCache = Boolean.TRUE;
-			if (mode == CastInputMode.KEYBOARD) {
-				temporaryMicForTest = true;
-			}
-		}
+			calibrationPending = false;
+			beginCalibrationNow();
+		});
+		return true;
+	}
+
+	private boolean beginCalibrationNow() {
 		calibrationPending = false;
+		lastCalibration = VoiceCalibration.Result.unavailable("not_tested");
 		if (!voice.beginCalibration()) {
 			lastCalibration = VoiceCalibration.Result.unavailable("busy");
+			lastCalibrationMixer = "";
 			return false;
 		}
 		calibrationPending = true;
 		return true;
 	}
 
+	/** Stops an active test capture without affecting normal voice casting capture. */
+	public void stopMicrophoneTest() {
+		boolean wasTesting = calibrationPending || temporaryMicForTest;
+		if (!wasTesting) {
+			return;
+		}
+		boolean wasPending = calibrationPending;
+		voice.cancelCalibration();
+		calibrationPending = false;
+		if (!voice.isRunning()) {
+			// Also cancels a test capture open still in flight on the worker.
+			stopVoice();
+			temporaryMicForTest = false;
+		} else if (temporaryMicForTest && mode == CastInputMode.KEYBOARD) {
+			stopVoice();
+			temporaryMicForTest = false;
+		}
+		if (wasPending) {
+			lastCalibration = VoiceCalibration.Result.unavailable("stopped");
+			lastCalibrationMixer = "";
+		}
+	}
+
 	public void onSettingsClosed() {
 		if (temporaryMicForTest && mode == CastInputMode.KEYBOARD) {
-			voice.stop();
+			if (calibrationPending) {
+				voice.cancelCalibration();
+				calibrationPending = false;
+				lastCalibration = VoiceCalibration.Result.unavailable("not_tested");
+				lastCalibrationMixer = "";
+			}
+			stopVoice();
 			temporaryMicForTest = false;
 		}
 	}
@@ -955,7 +1321,7 @@ public final class CastInputController implements VoiceInputService.Events {
 		awaitingVoiceResult = false;
 		pendingVoiceRequestId = -1;
 		voice.cancelListening();
-		voice.stop();
+		stopVoice();
 		beginSent = false;
 		activeSessionId = null;
 		activePageId = null;
@@ -970,6 +1336,22 @@ public final class CastInputController implements VoiceInputService.Events {
 		lastProgressSeen = null;
 		feedbackText = null;
 		radial.reset();
+	}
+
+	/** Stops capture, cancels pending worker operations, and releases backend resources. */
+	public void shutdown() {
+		shutdown = true;
+		voiceStartSequence++;
+		listening = false;
+		awaitingVoiceResult = false;
+		pendingVoiceRequestId = -1;
+		calibrationPending = false;
+		temporaryMicForTest = false;
+		voice.cancelListening();
+		voice.stop();
+		activeCaptureSelectionKey = null;
+		microphoneExecutor.shutdownNow();
+		microphones.shutdown();
 	}
 
 	public void copySelectedFeedback() {

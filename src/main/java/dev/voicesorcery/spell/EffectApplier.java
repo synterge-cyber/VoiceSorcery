@@ -168,13 +168,27 @@ public final class EffectApplier {
 			boolean requireLineOfSight,
 			int maxTargets
 	) {
+		return applyArea(context, center, radius, directHit, requireLineOfSight, maxTargets,
+				context == null || context.config() == null ? 16 : context.config().caps.maxCandidateEntitiesPerHit);
+	}
+
+	/** Technical-limit variant used by resolved cast plans (no gameplay target cap). */
+	public static int applyArea(
+			SpellContext context,
+			Vec3 center,
+			double radius,
+			LivingEntity directHit,
+			boolean requireLineOfSight,
+			int maxTargets,
+			int candidateCap
+	) {
 		if (context == null || context.effectId() == null || radius <= 0.0 || center == null) {
 			return 0;
 		}
 		ServerLevel level = context.level();
 		AABB box = new AABB(center, center).inflate(radius);
 		Vec3 sightOrigin = requireLineOfSight ? burstSightOrigin(context, center) : center;
-		int cap = context.config().caps.maxCandidateEntitiesPerHit;
+		int cap = Math.max(1, candidateCap);
 		int[] evaluated = { 0 };
 		List<Entity> found = level.getEntities(context.caster(), box, entity -> {
 			if (evaluated[0] >= cap) {

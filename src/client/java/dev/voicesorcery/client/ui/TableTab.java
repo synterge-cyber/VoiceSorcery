@@ -17,13 +17,29 @@ import org.jetbrains.annotations.Nullable;
 /** One tab inside the Arcane Table screen. */
 abstract class TableTab implements Tab {
 	protected final ArcaneTableScreen screen;
+	protected final TableTabInfo info;
 	protected final List<AbstractWidget> topLevelWidgets = new ArrayList<>();
 
-	protected TableTab(ArcaneTableScreen screen) {
+	protected TableTab(ArcaneTableScreen screen, TableTabInfo info) {
 		this.screen = screen;
+		this.info = java.util.Objects.requireNonNull(info, "info");
 	}
 
-	abstract String titleKey();
+	TableTabInfo info() {
+		return info;
+	}
+
+	String titleKey() {
+		return info.titleKey();
+	}
+
+	String descriptionKey() {
+		return info.descriptionKey();
+	}
+
+	Component purpose() {
+		return info.description();
+	}
 
 	/** Builds this tab's measured scroll content and top-level widgets. */
 	@Nullable
@@ -40,6 +56,10 @@ abstract class TableTab implements Tab {
 
 	/** Called when this tab becomes the active tab (including initial selection). */
 	void onActivated() {
+	}
+
+	/** Called when another tab replaces this one. */
+	void onDeactivated() {
 	}
 
 	void onSync() {
@@ -67,6 +87,25 @@ abstract class TableTab implements Tab {
 		return UiKit.COLOR_MUTED;
 	}
 
+	boolean isFilterSearchFocused() {
+		return false;
+	}
+
+	int filterSearchCursor() {
+		return 0;
+	}
+
+	void restoreFilterSearchFocus(int cursor) {
+	}
+
+	boolean focusFilterSearch() {
+		return false;
+	}
+
+	boolean clearFilterOnEscape() {
+		return false;
+	}
+
 	@Override
 	public Component getTabTitle() {
 		return Component.translatable(titleKey());
@@ -74,7 +113,8 @@ abstract class TableTab implements Tab {
 
 	@Override
 	public Component getTabExtraNarration() {
-		return Component.translatable("voicesorcery.table.footer.hint");
+		return Component.translatable("voicesorcery.table.tab.narration",
+				info.title(), info.description());
 	}
 
 	@Override

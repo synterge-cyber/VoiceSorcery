@@ -69,20 +69,20 @@ public final class ProgramCapabilities {
 		Map<String, ParamSpec> emitterParams = new TreeMap<>();
 		add(emitterParams, "speed", ParamType.NUMBER, 0.0, 0.0, 20.0);
 		add(emitterParams, "lifetimeTicks", ParamType.INTEGER, 0, 0, 1200);
-		add(emitterParams, "maxTargets", ParamType.INTEGER, 1, 1, 64);
+		add(emitterParams, "maxTargets", ParamType.INTEGER, 1, 1, 1024);
 		add(emitterParams, "falloff", ParamType.NUMBER, 1.0, 0.0, 1.0);
-		add(emitterParams, "range", ParamType.NUMBER, 0.0, 0.0, 64.0);
+		add(emitterParams, "range", ParamType.NUMBER, 0.0, 0.0, 256.0);
 		add(emitterParams, "hitRadius", ParamType.NUMBER, 0.0, 0.0, 4.0);
 		add(emitterParams, "halfAngleDegrees", ParamType.NUMBER, 0.0, 0.0, 89.0);
 		add(emitterParams, "count", ParamType.INTEGER, 1, 1, 64);
-		add(emitterParams, "spacing", ParamType.NUMBER, 0.0, 0.0, 16.0);
-		add(emitterParams, "height", ParamType.NUMBER, 0.0, 0.0, 64.0);
-		add(emitterParams, "width", ParamType.NUMBER, 0.0, 0.0, 16.0);
-		add(emitterParams, "radius", ParamType.NUMBER, 0.0, 0.0, 16.0);
-		add(emitterParams, "distance", ParamType.NUMBER, 0.0, 0.0, 32.0);
-		add(emitterParams, "splitChildren", ParamType.INTEGER, 0, 0, 8);
-		add(emitterParams, "chainJumps", ParamType.INTEGER, 0, 0, 16);
-		add(emitterParams, "detonateRadius", ParamType.NUMBER, 0.0, 0.0, 16.0);
+		add(emitterParams, "spacing", ParamType.NUMBER, 0.0, 0.0, 64.0);
+		add(emitterParams, "height", ParamType.NUMBER, 0.0, 0.0, 128.0);
+		add(emitterParams, "width", ParamType.NUMBER, 0.0, 0.0, 128.0);
+		add(emitterParams, "radius", ParamType.NUMBER, 0.0, 0.0, 64.0);
+		add(emitterParams, "distance", ParamType.NUMBER, 0.0, 0.0, 256.0);
+		add(emitterParams, "splitChildren", ParamType.INTEGER, 0, 0, 64);
+		add(emitterParams, "chainJumps", ParamType.INTEGER, 0, 0, 64);
+		add(emitterParams, "detonateRadius", ParamType.NUMBER, 0.0, 0.0, 64.0);
 		add(emitterParams, "aftershockDelayTicks", ParamType.INTEGER, 0, 0, 200);
 		add(emitterParams, "aftershockPotency", ParamType.NUMBER, 0.0, 0.0, 2.0);
 		add(emitterParams, "cantrip", ParamType.BOOLEAN, 0.0, 0.0, 1.0);
@@ -97,7 +97,7 @@ public final class ProgramCapabilities {
 		Map<ProgramPort, List<NodeCategory>> effectPorts = new LinkedHashMap<>();
 		effectPorts.put(ProgramPort.ACTION, List.of(NodeCategory.EFFECT, NodeCategory.TIMING, NodeCategory.TRIGGER));
 		Map<String, ParamSpec> effectParams = new TreeMap<>();
-		add(effectParams, "potency", ParamType.NUMBER, 1.0, 0.01, 4.0);
+		add(effectParams, "potency", ParamType.NUMBER, 1.0, 0.01, 16.0);
 		add(effectParams, "primary", ParamType.BOOLEAN, 0.0, 0.0, 1.0);
 		INFO.put(key(NodeCategory.EFFECT, "effect"), new KindInfo(
 				NodeCategory.EFFECT, "effect", effectPorts, effectParams, true, false, false, false));
@@ -107,11 +107,11 @@ public final class ProgramCapabilities {
 		shapePorts.put(ProgramPort.TRIGGER, List.of(NodeCategory.TRIGGER));
 		shapePorts.put(ProgramPort.COST, List.of(NodeCategory.COST));
 		Map<String, ParamSpec> shapeParams = new TreeMap<>();
-		add(shapeParams, "radius", ParamType.NUMBER, 0.0, 0.0, 16.0);
-		add(shapeParams, "range", ParamType.NUMBER, 0.0, 0.0, 64.0);
+		add(shapeParams, "radius", ParamType.NUMBER, 0.0, 0.0, 64.0);
+		add(shapeParams, "range", ParamType.NUMBER, 0.0, 0.0, 256.0);
 		add(shapeParams, "halfAngleDegrees", ParamType.NUMBER, 0.0, 0.0, 89.0);
-		add(shapeParams, "length", ParamType.NUMBER, 0.0, 0.0, 64.0);
-		add(shapeParams, "width", ParamType.NUMBER, 0.0, 0.0, 32.0);
+		add(shapeParams, "length", ParamType.NUMBER, 0.0, 0.0, 256.0);
+		add(shapeParams, "width", ParamType.NUMBER, 0.0, 0.0, 128.0);
 		add(shapeParams, "directionMode", ParamType.STRING, 0.0, 0.0, 0.0);
 		for (ShapeKind kind : ShapeKind.values()) {
 			boolean anchor = kind == ShapeKind.ZONE || kind == ShapeKind.SELF;

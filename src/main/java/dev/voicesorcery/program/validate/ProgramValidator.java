@@ -182,6 +182,8 @@ public final class ProgramValidator {
 				emitterCount++;
 				if (emitter.kind() == null) {
 					add(errors, ProgramError.UNKNOWN_NODE_KIND, "emitter kind null", emitter.id());
+				} else if (emitter.kind() == EmitterKind.SKYFALL) {
+					taskEstimate += Math.max(0, emitter.count() - 1);
 				}
 			} else if (node instanceof EffectNode) {
 				effectCount++;
@@ -208,7 +210,8 @@ public final class ProgramValidator {
 				ParamSpec spec = specEntry.getValue();
 				if (value < spec.min() || value > spec.max()) {
 					add(errors, ProgramError.PARAMETER_OUT_OF_RANGE,
-							spec.name() + "=" + value + ",range=[" + spec.min() + "," + spec.max() + "]", node.id());
+							spec.name() + "=" + value + ",range=[" + spec.min() + "," + spec.max()
+									+ "],technicalLimit=" + spec.max(), node.id());
 				}
 			}
 			if (node instanceof EffectNode effect) {

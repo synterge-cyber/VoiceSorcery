@@ -59,7 +59,7 @@ import org.jetbrains.annotations.Nullable;
  */
 public final class ProgressionService {
 	public static final int FIRST_INSCRIPTION_PAPER = 2;
-	public static final int FIRST_INSCRIPTION_AETHER = 10;
+	public static final int FIRST_INSCRIPTION_AETHER = 0;
 	public static final int REINSCRIPTION_PAPER = 1;
 	public static final int MAX_DISPLAY_NAME_LENGTH = 32;
 
@@ -221,7 +221,7 @@ public final class ProgressionService {
 			}
 			var compiled = result.orThrow();
 			CostModel model = new CostModel(config.toBalanceDefaults());
-			CostModel.Preview base = model.preview(compiled);
+			CostModel.Preview base = model.preview(compiled, VoiceSorcery.serverConfig());
 			CostModel.Preview voice = CastTuning.effective(base, CastSource.VOICE,
 					config.voice.bonusEnabled, config.voice.channelMultiplier, config.voice.cooldownMultiplier);
 			ProgramPreview preview = ProgramPreview.compute(compiled, config, tier, profile);

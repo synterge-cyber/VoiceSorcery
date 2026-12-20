@@ -9,6 +9,7 @@ import java.util.UUID;
 import dev.voicesorcery.config.ServerConfig;
 import dev.voicesorcery.progression.MutationRegistry;
 import dev.voicesorcery.spell.EffectApplier;
+import dev.voicesorcery.spell.FormVisualEvents;
 import dev.voicesorcery.spell.SpellContext;
 import dev.voicesorcery.spell.SpellFeedback;
 import dev.voicesorcery.spell.SpellTargeting;
@@ -102,6 +103,20 @@ public final class ConeForm {
 			impactPoint = origin.add(direction.scale(range));
 		}
 		SpellFeedback.send(level, origin, "cone_cast", context.effectId());
+		// Cosmetic-only fan event at the real origin/direction/range/half-angle.
+		long visualId = FormVisualEvents.nextVisualId();
+		int hitCount = selected.size();
+		double visualHalfAngle = halfAngleDegrees;
+		double visualRange = range;
+		Vec3 visualOrigin = origin;
+		Vec3 visualDirection = direction;
+		Vec3 visualImpact = impactPoint;
+		FormVisualEvents.sendNearby(level, visualOrigin, () -> FormVisualEvents.cone(
+				visualId, context.effectId(), context.blueprint().mutation(),
+				visualOrigin, visualDirection, visualRange, visualHalfAngle, hitCount));
+		FormVisualEvents.sendNearby(level, visualImpact, () -> FormVisualEvents.coneImpact(
+				visualId, context.effectId(), context.blueprint().mutation(), visualImpact,
+				visualRange, hitCount));
 		LivingEntity primaryTarget = null;
 		for (int i = 0; i < selected.size(); i++) {
 			LivingEntity target = entities.get(selected.get(i).id());

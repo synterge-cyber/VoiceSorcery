@@ -41,7 +41,7 @@ public final class TableLayout {
 		}
 	}
 
-	public record Shell(Rect tabBar, Rect header, Rect notice, Rect content, Rect footer) {
+	public record Shell(Rect tabBar, Rect purpose, Rect header, Rect notice, Rect content, Rect footer) {
 	}
 
 	public record ForgeRegions(
@@ -67,6 +67,41 @@ public final class TableLayout {
 			int estimatedHeight,
 			boolean scrolls
 	) {
+	}
+
+	public record GuidedPlan(
+			Rect viewport,
+			Rect card,
+			int recipeRows,
+			int knobRows,
+			int errorRows,
+			int estimatedHeight,
+			boolean scrolls
+	) {
+	}
+
+	public record FilterToolbarPlan(
+			Rect toolbar,
+			Rect searchField,
+			Rect searchClear,
+			Rect filtersToggle,
+			Rect filtersArea,
+			GridPlan filters,
+			Rect resultCount,
+			Rect clearFilters,
+			boolean expanded
+	) {
+		public Rect filterCell(int index) {
+			int columns = filters.columns();
+			if (columns <= 0 || index < 0 || index >= columns * filters.rows()) {
+				return new Rect(filtersArea.x(), filtersArea.y(), 0, 0);
+			}
+			int row = index / columns;
+			int column = index % columns;
+			int cellX = filtersArea.x() + column * (filters.cellWidth() + TableStyle.GAP);
+			int cellY = filtersArea.y() + row * (TableStyle.CHIP_HEIGHT + TableStyle.GAP);
+			return new Rect(cellX, cellY, filters.cellWidth(), TableStyle.CHIP_HEIGHT);
+		}
 	}
 
 	public static final int TAB_COUNT = 7;
@@ -102,11 +137,14 @@ public final class TableLayout {
 		int tabHeight = Math.min(TableStyle.TAB_BAR_HEIGHT, footerY);
 		Rect tabBar = new Rect(0, 0, sw, tabHeight);
 
+		int purposeHeight = Math.min(TableStyle.PURPOSE_HEIGHT, Math.max(0, footerY - tabBar.bottom()));
+		Rect purpose = new Rect(0, tabBar.bottom(), sw, purposeHeight);
+
 		int desiredHeader = blocked || sw < TableStyle.FORGE_SPLIT_BREAKPOINT
 				? TableStyle.HEADER_HEIGHT_NARROW
 				: TableStyle.HEADER_HEIGHT_WIDE;
-		int headerHeight = Math.min(desiredHeader, Math.max(0, footerY - tabBar.bottom()));
-		Rect header = new Rect(0, tabBar.bottom(), sw, headerHeight);
+		int headerHeight = Math.min(desiredHeader, Math.max(0, footerY - purpose.bottom()));
+		Rect header = new Rect(0, purpose.bottom(), sw, headerHeight);
 
 		int noticeHeight = hasNotice
 				? Math.min(TableStyle.NOTICE_HEIGHT, Math.max(0, footerY - header.bottom()))
@@ -115,7 +153,7 @@ public final class TableLayout {
 
 		int contentTop = notice.bottom() + TableStyle.CONTENT_GAP;
 		Rect content = centeredContent(sw, sh, contentTop, footerHeight);
-		return new Shell(tabBar, header, notice, content, footer);
+		return new Shell(tabBar, purpose, header, notice, content, footer);
 	}
 
 	/**
@@ -189,12 +227,113 @@ public final class TableLayout {
 		return Math.max(0, viewportWidth - TableStyle.SCROLL_RESERVE);
 	}
 
+	/** Shared measured card-row height including vertical padding. */
+	public static int cardRowHeight(int bodyHeight, int actionHeight) {
+		return Math.max(Math.max(0, bodyHeight), Math.max(0, actionHeight)) + 2 * TableStyle.CARD_PAD;
+	}
+
+	/**
+	 * Expanded responsive pinned filter toolbar geometry (kept for callers that
+	 * want the full panel). Filters wrap into columns down to one per row; all
+	 * rectangles stay inside the toolbar.
+	 */
+	public static FilterToolbarPlan filterToolbar(int x, int y, int width, int filterCount) {
+		return filterToolbar(x, y, width, filterCount, true);
+	}
+
+	/**
+	 * Responsive pinned filter toolbar geometry for list tabs. Collapsed mode
+	 * keeps a compact single search row with a Filters toggle so the scroll
+	 * viewport gets nearly all of the content height. Expanded mode shows the
+	 * search row, wrapping filter cells, and result/clear row.
+	 */
+	public static FilterToolbarPlan filterToolbar(int x, int y, int width, int filterCount, boolean expanded) {
+		int w = Math.max(0, width);
+		int pad = 4;
+		int rowGap = 2;
+		int innerWidth = Math.max(0, w - 2 * pad);
+		int innerX = x + pad;
+		int searchY = y + pad;
+
+		int searchClearWidth = Math.min(18, innerWidth);
+		int toggleWidth = innerWidth <= 0 ? 0 : Math.min(88, Math.max(0, innerWidth / 3));
+		int clearGap = searchClearWidth > 0 ? TableStyle.GAP : 0;
+		int toggleGap = toggleWidth > 0 ? TableStyle.GAP : 0;
+		int compactCountWidth = 0;
+		int compactCountGap = 0;
+		if (!expanded && innerWidth >= 420) {
+			compactCountWidth = 108;
+			compactCountGap = TableStyle.GAP;
+		}
+		int searchWidth = Math.max(0, innerWidth - searchClearWidth - toggleWidth
+				- clearGap - toggleGap - compactCountWidth - compactCountGap);
+		Rect searchField = new Rect(innerX, searchY, searchWidth, TableStyle.FIELD_HEIGHT);
+		Rect searchClear = new Rect(searchField.right() + clearGap, searchY + 1,
+				searchClearWidth, TableStyle.BUTTON_HEIGHT);
+		Rect resultCount;
+		Rect filtersToggle;
+		if (compactCountWidth > 0) {
+			resultCount = new Rect(searchClear.right() + compactCountGap, searchY + 1,
+					compactCountWidth, TableStyle.BUTTON_HEIGHT);
+			filtersToggle = new Rect(resultCount.right() + toggleGap, searchY + 1,
+					toggleWidth, TableStyle.BUTTON_HEIGHT);
+		} else {
+			resultCount = new Rect(innerX, searchY, 0, 0);
+			filtersToggle = new Rect(searchClear.right() + toggleGap, searchY + 1,
+					toggleWidth, TableStyle.BUTTON_HEIGHT);
+		}
+
+		if (!expanded) {
+			Rect filtersArea = new Rect(innerX, searchY + TableStyle.FIELD_HEIGHT, innerWidth, 0);
+			GridPlan filters = new GridPlan(0, 0, 0, 0);
+			int height = Math.max(0, searchY + TableStyle.FIELD_HEIGHT + pad - y);
+			Rect toolbar = new Rect(x, y, w, height);
+			Rect clearFilters = new Rect(innerX, searchY + TableStyle.FIELD_HEIGHT, 0, 0);
+			return new FilterToolbarPlan(toolbar, searchField, searchClear, filtersToggle,
+					filtersArea, filters, resultCount, clearFilters, false);
+		}
+
+		GridPlan filters = grid(innerWidth, 84, Math.max(0, filterCount), TableStyle.GAP);
+		int filtersY = searchY + TableStyle.FIELD_HEIGHT + rowGap;
+		Rect filtersArea = new Rect(innerX, filtersY, innerWidth, filters.totalHeight());
+		int statusY = filtersArea.bottom() + (filters.totalHeight() > 0 ? rowGap : 0);
+
+		int clearWidth = innerWidth <= 0 ? 0 : Math.min(96, Math.max(0, innerWidth / 2));
+		int countGap = clearWidth > 0 ? TableStyle.GAP : 0;
+		int countWidth = Math.max(0, innerWidth - clearWidth - countGap);
+		resultCount = new Rect(innerX, statusY, countWidth, TableStyle.BUTTON_HEIGHT);
+		Rect clearFilters = new Rect(resultCount.right() + countGap, statusY,
+				clearWidth, TableStyle.BUTTON_HEIGHT);
+		int height = Math.max(0, statusY + TableStyle.BUTTON_HEIGHT + pad - y);
+		Rect toolbar = new Rect(x, y, w, height);
+		return new FilterToolbarPlan(toolbar, searchField, searchClear, filtersToggle, filtersArea,
+				filters, resultCount, clearFilters, true);
+	}
+
 	/**
 	 * Pure layout estimate for the Advanced Forge tab at a content viewport.
 	 * The real tab uses measured widgets in one TableScrollArea; this plan
 	 * pins card width, template grid wrapping, and long node/param/error list
 	 * overflow behavior across logical sizes without a client runtime.
 	 */
+	public static GuidedPlan guided(int contentWidth, int contentHeight, int recipeCount,
+			int knobRows, int errorCount) {
+		int cw = Math.max(0, contentWidth);
+		int ch = Math.max(0, contentHeight);
+		Rect viewport = new Rect(0, 0, cw, ch);
+		int cardWidth = scrollContentWidth(cw);
+		int innerWidth = Math.max(0, cardWidth - 2 * TableStyle.CARD_PAD);
+		GridPlan recipes = grid(innerWidth, 150, Math.max(0, recipeCount), TableStyle.GAP);
+		int knobs = Math.max(0, knobRows);
+		int errorRows = Math.min(32, Math.max(0, errorCount));
+		// Mode/header card + recipe picker + sentence builder + name + spell card + preview.
+		int estimated = 48 + 24 + recipes.totalHeight() + 56
+				+ knobs * (TableStyle.BUTTON_HEIGHT + 2 * TableStyle.LINE_HEIGHT + 12)
+				+ 48 + 56 + Math.max(TableStyle.PREVIEW_MIN_HEIGHT, 72 + errorRows * TableStyle.LINE_HEIGHT);
+		Rect card = new Rect(0, 0, cardWidth, estimated);
+		return new GuidedPlan(viewport, card, recipes.rows(), knobs, errorRows, estimated, estimated > ch);
+	}
+
 	public static AdvancedPlan advanced(int contentWidth, int contentHeight, int templateCount,
 			int nodeCount, int paramRowsPerNode, int errorCount) {
 		int cw = Math.max(0, contentWidth);

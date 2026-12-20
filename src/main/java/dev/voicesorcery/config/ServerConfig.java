@@ -3,6 +3,7 @@ package dev.voicesorcery.config;
 import java.io.IOException;
 import java.io.Reader;
 import java.io.Writer;
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
@@ -73,6 +74,13 @@ public final class ServerConfig {
 	public static final int HARD_MAX_VORTEX_TARGETS = 16;
 	public static final double HARD_MAX_SEEK_RANGE = 48.0;
 	public static final int HARD_MAX_GRAPH_DOCUMENT_CHARS = 32768;
+	/** Absolute technical safety ceilings for resolved cast plans (never balance values). */
+	public static final double HARD_MAX_TECHNICAL_EFFECT_RADIUS = 64.0;
+	public static final int HARD_MAX_TECHNICAL_CANDIDATE_SCAN = 4096;
+	public static final int HARD_MAX_TECHNICAL_SCHEDULED_TASKS = 4096;
+	public static final int HARD_MAX_TECHNICAL_ACTIVE_PLANS = 512;
+	public static final int HARD_MAX_TECHNICAL_TRIGGER_DEPTH = 8;
+	public static final int HARD_MAX_TECHNICAL_PACKET_BYTES = 262144;
 
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
 
@@ -84,6 +92,8 @@ public final class ServerConfig {
 	public Caps caps = new Caps();
 	public Spells spells = new Spells();
 	public Voice voice = new Voice();
+	public SpellcraftLlm spellcraftLlm = new SpellcraftLlm();
+	public Limits limits = new Limits();
 	public BalanceData balance = BalanceData.defaults();
 
 	public static final class Pvp {
@@ -226,6 +236,43 @@ public final class ServerConfig {
 		public int maxQueuedRequests = 10;
 		public int maxAudioMs = 4000;
 		public int healthIntervalMs = 3000;
+	}
+
+	/**
+	 * Host-local, experimental spell authoring endpoint. Clients never see or
+	 * configure this block: the Minecraft server calls the loopback
+	 * OpenAI-compatible model service on behalf of players.
+	 */
+	public static final class SpellcraftLlm {
+		public boolean enabled = true;
+		public String endpoint = "http://127.0.0.1:9935/v1";
+		public String model = "";
+		public int requestTimeoutMs = 30000;
+		public int maxConcurrentRequests = 1;
+		public int maxQueuedRequests = 2;
+		public int maxPromptChars = 800;
+		public int maxCandidates = 2;
+		public int maxRevisionPasses = 2;
+		public int maxOutputTokens = 1200;
+		public int healthIntervalMs = 5000;
+	}
+
+
+	/**
+	 * Technical safety ceilings for resolved cast plans. These are deliberately
+	 * distinct from deprecated balance caps (such as spells.maxAreaRadius) and
+	 * default high enough for normal play well beyond 20-block effects. Lowering
+	 * one records a visible requested/effective note; it never silently rewrites
+	 * authored values. Absent keys receive these defaults; old balance keys are
+	 * never copied into this block.
+	 */
+	public static final class Limits {
+		public double maxEffectRadius = HARD_MAX_TECHNICAL_EFFECT_RADIUS;
+		public int maxCandidateEntitiesPerScan = 1024;
+		public int maxScheduledTasks = HARD_MAX_TECHNICAL_SCHEDULED_TASKS;
+		public int maxActivePlans = 256;
+		public int maxTriggerDepth = HARD_MAX_TECHNICAL_TRIGGER_DEPTH;
+		public int maxPacketBytes = 131072;
 	}
 
 	public static final class Spells {
@@ -372,6 +419,7 @@ public final class ServerConfig {
 	 */
 	public static ServerConfig fromMergedJson(JsonObject loaded) {
 		Objects.requireNonNull(loaded, "loaded");
+		logDeprecatedBalanceKeys(loaded);
 		JsonObject merged = GSON.toJsonTree(new ServerConfig()).getAsJsonObject();
 		deepMerge(merged, loaded);
 		ServerConfig config = GSON.fromJson(merged, ServerConfig.class);
@@ -380,6 +428,30 @@ public final class ServerConfig {
 		}
 		config.validateAndClamp();
 		return config;
+	}
+
+
+	private static void logDeprecatedBalanceKeys(JsonObject loaded) {
+		java.util.List<String> legacy = new java.util.ArrayList<>();
+		JsonElement spellsElement = loaded.get("spells");
+		if (spellsElement != null && spellsElement.isJsonObject()
+				&& spellsElement.getAsJsonObject().has("maxAreaRadius")) {
+			legacy.add("spells.maxAreaRadius");
+		}
+		JsonElement capsElement = loaded.get("caps");
+		if (capsElement != null && capsElement.isJsonObject()) {
+			for (String key : java.util.List.of("maxDetonateTargets", "maxVortexTargets",
+					"maxConeTargets", "maxPierceTargets")) {
+				if (capsElement.getAsJsonObject().has(key)) {
+					legacy.add("caps." + key);
+				}
+			}
+		}
+		if (!legacy.isEmpty()) {
+			VoiceSorcery.LOGGER.warn("Server config contains deprecated balance ceiling keys {}; "
+					+ "they are ignored by resolved cast plans and are not migrated into limits.* technical ceilings",
+					legacy);
+		}
 	}
 
 	private static void deepMerge(JsonObject base, JsonObject overlay) {
@@ -527,6 +599,21 @@ public final class ServerConfig {
 		caps.maxSeekRange = clamp(caps.maxSeekRange, 1.0, HARD_MAX_SEEK_RANGE, "caps.maxSeekRange");
 		caps.maxGraphDocumentChars = clamp(caps.maxGraphDocumentChars, 512, HARD_MAX_GRAPH_DOCUMENT_CHARS,
 				"caps.maxGraphDocumentChars");
+		if (limits == null) {
+			limits = new Limits();
+		}
+		limits.maxEffectRadius = clamp(limits.maxEffectRadius, 0.0, HARD_MAX_TECHNICAL_EFFECT_RADIUS,
+				"limits.maxEffectRadius");
+		limits.maxCandidateEntitiesPerScan = clamp(limits.maxCandidateEntitiesPerScan, 1,
+				HARD_MAX_TECHNICAL_CANDIDATE_SCAN, "limits.maxCandidateEntitiesPerScan");
+		limits.maxScheduledTasks = clamp(limits.maxScheduledTasks, 1, HARD_MAX_TECHNICAL_SCHEDULED_TASKS,
+				"limits.maxScheduledTasks");
+		limits.maxActivePlans = clamp(limits.maxActivePlans, 1, HARD_MAX_TECHNICAL_ACTIVE_PLANS,
+				"limits.maxActivePlans");
+		limits.maxTriggerDepth = clamp(limits.maxTriggerDepth, 1, HARD_MAX_TECHNICAL_TRIGGER_DEPTH,
+				"limits.maxTriggerDepth");
+		limits.maxPacketBytes = clamp(limits.maxPacketBytes, 1024, HARD_MAX_TECHNICAL_PACKET_BYTES,
+				"limits.maxPacketBytes");
 		if (voice == null) {
 			voice = new Voice();
 		}
@@ -552,6 +639,44 @@ public final class ServerConfig {
 				"voice.recognition.maxAudioMs");
 		voice.recognition.healthIntervalMs = clamp(voice.recognition.healthIntervalMs, 1000, 30000,
 				"voice.recognition.healthIntervalMs");
+		if (spellcraftLlm == null) {
+			spellcraftLlm = new SpellcraftLlm();
+		}
+		ServerConfig.SpellcraftLlm llmDefaults = new SpellcraftLlm();
+		if (spellcraftLlm.endpoint == null || spellcraftLlm.endpoint.isBlank()
+				|| !isHttpEndpoint(spellcraftLlm.endpoint.trim())) {
+			if (spellcraftLlm.endpoint != null && !spellcraftLlm.endpoint.isBlank()) {
+				VoiceSorcery.LOGGER.warn("Server config spellcraftLlm.endpoint is not an http/https URL; using default {}",
+						llmDefaults.endpoint);
+			}
+			spellcraftLlm.endpoint = llmDefaults.endpoint;
+		} else {
+			spellcraftLlm.endpoint = spellcraftLlm.endpoint.trim();
+		}
+		if (spellcraftLlm.model == null) {
+			spellcraftLlm.model = "";
+		} else {
+			spellcraftLlm.model = spellcraftLlm.model.trim();
+			if (spellcraftLlm.model.length() > 128) {
+				spellcraftLlm.model = spellcraftLlm.model.substring(0, 128);
+			}
+		}
+		spellcraftLlm.requestTimeoutMs = clamp(spellcraftLlm.requestTimeoutMs, 2000, 120000,
+				"spellcraftLlm.requestTimeoutMs");
+		spellcraftLlm.maxConcurrentRequests = clamp(spellcraftLlm.maxConcurrentRequests, 1, 8,
+				"spellcraftLlm.maxConcurrentRequests");
+		spellcraftLlm.maxQueuedRequests = clamp(spellcraftLlm.maxQueuedRequests, 0, 16,
+				"spellcraftLlm.maxQueuedRequests");
+		spellcraftLlm.maxPromptChars = clamp(spellcraftLlm.maxPromptChars, 100, 2000,
+				"spellcraftLlm.maxPromptChars");
+		spellcraftLlm.maxCandidates = clamp(spellcraftLlm.maxCandidates, 1, 3,
+				"spellcraftLlm.maxCandidates");
+		spellcraftLlm.maxRevisionPasses = clamp(spellcraftLlm.maxRevisionPasses, 0, 2,
+				"spellcraftLlm.maxRevisionPasses");
+		spellcraftLlm.maxOutputTokens = clamp(spellcraftLlm.maxOutputTokens, 128, 4096,
+				"spellcraftLlm.maxOutputTokens");
+		spellcraftLlm.healthIntervalMs = clamp(spellcraftLlm.healthIntervalMs, 1000, 60000,
+				"spellcraftLlm.healthIntervalMs");
 		if (spells == null) {
 			spells = new Spells();
 		}
@@ -792,6 +917,18 @@ public final class ServerConfig {
 			values[i] = clamp(values[i], min, max, name);
 		}
 		return values;
+	}
+
+	private static boolean isHttpEndpoint(String raw) {
+		try {
+			URI uri = URI.create(raw);
+			String scheme = uri.getScheme();
+			String host = uri.getHost();
+			return scheme != null && host != null && !host.isBlank()
+					&& ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme));
+		} catch (IllegalArgumentException exception) {
+			return false;
+		}
 	}
 
 	private static double clampUnit(double value, String name) {
