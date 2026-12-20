@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "id": "shock",
+  "weight": 3,
+  "colors": {
+    "core": "#FFFFF0",
+    "mid": "#FFD447",
+    "edge": "#5C3A00"
+  },
+  "textures": {
+    "primary_mask": "textures/spells/masks/shock_mask.png",
+    "secondary_mask": "textures/spells/masks/shock_secondary.png"
+  },
+  "shader": {
+    "scroll_u": 0.25,
+    "scroll_v": -0.2,
+    "secondary_scroll_u": -0.35,
+    "secondary_scroll_v": 0.3,
+    "fresnel_power": 3.2,
+    "dissolve_sharpness": 8.0,
+    "vertex_jitter": 0.04,
+    "additive": true
+  },
+  "lighting": {
+    "dynamic_light_level": 12
+  },
+  "particles": {
+    "ambient": "minecraft:electric_spark",
+    "impact": "minecraft:end_rod",
+    "density_multiplier": 1.1
+  },
+  "impact_sound": "voicesorcery:shock_impact",
+  "mutation_accents": {
+    "shock_chain": "#FFF07A",
+    "overload": "#FFF7B0"
+  }
+}

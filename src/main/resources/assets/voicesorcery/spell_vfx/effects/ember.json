@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "id": "ember",
+  "weight": 2,
+  "colors": {
+    "core": "#FFF0B8",
+    "mid": "#FF6B2C",
+    "edge": "#7A1A12"
+  },
+  "textures": {
+    "primary_mask": "textures/spells/masks/ember_mask.png",
+    "secondary_mask": "textures/spells/masks/ember_secondary.png"
+  },
+  "shader": {
+    "scroll_u": 0.0,
+    "scroll_v": 0.12,
+    "secondary_scroll_u": 0.03,
+    "secondary_scroll_v": -0.18,
+    "fresnel_power": 2.0,
+    "dissolve_sharpness": 4.0,
+    "vertex_jitter": 0.02,
+    "additive": true
+  },
+  "lighting": {
+    "dynamic_light_level": 10
+  },
+  "particles": {
+    "ambient": "minecraft:flame",
+    "impact": "minecraft:lava",
+    "density_multiplier": 1.0
+  },
+  "impact_sound": "voicesorcery:ember_impact",
+  "mutation_accents": {
+    "cinder": "#FFB347",
+    "flare": "#FFE066"
+  }
+}

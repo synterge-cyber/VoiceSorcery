@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "id": "quake",
+  "weight": 3,
+  "colors": {
+    "core": "#FFE3B0",
+    "mid": "#B0864C",
+    "edge": "#3B2A18"
+  },
+  "textures": {
+    "primary_mask": "textures/spells/masks/quake_mask.png",
+    "secondary_mask": "textures/spells/masks/quake_secondary.png"
+  },
+  "shader": {
+    "scroll_u": 0.03,
+    "scroll_v": 0.05,
+    "secondary_scroll_u": -0.05,
+    "secondary_scroll_v": -0.07,
+    "fresnel_power": 1.5,
+    "dissolve_sharpness": 2.2,
+    "vertex_jitter": 0.06,
+    "additive": true
+  },
+  "lighting": {
+    "dynamic_light_level": 9
+  },
+  "particles": {
+    "ambient": "minecraft:cloud",
+    "impact": "minecraft:crit",
+    "density_multiplier": 1.2
+  },
+  "impact_sound": "voicesorcery:gale_burst",
+  "mutation_accents": {
+    "aftershock": "#D9B878",
+    "concussion": "#F0CC90"
+  }
+}

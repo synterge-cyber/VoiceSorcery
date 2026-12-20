@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "id": "gale",
+  "weight": 2,
+  "colors": {
+    "core": "#F0FFFA",
+    "mid": "#7CE8C8",
+    "edge": "#1B4E57"
+  },
+  "textures": {
+    "primary_mask": "textures/spells/masks/gale_mask.png",
+    "secondary_mask": "textures/spells/masks/gale_secondary.png"
+  },
+  "shader": {
+    "scroll_u": 0.18,
+    "scroll_v": 0.02,
+    "secondary_scroll_u": -0.24,
+    "secondary_scroll_v": 0.05,
+    "fresnel_power": 1.8,
+    "dissolve_sharpness": 3.0,
+    "vertex_jitter": 0.015,
+    "additive": true
+  },
+  "lighting": {
+    "dynamic_light_level": 7
+  },
+  "particles": {
+    "ambient": "minecraft:small_gust",
+    "impact": "minecraft:cloud",
+    "density_multiplier": 1.0
+  },
+  "impact_sound": "voicesorcery:gale_burst",
+  "mutation_accents": {
+    "gust": "#C8FFF0",
+    "updraft": "#E0FFF8"
+  }
+}

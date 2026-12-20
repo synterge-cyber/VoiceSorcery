@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "id": "vortex",
+  "weight": 3,
+  "colors": {
+    "core": "#F1D9FF",
+    "mid": "#A24BFF",
+    "edge": "#240B3D"
+  },
+  "textures": {
+    "primary_mask": "textures/spells/masks/vortex_mask.png",
+    "secondary_mask": "textures/spells/masks/vortex_secondary.png"
+  },
+  "shader": {
+    "scroll_u": 0.3,
+    "scroll_v": 0.12,
+    "secondary_scroll_u": -0.42,
+    "secondary_scroll_v": -0.2,
+    "fresnel_power": 3.0,
+    "dissolve_sharpness": 5.0,
+    "vertex_jitter": 0.035,
+    "additive": false
+  },
+  "lighting": {
+    "dynamic_light_level": 8
+  },
+  "particles": {
+    "ambient": "minecraft:reverse_portal",
+    "impact": "minecraft:enchant",
+    "density_multiplier": 1.2
+  },
+  "impact_sound": "voicesorcery:flick_impact",
+  "mutation_accents": {
+    "collapse": "#C79AFF",
+    "crush": "#DBB8FF"
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "id": "rend",
+  "weight": 2,
+  "colors": {
+    "core": "#FFD8E0",
+    "mid": "#E23A55",
+    "edge": "#3A0B16"
+  },
+  "textures": {
+    "primary_mask": "textures/spells/masks/rend_mask.png",
+    "secondary_mask": "textures/spells/masks/rend_secondary.png"
+  },
+  "shader": {
+    "scroll_u": 0.35,
+    "scroll_v": -0.28,
+    "secondary_scroll_u": -0.45,
+    "secondary_scroll_v": 0.38,
+    "fresnel_power": 2.4,
+    "dissolve_sharpness": 9.0,
+    "vertex_jitter": 0.03,
+    "additive": false
+  },
+  "lighting": {
+    "dynamic_light_level": 7
+  },
+  "particles": {
+    "ambient": "minecraft:crit",
+    "impact": "minecraft:enchanted_hit",
+    "density_multiplier": 1.0
+  },
+  "impact_sound": "voicesorcery:rend_impact",
+  "mutation_accents": {
+    "deep_cut": "#FF8A9A",
+    "sunder": "#FFC0C8"
+  }
+}

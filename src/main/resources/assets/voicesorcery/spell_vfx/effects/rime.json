@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "id": "rime",
+  "weight": 2,
+  "colors": {
+    "core": "#EAF8FF",
+    "mid": "#6FB7FF",
+    "edge": "#1F3F7A"
+  },
+  "textures": {
+    "primary_mask": "textures/spells/masks/rime_mask.png",
+    "secondary_mask": "textures/spells/masks/rime_secondary.png"
+  },
+  "shader": {
+    "scroll_u": 0.02,
+    "scroll_v": -0.1,
+    "secondary_scroll_u": -0.04,
+    "secondary_scroll_v": 0.14,
+    "fresnel_power": 2.6,
+    "dissolve_sharpness": 6.0,
+    "vertex_jitter": 0.01,
+    "additive": true
+  },
+  "lighting": {
+    "dynamic_light_level": 8
+  },
+  "particles": {
+    "ambient": "minecraft:snowflake",
+    "impact": "minecraft:item_snowball",
+    "density_multiplier": 0.9
+  },
+  "impact_sound": "voicesorcery:rime_frost",
+  "mutation_accents": {
+    "deep_chill": "#B8E8FF",
+    "frostbite": "#DFF6FF"
+  }
+}
