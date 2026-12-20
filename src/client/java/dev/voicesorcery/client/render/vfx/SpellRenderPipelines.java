@@ -1,7 +1,6 @@
 package dev.voicesorcery.client.render.vfx;
 
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import com.mojang.blaze3d.pipeline.BlendFunction;
@@ -93,12 +92,6 @@ public final class SpellRenderPipelines {
 	// whose alpha is the mask luminance, so transparency survives the pack.
 	private static final String MASK_DIR_PREFIX = "textures/spells/masks/";
 	private static final String IRIS_ALPHA_MASK_PREFIX = MASK_DIR_PREFIX + "alpha/";
-	private static final Set<String> IRIS_ALPHA_MASKS = Set.of(
-			"ember_mask.png", "gale_mask.png", "rime_mask.png", "shock_mask.png",
-			"rend_mask.png", "quake_mask.png", "vortex_mask.png",
-			"ember_secondary.png", "gale_secondary.png", "rime_secondary.png",
-			"shock_secondary.png", "rend_secondary.png", "quake_secondary.png",
-			"vortex_secondary.png", "beam_gradient.png", "ring_mask.png", "slash_mask.png");
 
 	/**
 	 * Explicit true-additive blend: color is added as {@code src.rgb * src.a}
@@ -482,18 +475,7 @@ public final class SpellRenderPipelines {
 	 * {@code glow.png}) are returned unchanged.
 	 */
 	static @Nullable Identifier irisMaskTexture(@Nullable Identifier texture) {
-		if (texture == null || !"voicesorcery".equals(texture.getNamespace())) {
-			return texture;
-		}
-		String path = texture.getPath();
-		if (!path.startsWith(MASK_DIR_PREFIX)) {
-			return texture;
-		}
-		String name = path.substring(MASK_DIR_PREFIX.length());
-		if (!IRIS_ALPHA_MASKS.contains(name)) {
-			return texture;
-		}
-		return Identifier.fromNamespaceAndPath(texture.getNamespace(), IRIS_ALPHA_MASK_PREFIX + name);
+		return IrisMaskTextureCache.resolve(texture);
 	}
 
 	private static @Nullable RenderType irisEmissiveType(Identifier originalTexture, String key) {

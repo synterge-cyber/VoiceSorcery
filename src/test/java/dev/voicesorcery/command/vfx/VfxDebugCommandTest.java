@@ -220,8 +220,63 @@ class VfxDebugCommandTest {
 	}
 
 	@Test
+	void batchAFormsSupportAllSevenEffectsAndLegalModifiersWithSyntheticPreview() {
+		for (String effect : ALL_EFFECTS) {
+			for (String form : List.of("flick", "cone", "split", "pierce")) {
+				PlanResult result = plan(true, true, form, effect, "radius=3 range=8 weight=4",
+						ORIGIN, LOOK, emptyLocator());
+				assertTrue(result.success(), form + "/" + effect + ": " + result.message());
+				assertFalse(result.emissions().isEmpty());
+				FormVisualS2C payload = result.emissions().get(0).payload();
+				assertEquals(form, payload.form());
+				assertEquals(effect, payload.effect());
+				assertEquals(4, payload.weight());
+				assertEquals(1.0 + 8.0 * 0.35 + 0.25, payload.visualMagnitude(), 1.0E-9);
+			}
+		}
+
+		PlanResult flickSplit = plan(true, true, "flick", "ember", "split radius=4",
+				ORIGIN, LOOK, emptyLocator());
+		assertTrue(flickSplit.success(), flickSplit.message());
+		assertEquals(2, flickSplit.emissions().size());
+		assertEquals("flick", flickSplit.emissions().get(0).payload().form());
+		assertEquals("split", flickSplit.emissions().get(1).payload().form());
+		assertEquals(4.0, flickSplit.emissions().get(1).payload().radius(), 1.0E-9);
+		assertEquals(VfxDebugRegistry.MAX_SPLIT_PREVIEW_CHILDREN,
+				flickSplit.emissions().get(1).payload().count());
+
+		PlanResult flickPierce = plan(true, true, "flick", "ember", "pierce radius=2",
+				ORIGIN, LOOK, emptyLocator());
+		assertTrue(flickPierce.success(), flickPierce.message());
+		assertTrue(flickPierce.emissions().size() >= 2);
+		assertTrue(flickPierce.emissions().stream().anyMatch(e -> "pierce".equals(e.payload().form())));
+
+		PlanResult beamPierce = plan(true, true, "beam", "rime", "pierce radius=2",
+				ORIGIN, LOOK, emptyLocator());
+		assertTrue(beamPierce.success(), beamPierce.message());
+		assertTrue(beamPierce.emissions().stream().anyMatch(e -> "pierce".equals(e.payload().form())));
+
+		PlanResult coneChain = plan(true, true, "cone", "rime", "chain radius=2",
+				ORIGIN, LOOK, emptyLocator());
+		assertTrue(coneChain.success(), coneChain.message());
+		assertEquals(4, coneChain.emissions().size(), "cone plus three synthetic chain arcs");
+
+		PlanResult flickChain = plan(true, true, "flick", "ember", "chain radius=2",
+				ORIGIN, LOOK, emptyLocator());
+		assertTrue(flickChain.success(), flickChain.message());
+		assertTrue(flickChain.emissions().stream().anyMatch(e -> "chain".equals(e.payload().form())));
+
+		assertFalse(plan(true, true, "cone", "rime", "split", ORIGIN, LOOK, emptyLocator()).success());
+		assertFalse(plan(true, true, "split", "ember", "chain", ORIGIN, LOOK, emptyLocator()).success());
+		assertFalse(plan(true, true, "pierce", "ember", "split", ORIGIN, LOOK, emptyLocator()).success());
+		assertTrue(VfxDebugRegistry.formIds().containsAll(List.of("flick", "cone", "split", "pierce")));
+		assertTrue(VfxDebugRegistry.modifierIds().containsAll(List.of("split", "pierce", "chain")));
+	}
+
+	@Test
 	void unknownOrMalformedOptionsFormsAndModifiersFailSafely() {
-		assertFalse(plan(true, true, "zone", "ember", "", ORIGIN, LOOK, emptyLocator()).success());
+		assertFalse(plan(true, true, "ward", "ember", "", ORIGIN, LOOK, emptyLocator()).success());
+		assertFalse(plan(true, true, "aura", "ember", "", ORIGIN, LOOK, emptyLocator()).success());
 		assertFalse(plan(true, true, "beam", "ember", "split", ORIGIN, LOOK, emptyLocator()).success());
 		assertFalse(plan(true, true, "beam", "ember", "radius=abc", ORIGIN, LOOK, emptyLocator()).success());
 		assertFalse(plan(true, true, "beam", "ember", "bogus=1", ORIGIN, LOOK, emptyLocator()).success());
@@ -229,6 +284,94 @@ class VfxDebugCommandTest {
 		assertFalse(plan(true, true, "", "ember", "", ORIGIN, LOOK, emptyLocator()).success());
 		assertTrue(VfxDebugRegistry.formIds().contains("beam"));
 		assertTrue(VfxDebugRegistry.modifierIds().contains("chain"));
+	}
+
+	@Test
+	void batchBFormsSupportAllSevenEffectsAndLegalCombosWithArbitraryRadius() {
+		for (String effect : ALL_EFFECTS) {
+			for (String form : List.of("zone", "blink", "detonate")) {
+				PlanResult result = plan(true, true, form, effect, "radius=20 range=8 weight=4",
+						ORIGIN, LOOK, emptyLocator());
+				assertTrue(result.success(), form + "/" + effect + ": " + result.message());
+				assertFalse(result.emissions().isEmpty());
+				FormVisualS2C payload = result.emissions().get(0).payload();
+				assertEquals(form, payload.form());
+				assertEquals(effect, payload.effect());
+				assertEquals(20.0, payload.radius(), 1.0E-9);
+				assertEquals(4, payload.weight());
+				assertEquals(1.0 + 20.0 * 0.35 + 0.25, payload.visualMagnitude(), 1.0E-9);
+			}
+		}
+
+		PlanResult zoneGaleChain = plan(true, true, "zone", "gale", "chain radius=20",
+				ORIGIN, LOOK, emptyLocator());
+		assertTrue(zoneGaleChain.success(), zoneGaleChain.message());
+		assertEquals("zone", zoneGaleChain.emissions().get(0).payload().form());
+		assertEquals(20.0, zoneGaleChain.emissions().get(0).payload().radius(), 1.0E-9);
+		assertTrue(zoneGaleChain.emissions().stream().anyMatch(e -> "chain".equals(e.payload().form())));
+		assertEquals(4, zoneGaleChain.emissions().size(), "zone plus three synthetic chain arcs");
+
+		PlanResult zoneVortex = plan(true, true, "zone", "vortex", "radius=20",
+				ORIGIN, LOOK, emptyLocator());
+		assertTrue(zoneVortex.success(), zoneVortex.message());
+		assertEquals("vortex", zoneVortex.emissions().get(0).payload().effect());
+		assertTrue(zoneVortex.emissions().stream().anyMatch(e -> "zone".equals(e.payload().form())));
+
+		PlanResult blinkDetonate = plan(true, true, "blink", "rime", "detonate radius=6 range=18",
+				ORIGIN, LOOK, emptyLocator());
+		assertTrue(blinkDetonate.success(), blinkDetonate.message());
+		assertEquals(2, blinkDetonate.emissions().size());
+		assertEquals("blink", blinkDetonate.emissions().get(0).payload().form());
+		assertEquals(FormVisualS2C.Action.START, blinkDetonate.emissions().get(0).payload().action());
+		assertEquals("detonate", blinkDetonate.emissions().get(1).payload().form());
+		assertEquals(6.0, blinkDetonate.emissions().get(1).payload().radius(), 1.0E-9);
+		assertEquals("rime", blinkDetonate.emissions().get(1).payload().effect());
+
+		PlanResult beamDetonate = plan(true, true, "beam", "ember", "detonate radius=20",
+				ORIGIN, LOOK, emptyLocator());
+		assertTrue(beamDetonate.success(), beamDetonate.message());
+		assertTrue(beamDetonate.emissions().stream().anyMatch(e -> "detonate".equals(e.payload().form())
+				&& e.payload().radius() == 20.0));
+
+		assertFalse(plan(true, true, "cone", "rime", "detonate", ORIGIN, LOOK, emptyLocator()).success());
+		assertFalse(plan(true, true, "detonate", "ember", "chain", ORIGIN, LOOK, emptyLocator()).success());
+		assertTrue(VfxDebugRegistry.formIds().containsAll(List.of("zone", "blink", "detonate")));
+		assertTrue(VfxDebugRegistry.modifierIds().contains("detonate"));
+	}
+
+	@Test
+	void blinkPreviewUsesGroundedDepartureAndTerrainSafeArrivalResolverWhenLookingAtGround() {
+		Vec3 lookDown = new Vec3(0.0, -1.0, 0.0);
+		Vec3 feet = new Vec3(ORIGIN.x, 63.0, ORIGIN.z);
+		AtomicBoolean called = new AtomicBoolean(false);
+		VfxDebugRegistry.BlinkArrivalResolver resolver = (origin, direction, distance) -> {
+			called.set(true);
+			assertEquals(5.0, distance, 1.0E-9);
+			assertEquals(ORIGIN.y, origin.y, 1.0E-9,
+					"arrival raycast still originates from the player's eye");
+			return new Vec3(origin.x, 63.02, origin.z);
+		};
+		PlanResult resolved = VfxDebugCommand.plan(true, true, "blink", "ember", "range=5",
+				ORIGIN, lookDown, emptyLocator(), resolver, feet);
+		assertTrue(resolved.success(), resolved.message());
+		assertTrue(called.get());
+		FormVisualS2C blink = resolved.emissions().get(0).payload();
+		assertEquals("blink", blink.form());
+		assertEquals(feet.x, blink.x(), 1.0E-9);
+		assertEquals(feet.y, blink.y(), 1.0E-9,
+				"departure anchor must sit at the player's feet/ground, not head height");
+		assertEquals(feet.z, blink.z(), 1.0E-9);
+		assertEquals(63.02, blink.y() + blink.dy(), 1.0E-9,
+				"arrival anchor must sit on the resolved ground surface, not 5 blocks underground");
+		assertTrue(blink.y() + blink.dy() > 63.0);
+		assertEquals(feet, resolved.emissions().get(0).from());
+
+		PlanResult fallback = VfxDebugCommand.plan(true, true, "blink", "ember", "range=5",
+				ORIGIN, lookDown, emptyLocator(), (origin, direction, distance) -> null);
+		assertTrue(fallback.success(), fallback.message());
+		FormVisualS2C raw = fallback.emissions().get(0).payload();
+		assertEquals(ORIGIN.y - 5.0, raw.y() + raw.dy(), 1.0E-9,
+				"null resolver falls back to the unclipped look endpoint safely");
 	}
 
 	@Test

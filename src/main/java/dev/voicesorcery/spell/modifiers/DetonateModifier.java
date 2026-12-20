@@ -2,10 +2,13 @@ package dev.voicesorcery.spell.modifiers;
 
 import dev.voicesorcery.config.ServerConfig;
 import dev.voicesorcery.spell.EffectApplier;
+import dev.voicesorcery.spell.FormVisualEvents;
 import dev.voicesorcery.spell.SpellContext;
 import dev.voicesorcery.spell.SpellFeedback;
+import dev.voicesorcery.spell.plan.ResolvedOperation;
 import dev.voicesorcery.word.WordRegistry;
 
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
@@ -66,6 +69,18 @@ public final class DetonateModifier {
 		int applied = EffectApplier.applyArea(context, center, radius, directHit, true, targetCap);
 		if (detonate) {
 			SpellFeedback.send(context.level(), center, "modifier_detonate", context.effectId());
+			ResolvedOperation resolved = context.resolvedOperation();
+			double visualRadius = resolved != null && resolved.burst().enabled()
+					? resolved.burst().radius() : radius;
+			int visualWeight = context.resolvedWeight();
+			double visualMagnitude = context.resolvedVisualMagnitude();
+			Identifier visualEffect = context.effectId();
+			Identifier visualMutation = context.blueprint().mutation();
+			Vec3 visualCenter = center;
+			long visualId = FormVisualEvents.nextVisualId();
+			FormVisualEvents.sendNearby(context.level(), visualCenter, () -> FormVisualEvents.detonateImpact(
+					visualId, visualEffect, visualMutation, visualCenter, visualRadius,
+					visualWeight, visualMagnitude), visualRadius);
 		}
 		return applied;
 	}

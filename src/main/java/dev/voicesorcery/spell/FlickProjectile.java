@@ -20,6 +20,7 @@ import dev.voicesorcery.spell.modifiers.SplitModifier;
 import dev.voicesorcery.word.WordRegistry;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
@@ -70,6 +71,13 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 	private double shoutKnockbackMultiplier = 1.0;
 	/** Non-null for schema-2 resolved-plan projectiles: numeric burst radius from the plan, never a tier boolean. */
 	private @Nullable Double resolvedBurstRadius;
+	private double resolvedVisualExtent;
+	private int visualWeight;
+	private double visualMagnitude;
+	private long flickVisualId;
+	private boolean flickVisualStarted;
+	private boolean flickVisualEnded;
+	private boolean emitStartVisual = true;
 
 	/** Runtime hook invoked after projectile delivery resolves at an impact/hit. */
 	@FunctionalInterface
@@ -95,11 +103,21 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 			@Nullable UUID pageId,
 			@Nullable UUID castId,
 			@Nullable ImpactHook impactHook,
-			@Nullable Double resolvedBurstRadius
+			@Nullable Double resolvedBurstRadius,
+			double resolvedVisualExtent,
+			int visualWeight,
+			double visualMagnitude,
+			boolean emitStartVisual
 	) {
 		super(type, level);
 		this.blueprint = blueprint.canonical();
 		this.resolvedBurstRadius = resolvedBurstRadius;
+		this.resolvedVisualExtent = Double.isFinite(resolvedVisualExtent)
+				? Math.max(0.0, resolvedVisualExtent) : 0.0;
+		this.visualWeight = Math.max(0, visualWeight);
+		this.visualMagnitude = Double.isFinite(visualMagnitude) && visualMagnitude > 0.0
+				? visualMagnitude : 0.0;
+		this.emitStartVisual = emitStartVisual;
 		this.impactHook = impactHook;
 		this.power = Objects.requireNonNull(power, "power");
 		this.canSplit = canSplit;
@@ -207,6 +225,80 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 				Math.max(0.0, resolvedBurstRadius));
 	}
 
+	/** Resolved-plan projectile spawn carrying the full cosmetic envelope. */
+	@Nullable
+	public static FlickProjectile spawnResolved(
+			ServerLevel level,
+			ServerPlayer caster,
+			Blueprint blueprint,
+			SpellPower power,
+			boolean canSplit,
+			int lifetimeTicks,
+			Vec3 position,
+			Vec3 velocity,
+			@Nullable UUID pageId,
+			@Nullable UUID castId,
+			@Nullable ImpactHook impactHook,
+			double shoutRadiusMultiplier,
+			double shoutKnockbackMultiplier,
+			double resolvedBurstRadius,
+			double resolvedVisualExtent,
+			int visualWeight,
+			double visualMagnitude
+	) {
+		return spawnInternal(level, caster, blueprint, power, canSplit, lifetimeTicks, position, velocity,
+				pageId, castId, impactHook, shoutRadiusMultiplier, shoutKnockbackMultiplier,
+				Math.max(0.0, resolvedBurstRadius), resolvedVisualExtent, visualWeight,
+				visualMagnitude, true);
+	}
+
+	/** Legacy-path spawn carrying resolved cosmetic envelope while preserving nullable burst behavior. */
+	@Nullable
+	public static FlickProjectile spawnEnveloped(
+			ServerLevel level,
+			ServerPlayer caster,
+			Blueprint blueprint,
+			SpellPower power,
+			boolean canSplit,
+			int lifetimeTicks,
+			Vec3 position,
+			Vec3 velocity,
+			@Nullable UUID pageId,
+			@Nullable UUID castId,
+			@Nullable ImpactHook impactHook,
+			double shoutRadiusMultiplier,
+			double shoutKnockbackMultiplier,
+			@Nullable Double resolvedBurstRadius,
+			double resolvedVisualExtent,
+			int visualWeight,
+			double visualMagnitude
+	) {
+		return spawnInternal(level, caster, blueprint, power, canSplit, lifetimeTicks, position, velocity,
+				pageId, castId, impactHook, shoutRadiusMultiplier, shoutKnockbackMultiplier,
+				resolvedBurstRadius, resolvedVisualExtent, visualWeight, visualMagnitude, true);
+	}
+
+	/** Split child spawn: the Split visual renders the branches, so suppress a child START. */
+	@Nullable
+	public static FlickProjectile spawnSplitChild(
+			ServerLevel level,
+			ServerPlayer caster,
+			Blueprint blueprint,
+			SpellPower power,
+			int lifetimeTicks,
+			Vec3 position,
+			Vec3 velocity,
+			@Nullable UUID pageId,
+			@Nullable UUID castId,
+			double resolvedVisualExtent,
+			int visualWeight,
+			double visualMagnitude
+	) {
+		return spawnInternal(level, caster, blueprint, power, false, lifetimeTicks, position, velocity,
+				pageId, castId, null, 1.0, 1.0, null, resolvedVisualExtent, visualWeight,
+				visualMagnitude, false);
+	}
+
 	@Nullable
 	public static FlickProjectile spawnWithHook(
 			ServerLevel level,
@@ -224,6 +316,32 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 			double shoutKnockbackMultiplier,
 			@Nullable Double resolvedBurstRadius
 	) {
+		double extent = resolvedBurstRadius != null ? Math.max(0.0, resolvedBurstRadius) : 0.0;
+		return spawnInternal(level, caster, blueprint, power, canSplit, lifetimeTicks, position, velocity,
+				pageId, castId, impactHook, shoutRadiusMultiplier, shoutKnockbackMultiplier,
+				resolvedBurstRadius, extent, 0, 0.0, true);
+	}
+
+	private static @Nullable FlickProjectile spawnInternal(
+			ServerLevel level,
+			ServerPlayer caster,
+			Blueprint blueprint,
+			SpellPower power,
+			boolean canSplit,
+			int lifetimeTicks,
+			Vec3 position,
+			Vec3 velocity,
+			@Nullable UUID pageId,
+			@Nullable UUID castId,
+			@Nullable ImpactHook impactHook,
+			double shoutRadiusMultiplier,
+			double shoutKnockbackMultiplier,
+			@Nullable Double resolvedBurstRadius,
+			double resolvedVisualExtent,
+			int visualWeight,
+			double visualMagnitude,
+			boolean emitStartVisual
+	) {
 		CastService service = VoiceSorcery.castService();
 		if (service == null || !service.tryRegisterProjectile(caster.getUUID())) {
 			VoiceSorcery.LOGGER.debug("Projectile cap reached for {}; spawn skipped", caster.getUUID());
@@ -240,7 +358,11 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 				pageId,
 				castId,
 				impactHook,
-				resolvedBurstRadius
+				resolvedBurstRadius,
+				resolvedVisualExtent,
+				visualWeight,
+				visualMagnitude,
+				emitStartVisual
 		);
 		projectile.shoutRadiusMultiplier = Double.isFinite(shoutRadiusMultiplier) && shoutRadiusMultiplier > 0.0
 				? shoutRadiusMultiplier : 1.0;
@@ -257,7 +379,74 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 			return null;
 		}
 		service.recordProjectileSpawned();
+		if (emitStartVisual) {
+			projectile.emitStartVisual(level);
+		}
 		return projectile;
+	}
+
+	private void emitStartVisual(ServerLevel level) {
+		if (blueprint == null) {
+			return;
+		}
+		flickVisualId = FormVisualEvents.nextVisualId();
+		flickVisualStarted = true;
+		double extent = visualBroadcastExtent();
+		Vec3 origin = position();
+		Vec3 velocity = getDeltaMovement();
+		int lifetime = Math.max(1, lifetimeTicks);
+		Identifier effect = blueprint.effect();
+		Identifier mutation = blueprint.mutation();
+		int weight = visualWeight;
+		double magnitude = visualMagnitude;
+		FormVisualEvents.sendNearby(level, origin, () -> FormVisualEvents.flick(
+				flickVisualId, effect, mutation, origin, velocity, lifetime, resolvedVisualExtent,
+				1, weight, magnitude), extent);
+	}
+
+	private void emitEndVisual() {
+		if (!flickVisualStarted || flickVisualEnded || level() == null || level().isClientSide()) {
+			return;
+		}
+		flickVisualEnded = true;
+		if (!(level() instanceof ServerLevel serverLevel) || blueprint == null) {
+			return;
+		}
+		Vec3 point = position();
+		double extent = visualBroadcastExtent();
+		long visualId = flickVisualId;
+		Identifier effect = blueprint.effect();
+		Identifier mutation = blueprint.mutation();
+		FormVisualEvents.sendNearby(serverLevel, point, () -> FormVisualEvents.flickEnd(
+				visualId, effect, mutation, point, extent), extent);
+	}
+
+	private void emitImpactVisual(ServerLevel level, Vec3 point, int count) {
+		if (level == null || point == null || blueprint == null) {
+			return;
+		}
+		double radius = resolvedBurstRadius != null && resolvedBurstRadius > 0.0
+				? resolvedBurstRadius : resolvedVisualExtent;
+		double extent = Math.max(radius, 0.0);
+		long id = FormVisualEvents.nextVisualId();
+		Identifier effect = blueprint.effect();
+		Identifier mutation = blueprint.mutation();
+		int weight = visualWeight;
+		double magnitude = visualMagnitude;
+		FormVisualEvents.sendNearby(level, point, () -> FormVisualEvents.flickImpact(
+				id, effect, mutation, point, radius, count, weight, magnitude), extent);
+	}
+
+	private double visualBroadcastExtent() {
+		if (resolvedVisualExtent > 0.0) {
+			return resolvedVisualExtent;
+		}
+		return resolvedBurstRadius != null ? Math.max(0.0, resolvedBurstRadius) : 0.0;
+	}
+
+	private double resolvedPierceExtent() {
+		double extent = visualBroadcastExtent();
+		return extent > 0.0 ? extent : 0.0;
 	}
 
 	@Override
@@ -440,6 +629,10 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 			piercingOrigin = living;
 		}
 		SpellFeedback.send(serverLevel, impactPosition, "impact", blueprint.effect());
+		emitImpactVisual(serverLevel, impactPosition, 1);
+		PierceModifier.emitPierceVisual(serverLevel, blueprint.effect(), blueprint.mutation(),
+				impactPosition, currentDirection(caster), resolvedPierceExtent(), 1,
+				visualWeight, visualMagnitude);
 		if (impactHook != null) {
 			try {
 				impactHook.onImpact(serverLevel, caster, living, impactPosition, currentDirection(caster));
@@ -463,6 +656,7 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 		if (piercedHits == 0) {
 			SpellFeedback.send(serverLevel, impactPosition, "impact",
 					blueprint.isCantrip() ? null : blueprint.effect());
+			emitImpactVisual(serverLevel, impactPosition, 1);
 			if (impactHook != null) {
 				try {
 					impactHook.onImpact(serverLevel, caster, null, impactPosition, direction);
@@ -487,7 +681,8 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 		}
 		if (canSplit && SplitModifier.shouldSplit(blueprint)) {
 			SplitModifier.spawnChildren(serverLevel, caster, blueprint, impactPosition,
-					getDeltaMovement(), power, pageId, castId);
+					getDeltaMovement(), power, pageId, castId, visualWeight, visualMagnitude,
+					resolvedVisualExtent);
 		}
 	}
 
@@ -510,6 +705,7 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 		}
 		SpellFeedback.send(serverLevel, impactPosition, "impact",
 				storedBlueprint.isCantrip() ? null : storedBlueprint.effect());
+		emitImpactVisual(serverLevel, impactPosition, 1);
 		UUID storedPageId = pageId;
 		UUID storedCastId = castId;
 		SpellContext context = new SpellContext(
@@ -552,7 +748,8 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 
 		if (storedCanSplit && SplitModifier.shouldSplit(storedBlueprint)) {
 			SplitModifier.spawnChildren(serverLevel, caster, storedBlueprint, impactPosition, movement,
-					storedPower, storedPageId, storedCastId);
+					storedPower, storedPageId, storedCastId, visualWeight, visualMagnitude,
+					resolvedVisualExtent);
 		}
 		if (impactHook != null) {
 			try {
@@ -575,8 +772,11 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 		EffectApplier.applyArea(context, impactPosition, radius, directHit, true, 0, candidateCap);
 		SpellFeedback.send(serverLevel, impactPosition, "modifier_detonate", context.effectId());
 		long visualId = FormVisualEvents.nextVisualId();
+		int weight = visualWeight;
+		double magnitude = visualMagnitude;
 		FormVisualEvents.sendNearby(serverLevel, impactPosition, () -> FormVisualEvents.detonateImpact(
-				visualId, context.effectId(), context.blueprint().mutation(), impactPosition, radius));
+				visualId, context.effectId(), context.blueprint().mutation(), impactPosition, radius,
+				weight, magnitude), radius);
 	}
 
 	private void applyCantripKnockback(SpellContext context, LivingEntity target) {
@@ -603,6 +803,7 @@ public final class FlickProjectile extends SpellProjectile implements ItemSuppli
 
 	@Override
 	public void remove(RemovalReason reason) {
+		emitEndVisual();
 		boolean release = countedProjectile;
 		countedProjectile = false;
 		super.remove(reason);

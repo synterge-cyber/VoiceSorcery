@@ -20,6 +20,14 @@ public final class SpellRenderState {
 	public enum Kind {
 		BEAM,
 		CHAIN,
+		FLICK,
+		CONE,
+		SPLIT,
+		PIERCE,
+		ZONE,
+		ZONE_PULSE,
+		BLINK,
+		DETONATE,
 		IMPACT
 	}
 
@@ -42,6 +50,7 @@ public final class SpellRenderState {
 			double dy,
 			double dz,
 			double length,
+			double halfAngle,
 			int weight,
 			double magnitude,
 			float weightScale,
@@ -50,8 +59,41 @@ public final class SpellRenderState {
 			float ageTicks,
 			int durationTicks,
 			float progress,
-			float ageSeconds
+			float ageSeconds,
+			boolean ending
 	) {
+		/** Backwards-compatible constructor for non-ending draw items. */
+		public Item(
+				long visualId,
+				long sequence,
+				Kind kind,
+				String form,
+				String effect,
+				String mutation,
+				EffectVfxProfile profile,
+				double x,
+				double y,
+				double z,
+				double dx,
+				double dy,
+				double dz,
+				double length,
+				double halfAngle,
+				int weight,
+				double magnitude,
+				float weightScale,
+				double radius,
+				int count,
+				float ageTicks,
+				int durationTicks,
+				float progress,
+				float ageSeconds
+		) {
+			this(visualId, sequence, kind, form, effect, mutation, profile, x, y, z, dx, dy, dz,
+					length, halfAngle, weight, magnitude, weightScale, radius, count, ageTicks,
+					durationTicks, progress, ageSeconds, false);
+		}
+
 		public Item {
 			kind = kind == null ? Kind.IMPACT : kind;
 			form = form == null ? "" : form.trim().toLowerCase(Locale.ROOT);
@@ -59,6 +101,7 @@ public final class SpellRenderState {
 			mutation = mutation == null ? "" : mutation;
 			profile = profile == null ? EffectVfxRegistry.FALLBACK : profile;
 			length = Math.max(0.0, length);
+			halfAngle = Double.isFinite(halfAngle) ? Math.max(0.0, halfAngle) : 0.0;
 			weight = Math.max(0, weight);
 			magnitude = Double.isFinite(magnitude) ? Math.max(0.0, magnitude) : 1.0;
 			weightScale = Math.max(0.75f, Math.min(2.25f, weightScale));
@@ -82,8 +125,40 @@ public final class SpellRenderState {
 			return kind == Kind.CHAIN;
 		}
 
+		public boolean isFlick() {
+			return kind == Kind.FLICK;
+		}
+
+		public boolean isCone() {
+			return kind == Kind.CONE;
+		}
+
+		public boolean isSplit() {
+			return kind == Kind.SPLIT;
+		}
+
+		public boolean isPierce() {
+			return kind == Kind.PIERCE;
+		}
+
 		public boolean isImpact() {
 			return kind == Kind.IMPACT;
+		}
+
+		public boolean isZone() {
+			return kind == Kind.ZONE;
+		}
+
+		public boolean isZonePulse() {
+			return kind == Kind.ZONE_PULSE;
+		}
+
+		public boolean isBlink() {
+			return kind == Kind.BLINK;
+		}
+
+		public boolean isDetonate() {
+			return kind == Kind.DETONATE;
 		}
 	}
 

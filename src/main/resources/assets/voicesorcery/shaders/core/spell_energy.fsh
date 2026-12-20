@@ -75,9 +75,10 @@ void main() {
     float erode = smoothstep(cutoff, cutoff + 0.18, grain);
     erode = mix(1.0, erode, step(0.001, dissolve));
 
-    // Beam surface modes: 3 = Fresnel glass sleeve, 4 = helix ribbon,
-    // 5 = 3D hoop, 6 = unmasked solid core / orb.
-    if (glowMode > 2.5) {
+    // Spell surface modes: 3 = Fresnel glass sleeve, 4 = helix ribbon,
+    // 5 = 3D hoop, 6 = unmasked solid core / orb, 7 = feathered ribbon/trail,
+    // 8 = feathered 3D ring band.
+    if (glowMode > 2.5 && glowMode < 6.5) {
         if (glowMode < 3.5) {
             // Layer 2: Fresnel glass sleeve. Low center alpha keeps the core
             // visible straight through the tube; grazing silhouette edges flow
@@ -132,6 +133,43 @@ void main() {
             discard;
         }
         fragColor = vec4(coreColOut, coreAlpha) * ColorModulator;
+        return;
+    }
+    if (glowMode > 6.5 && glowMode < 7.5) {
+        // Feathered ribbon / tapered wake / lance streak. Smooth zero-edge
+        // fade across the width (texCoord0.y) keeps polygon edges soft.
+        float edgeFade = pow(clamp(sin(texCoord0.y * 3.14159265), 0.0, 1.0), 1.6);
+        vec3 ribbonCol = mix(midCol, coreCol, 0.20 + 0.60 * edgeFade) * (1.05 + 0.25 * edgeFade);
+        ribbonCol *= 0.90 + 0.12 * grain;
+        float ribbonAlpha = clamp(alphaIn * edgeFade * noiseTex * erode, 0.0, 1.0);
+        if (ribbonAlpha < 0.01) {
+            discard;
+        }
+        fragColor = vec4(ribbonCol, ribbonAlpha) * ColorModulator;
+        return;
+    }
+    if (glowMode > 7.5 && glowMode < 8.5) {
+        // Feathered 3D ring band: smooth zero-edge falloff across radial width
+        // (texCoord0.y) with a crisp bright center line.
+        float ringFeather = pow(clamp(sin(texCoord0.y * 3.14159265), 0.0, 1.0), 1.7);
+        vec3 ringCol = mix(midCol, coreCol, 0.42 + 0.42 * ringFeather) * (1.12 + 0.28 * ringFeather);
+        ringCol *= 0.92 + 0.10 * grain;
+        float ringAlpha = clamp(alphaIn * ringFeather * (0.90 + 0.10 * grain) * erode, 0.0, 1.0);
+        if (ringAlpha < 0.01) {
+            discard;
+        }
+        fragColor = vec4(ringCol, ringAlpha) * ColorModulator;
+        return;
+    }
+    if (glowMode > 8.5) {
+        // Additive-only unmasked flare / spark core: always bright even when
+        // the owning Effect is non-additive, so outer accents never smudge black.
+        float glowCoreAlpha = clamp(alphaIn, 0.0, 1.0);
+        if (glowCoreAlpha < 0.01) {
+            discard;
+        }
+        vec3 glowCoreCol = mix(coreCol, vec3(1.0), 0.12) * 1.08;
+        fragColor = vec4(glowCoreCol, glowCoreAlpha) * ColorModulator;
         return;
     }
 

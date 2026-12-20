@@ -43,22 +43,41 @@ class ActiveSpellVfxManagerTest {
 	}
 
 	@Test
-	void ownsOnlyBeamAndChainForms() {
+	void ownsMigratedBeamChainAndBatchAForms() {
 		assertTrue(ActiveSpellVfxManager.ownsForm("beam"));
 		assertTrue(ActiveSpellVfxManager.ownsForm("chain"));
+		assertTrue(ActiveSpellVfxManager.ownsForm("flick"));
+		assertTrue(ActiveSpellVfxManager.ownsForm("cone"));
+		assertTrue(ActiveSpellVfxManager.ownsForm("split"));
+		assertTrue(ActiveSpellVfxManager.ownsForm("pierce"));
+		assertTrue(ActiveSpellVfxManager.ownsForm("zone"));
+		assertTrue(ActiveSpellVfxManager.ownsForm("blink"));
+		assertTrue(ActiveSpellVfxManager.ownsForm("detonate"));
 		assertTrue(ActiveSpellVfxManager.ownsForm("voicesorcery:beam"));
-		assertFalse(ActiveSpellVfxManager.ownsForm("cone"));
-		assertFalse(ActiveSpellVfxManager.ownsForm("flick"));
+		assertFalse(ActiveSpellVfxManager.ownsForm("sigil"));
+		assertFalse(ActiveSpellVfxManager.ownsForm("skyfall"));
+		assertFalse(ActiveSpellVfxManager.ownsForm("ward"));
+		assertFalse(ActiveSpellVfxManager.ownsForm("aura"));
 		assertFalse(ActiveSpellVfxManager.ownsForm(null));
 		assertTrue(ActiveSpellVfxClient.ownsForm("beam"));
 		assertTrue(ActiveSpellVfxClient.ownsForm("voicesorcery:chain"));
+		assertTrue(ActiveSpellVfxClient.ownsForm("flick"));
+		assertTrue(ActiveSpellVfxClient.ownsForm("cone"));
+		assertTrue(ActiveSpellVfxClient.ownsForm("split"));
+		assertTrue(ActiveSpellVfxClient.ownsForm("pierce"));
+		assertTrue(ActiveSpellVfxClient.ownsForm("zone"));
+		assertTrue(ActiveSpellVfxClient.ownsForm("blink"));
+		assertTrue(ActiveSpellVfxClient.ownsForm("detonate"));
 		assertFalse(ActiveSpellVfxClient.ownsForm("sigil"));
+		assertFalse(ActiveSpellVfxClient.ownsForm("skyfall"));
 
 		ActiveSpellVfxManager manager = new ActiveSpellVfxManager();
 		FormVisualS2C cone = new FormVisualS2C(1L, FormVisualS2C.Action.START, "cone", "ember", "",
-				0, 64, 0, 0, 0, 1, 4, 30, 0, 6, 0, 0, 1, 0, 0.0);
-		assertFalse(manager.accept(cone, 1L, VfxDetail.FULL));
-		assertEquals(0, manager.activeCount());
+				0, 64, 0, 0, 0, 1, 4, 30, 0, 6, 0, 0, 1, 2, 1.0);
+		assertTrue(manager.accept(cone, 1L, VfxDetail.FULL));
+		assertEquals(1, manager.activeCount());
+		assertNotNull(manager.activeVisual(1L));
+		assertEquals(30.0, manager.activeVisual(1L).halfAngle(), 1.0E-9);
 	}
 
 	@Test

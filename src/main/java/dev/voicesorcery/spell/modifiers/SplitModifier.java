@@ -8,6 +8,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 import dev.voicesorcery.spell.FlickProjectile;
+import dev.voicesorcery.spell.FormVisualEvents;
 import dev.voicesorcery.word.FormWord;
 import dev.voicesorcery.word.WordRegistry;
 
@@ -76,6 +77,23 @@ public final class SplitModifier {
 			@Nullable UUID pageId,
 			@Nullable UUID castId
 	) {
+		return spawnChildren(level, caster, blueprint, impactPosition, parentVelocity, parentPower,
+				pageId, castId, 0, 0.0, 0.0);
+	}
+
+	public static int spawnChildren(
+			ServerLevel level,
+			ServerPlayer caster,
+			Blueprint blueprint,
+			Vec3 impactPosition,
+			Vec3 parentVelocity,
+			SpellPower parentPower,
+			@Nullable UUID pageId,
+			@Nullable UUID castId,
+			int visualWeight,
+			double visualMagnitude,
+			double resolvedVisualExtent
+	) {
 		Objects.requireNonNull(parentPower, "parentPower");
 		ServerConfig config = VoiceSorcery.serverConfig();
 		int children = Math.min(config.caps.maxSplitChildrenPerProjectile, HARD_MAX_CHILDREN);
@@ -92,7 +110,8 @@ public final class SplitModifier {
 		if (baseDirection.lengthSqr() < 1.0E-8) {
 			baseDirection = new Vec3(0.0, 0.0, 1.0);
 		}
-		double spreadRadians = Math.toRadians(config.spells.splitSpreadDegrees);
+		double spreadDegrees = config.spells.splitSpreadDegrees;
+		double spreadRadians = Math.toRadians(spreadDegrees);
 		SpellPower childPower = parentPower.scale(config.spells.splitChildPotency);
 		int spawned = 0;
 		for (int i = 0; i < children; i++) {
@@ -106,22 +125,40 @@ public final class SplitModifier {
 					baseDirection.y,
 					baseDirection.x * sin + baseDirection.z * cos
 			).normalize();
-			FlickProjectile child = FlickProjectile.spawn(
+			FlickProjectile child = FlickProjectile.spawnSplitChild(
 					level,
 					caster,
 					blueprint,
 					childPower,
-					false,
 					config.spells.splitChildLifetimeTicks,
 					impactPosition,
 					direction.scale(speed),
 					pageId,
-					castId
+					castId,
+					resolvedVisualExtent,
+					visualWeight,
+					visualMagnitude
 			);
 			if (child != null) {
 				spawned++;
 				VoiceSorcery.castService().recordSplitChildSpawned();
 			}
+		}
+		if (spawned > 0) {
+			double branchExtent = resolvedVisualExtent > 0.0
+					? resolvedVisualExtent
+					: Math.max(1.5, Math.min(6.0, speed
+							* Math.max(1, config.spells.splitChildLifetimeTicks) * 0.25));
+			long visualId = FormVisualEvents.nextVisualId();
+			Vec3 splitPoint = impactPosition;
+			Vec3 splitDirection = baseDirection;
+			int count = spawned;
+			int duration = Math.max(1, config.spells.splitChildLifetimeTicks);
+			double magnitude = visualMagnitude;
+			int weight = visualWeight;
+			FormVisualEvents.sendNearby(level, splitPoint, () -> FormVisualEvents.split(
+					visualId, blueprint.effect(), blueprint.mutation(), splitPoint, splitDirection,
+					branchExtent, spreadDegrees, count, duration, weight, magnitude), branchExtent);
 		}
 		return spawned;
 	}

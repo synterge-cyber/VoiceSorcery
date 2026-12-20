@@ -83,10 +83,10 @@ public final class FormVisualClient {
 	}
 
 	/**
-	 * Single-dispatch router: migrated forms (beam/chain) go exclusively to the
-	 * new manager; all other forms remain on the legacy manager. Never mirrors a
-	 * migrated event into the legacy path, even when the new path ignores it
-	 * under {@code OFF}.
+	 * Single-dispatch router: migrated forms (beam/chain/flick/cone/split/pierce/
+	 * zone/blink/detonate) go exclusively to the new manager; still-unmigrated
+	 * Batch C forms remain on the legacy manager. Never mirrors a migrated event
+	 * into the legacy path, even when the new path ignores it under {@code OFF}.
 	 */
 	static boolean route(FormVisualManager legacy, ActiveSpellVfxManager active, FormVisualS2C payload,
 			long tick, ClientConfig.VfxDetail detail, double viewerX, double viewerY, double viewerZ) {

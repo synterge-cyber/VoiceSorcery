@@ -53,6 +53,18 @@ class FormVisualRoutingTest {
 		assertFalse(FormVisualClient.route(legacy, active,
 				start(11L, "chain", "ember", 3, 0, 0, 0, 0), 1L, VfxDetail.OFF,
 				0.0, 64.0, 0.0));
+		assertFalse(FormVisualClient.route(legacy, active,
+				start(12L, "flick", "ember", 0, 0, 12, 2.0, 0), 1L, VfxDetail.OFF,
+				0.0, 64.0, 0.0));
+		assertFalse(FormVisualClient.route(legacy, active,
+				start(13L, "cone", "rime", 0, 0, 1, 8.0, 0), 1L, VfxDetail.OFF,
+				0.0, 64.0, 0.0));
+		assertFalse(FormVisualClient.route(legacy, active,
+				start(14L, "split", "ember", 0, 0, 1, 2.0, 0), 1L, VfxDetail.OFF,
+				0.0, 64.0, 0.0));
+		assertFalse(FormVisualClient.route(legacy, active,
+				start(15L, "pierce", "ember", 0, 0, 1, 2.0, 0), 1L, VfxDetail.OFF,
+				0.0, 64.0, 0.0));
 
 		assertEquals(0, active.activeCount());
 		assertEquals(0, legacy.activeCount());
@@ -60,25 +72,83 @@ class FormVisualRoutingTest {
 	}
 
 	@Test
-	void unmigratedFormsStillUseLegacyManager() {
+	void batchAFormsRouteExclusivelyToActiveManager() {
 		FormVisualManager legacy = new FormVisualManager();
 		ActiveSpellVfxManager active = new ActiveSpellVfxManager();
 
 		assertTrue(FormVisualClient.route(legacy, active,
+				start(30L, "flick", "ember", 0, 0, 12, 2.0, 0), 1L, VfxDetail.FULL,
+				0.0, 64.0, 0.0));
+		assertTrue(FormVisualClient.route(legacy, active,
+				start(31L, "cone", "rime", 0, 0, 1, 8.0, 0), 1L, VfxDetail.FULL,
+				0.0, 64.0, 0.0));
+		assertTrue(FormVisualClient.route(legacy, active,
+				start(32L, "split", "ember", 0, 0, 1, 2.0, 0), 1L, VfxDetail.FULL,
+				0.0, 64.0, 0.0));
+		assertTrue(FormVisualClient.route(legacy, active,
+				start(33L, "pierce", "ember", 0, 0, 1, 2.0, 0), 1L, VfxDetail.FULL,
+				0.0, 64.0, 0.0));
+
+		assertEquals(4, active.activeCount());
+		assertEquals(0, legacy.activeCount());
+		assertEquals(0, legacy.oneShotCount());
+	}
+
+	@Test
+	void unmigratedBatchCFormsStillUseLegacyManager() {
+		FormVisualManager legacy = new FormVisualManager();
+		ActiveSpellVfxManager active = new ActiveSpellVfxManager();
+
+		assertFalse(ActiveSpellVfxManager.ownsForm("sigil"));
+		assertFalse(ActiveSpellVfxManager.ownsForm("skyfall"));
+		assertFalse(ActiveSpellVfxManager.ownsForm("ward"));
+		assertFalse(ActiveSpellVfxManager.ownsForm("aura"));
+		assertTrue(FormVisualClient.route(legacy, active,
 				start(20L, "sigil", "rime", 0, 0, 0, 2.5, 200), 1L, VfxDetail.FULL,
-				0.0, 64.0, 0.0));
-		assertTrue(FormVisualClient.route(legacy, active,
-				start(21L, "zone", "gale", 0, 0, 0, 3.0, 100), 1L, VfxDetail.FULL,
-				0.0, 64.0, 0.0));
-		assertTrue(FormVisualClient.route(legacy, active,
-				start(22L, "cone", "shock", 0, 0, 1, 4.0, 6), 1L, VfxDetail.FULL,
 				0.0, 64.0, 0.0));
 		assertTrue(FormVisualClient.route(legacy, active,
 				start(23L, "skyfall", "quake", 0, 0, 0, 2.0, 40), 1L, VfxDetail.FULL,
 				0.0, 64.0, 0.0));
 
-		assertEquals(4, legacy.activeCount());
+		assertEquals(2, legacy.activeCount());
 		assertEquals(0, active.activeCount());
 		assertEquals(0, active.oneShotCount());
+	}
+
+	@Test
+	void batchBFormsRouteExclusivelyToActiveManagerAndNeverMirrorWhenOff() {
+		FormVisualManager legacy = new FormVisualManager();
+		ActiveSpellVfxManager active = new ActiveSpellVfxManager();
+
+		assertTrue(FormVisualClient.route(legacy, active,
+				start(40L, "zone", "gale", 0, 0, 0, 4.0, 100), 1L, VfxDetail.FULL,
+				0.0, 64.0, 0.0));
+		assertTrue(FormVisualClient.route(legacy, active,
+				start(41L, "blink", "rime", 8, 0, 0, 2.0, 15), 1L, VfxDetail.FULL,
+				0.0, 64.0, 0.0));
+		assertTrue(FormVisualClient.route(legacy, active,
+				impact(42L, "detonate", "ember", 6.0), 1L, VfxDetail.FULL,
+				0.0, 64.0, 0.0));
+
+		assertEquals(2, active.activeCount());
+		assertEquals(1, active.oneShotCount());
+		assertEquals(0, legacy.activeCount());
+		assertEquals(0, legacy.oneShotCount());
+
+		FormVisualManager offLegacy = new FormVisualManager();
+		ActiveSpellVfxManager offActive = new ActiveSpellVfxManager();
+		assertFalse(FormVisualClient.route(offLegacy, offActive,
+				start(50L, "zone", "ember", 0, 0, 0, 3.0, 100), 1L, VfxDetail.OFF,
+				0.0, 64.0, 0.0));
+		assertFalse(FormVisualClient.route(offLegacy, offActive,
+				start(51L, "blink", "ember", 4, 0, 0, 2.0, 15), 1L, VfxDetail.OFF,
+				0.0, 64.0, 0.0));
+		assertFalse(FormVisualClient.route(offLegacy, offActive,
+				impact(52L, "detonate", "ember", 6.0), 1L, VfxDetail.OFF,
+				0.0, 64.0, 0.0));
+		assertEquals(0, offActive.activeCount());
+		assertEquals(0, offActive.oneShotCount());
+		assertEquals(0, offLegacy.activeCount());
+		assertEquals(0, offLegacy.oneShotCount());
 	}
 }

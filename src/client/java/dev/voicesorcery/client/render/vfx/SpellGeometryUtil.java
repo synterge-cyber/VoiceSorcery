@@ -38,6 +38,12 @@ final class SpellGeometryUtil {
 	static final int SURFACE_HOOP = 5;
 	/** Unmasked solid core / orb (bright coreColor additive, near-black translucent). */
 	static final int SURFACE_CORE = 6;
+	/** Feathered camera-facing ribbon / tapered wake / lance streak. */
+	static final int SURFACE_RIBBON = 7;
+	/** Feathered 3D ring band (shockwave / breakthrough / cone lip). */
+	static final int SURFACE_RING = 8;
+	/** Additive-only unmasked glow core / flare / spark (never dark on shells). */
+	static final int SURFACE_GLOW_CORE = 9;
 
 	private SpellGeometryUtil() {
 	}
@@ -86,7 +92,10 @@ final class SpellGeometryUtil {
 		} else {
 			float fallbackAlpha = clamp01(a * (1.0f - 0.72f * ds));
 			int argb;
-			if (surfaceMode == SURFACE_CORE) {
+			if (surfaceMode == SURFACE_GLOW_CORE) {
+				fallbackAlpha = a;
+				argb = EffectRampLutManager.rampArgb(profile, 1.0f, fallbackAlpha);
+			} else if (surfaceMode == SURFACE_CORE) {
 				fallbackAlpha = a;
 				if (profile != null && profile.additive()) {
 					argb = EffectRampLutManager.rampArgb(profile, 1.0f, fallbackAlpha);
@@ -104,6 +113,10 @@ final class SpellGeometryUtil {
 				argb = EffectRampLutManager.rampArgb(profile, 0.45f, fallbackAlpha);
 			} else if (surfaceMode == SURFACE_HOOP) {
 				argb = EffectRampLutManager.rampArgb(profile, 0.62f, fallbackAlpha);
+			} else if (surfaceMode == SURFACE_RIBBON) {
+				argb = EffectRampLutManager.rampArgb(profile, 0.55f, fallbackAlpha);
+			} else if (surfaceMode == SURFACE_RING) {
+				argb = EffectRampLutManager.rampArgb(profile, 0.68f, fallbackAlpha);
 			} else if (coreMix > 0.5f) {
 				fallbackAlpha = a;
 				argb = EffectRampLutManager.rampArgb(profile, 1.0f, fallbackAlpha);

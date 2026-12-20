@@ -35,6 +35,8 @@ public final class PersistentEmitter {
 	private @Nullable Identifier visualEffect;
 	private @Nullable Identifier visualMutation;
 	private double visualRadius;
+	private int visualWeight;
+	private double visualMagnitude;
 
 	public PersistentEmitter(
 			long anchorId,
@@ -192,9 +194,17 @@ public final class PersistentEmitter {
 
 	/** Client-display metadata cached at anchor creation; never gameplay authority. */
 	public void setVisualProfile(@Nullable Identifier effect, @Nullable Identifier mutation, double radius) {
+		setVisualProfile(effect, mutation, radius, 0, 0.0);
+	}
+
+	public void setVisualProfile(@Nullable Identifier effect, @Nullable Identifier mutation, double radius,
+			int weight, double visualMagnitude) {
 		this.visualEffect = effect;
 		this.visualMutation = mutation;
 		this.visualRadius = Double.isFinite(radius) && radius > 0.0 ? radius : 0.0;
+		this.visualWeight = Math.max(0, weight);
+		this.visualMagnitude = Double.isFinite(visualMagnitude) && visualMagnitude > 0.0
+				? visualMagnitude : 0.0;
 	}
 
 	public @Nullable Identifier visualEffect() {
@@ -207,5 +217,13 @@ public final class PersistentEmitter {
 
 	public double visualRadius() {
 		return visualRadius;
+	}
+
+	public int visualWeight() {
+		return visualWeight;
+	}
+
+	public double visualMagnitude() {
+		return visualMagnitude;
 	}
 }

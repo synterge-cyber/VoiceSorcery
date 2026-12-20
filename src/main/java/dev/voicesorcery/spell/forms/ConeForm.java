@@ -106,17 +106,25 @@ public final class ConeForm {
 		// Cosmetic-only fan event at the real origin/direction/range/half-angle.
 		long visualId = FormVisualEvents.nextVisualId();
 		int hitCount = selected.size();
-		double visualHalfAngle = halfAngleDegrees;
-		double visualRange = range;
+		var resolvedOperation = context.resolvedOperation();
+		double visualHalfAngle = resolvedOperation != null && resolvedOperation.halfAngleDegrees() > 0.0
+				? resolvedOperation.halfAngleDegrees() : halfAngleDegrees;
+		double visualRange = resolvedOperation != null && resolvedOperation.range() > 0.0
+				? resolvedOperation.range() : range;
+		double visualImpactRadius = resolvedOperation != null && resolvedOperation.burst().enabled()
+				? resolvedOperation.burst().radius() : 0.0;
+		int visualWeight = context.resolvedWeight();
+		double visualMagnitude = context.resolvedVisualMagnitude();
 		Vec3 visualOrigin = origin;
 		Vec3 visualDirection = direction;
 		Vec3 visualImpact = impactPoint;
 		FormVisualEvents.sendNearby(level, visualOrigin, () -> FormVisualEvents.cone(
 				visualId, context.effectId(), context.blueprint().mutation(),
-				visualOrigin, visualDirection, visualRange, visualHalfAngle, hitCount));
+				visualOrigin, visualDirection, visualRange, visualHalfAngle, hitCount,
+				visualWeight, visualMagnitude), visualRange);
 		FormVisualEvents.sendNearby(level, visualImpact, () -> FormVisualEvents.coneImpact(
 				visualId, context.effectId(), context.blueprint().mutation(), visualImpact,
-				visualRange, hitCount));
+				visualImpactRadius, hitCount, visualWeight, visualMagnitude), visualRange);
 		LivingEntity primaryTarget = null;
 		for (int i = 0; i < selected.size(); i++) {
 			LivingEntity target = entities.get(selected.get(i).id());

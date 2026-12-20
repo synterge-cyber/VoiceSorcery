@@ -126,9 +126,35 @@ public final class BeamForm {
 		int visualWeight = context.resolvedWeight();
 		double visualMagnitude = context.resolvedVisualMagnitude();
 		double visualExtent = origin.distanceTo(impactPoint);
+		var resolvedOperation = context.resolvedOperation();
+		double impactRadius = resolvedOperation == null ? 0.0
+				: resolvedOperation.burst().enabled() ? resolvedOperation.burst().radius()
+				: resolvedOperation.radius();
 		FormVisualEvents.sendBeam(level, origin, impactPoint, () -> FormVisualEvents.beam(
 				visualId, context.effectId(), context.blueprint().mutation(), origin, impactPoint, hits.size(),
 				visualWeight, visualMagnitude), visualExtent);
+		long impactId = FormVisualEvents.nextVisualId();
+		FormVisualEvents.sendNearby(level, impactPoint, () -> FormVisualEvents.beamImpact(
+				impactId, context.effectId(), context.blueprint().mutation(), impactPoint,
+				impactRadius, hits.size(), visualWeight, visualMagnitude),
+				Math.max(visualExtent, impactRadius));
+		if (context.hasModifier(WordRegistry.PIERCE)) {
+			double pierceExtent = resolvedOperation == null ? 0.0
+					: Math.max(resolvedOperation.width(), resolvedOperation.radius());
+			int pierceHits = 0;
+			for (BeamGeometry.Hit hit : hits) {
+				LivingEntity target = entities.get(hit.id());
+				Vec3 hitPoint = target != null ? EffectApplier.bodyCenter(target)
+						: origin.add(direction.scale(Math.max(0.0, hit.projectedDistance())));
+				PierceModifier.emitPierceVisual(level, context.effectId(), context.blueprint().mutation(),
+						hitPoint, direction, pierceExtent, hits.size(), visualWeight, visualMagnitude);
+				pierceHits++;
+			}
+			if (pierceHits == 0) {
+				PierceModifier.emitPierceVisual(level, context.effectId(), context.blueprint().mutation(),
+						impactPoint, direction, pierceExtent, 1, visualWeight, visualMagnitude);
+			}
+		}
 		for (BeamGeometry.Hit hit : hits) {
 			context.hits().reserve(hit.id());
 		}

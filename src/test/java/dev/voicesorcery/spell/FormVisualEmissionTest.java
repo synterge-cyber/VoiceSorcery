@@ -146,6 +146,81 @@ class FormVisualEmissionTest {
 	}
 
 	@Test
+	void flickBuilderCarriesTravelDisplacementExtentWeightAndMagnitude() {
+		Vec3 origin = new Vec3(1.0, 64.0, 2.0);
+		FormVisualS2C payload = FormVisualEvents.flick(
+				31L, WordRegistry.EMBER, MutationRegistry.CINDER,
+				origin, new Vec3(0.0, 0.0, 1.5), 16, 4.0, 1, 5, 9.5);
+		assertEquals("flick", payload.form());
+		assertEquals(FormVisualS2C.Action.START, payload.action());
+		assertEquals(origin.x, payload.x());
+		assertEquals(origin.y, payload.y());
+		assertEquals(origin.z, payload.z());
+		assertEquals(24.0, payload.dz(), 1.0E-9);
+		assertEquals(4.0, payload.radius(), 1.0E-9);
+		assertEquals(16, payload.durationTicks());
+		assertEquals(1, payload.count());
+		assertEquals(5, payload.weight());
+		assertEquals(9.5, payload.visualMagnitude());
+		assertEquals(24.0, payload.visualReach(), 1.0E-9);
+
+		FormVisualS2C impact = FormVisualEvents.flickImpact(
+				32L, WordRegistry.EMBER, null, origin, 20.0, 3, 4, 8.0);
+		assertEquals("flick", impact.form());
+		assertEquals(FormVisualS2C.Action.IMPACT, impact.action());
+		assertEquals(20.0, impact.radius());
+		assertEquals(4, impact.weight());
+		assertEquals(8.0, impact.visualMagnitude());
+
+		FormVisualS2C end = FormVisualEvents.flickEnd(31L, WordRegistry.EMBER, null, origin, 4.0);
+		assertEquals(FormVisualS2C.Action.END, end.action());
+		assertEquals("flick", end.form());
+	}
+
+	@Test
+	void resolvedConeSplitAndPierceBuildersCarryWeightMagnitudeAndGeometry() {
+		FormVisualS2C cone = FormVisualEvents.cone(
+				41L, WordRegistry.RIME, MutationRegistry.DEEP_CHILL,
+				new Vec3(0, 64, 0), new Vec3(0, 0, 3), 12.0, 40.0, 2, 6, 14.0);
+		assertEquals("cone", cone.form());
+		assertEquals(1.0, cone.dz(), 1.0E-9);
+		assertEquals(12.0, cone.radius(), 1.0E-9);
+		assertEquals(40.0, cone.halfAngle(), 1.0E-9);
+		assertEquals(6, cone.weight());
+		assertEquals(14.0, cone.visualMagnitude());
+
+		FormVisualS2C coneImpact = FormVisualEvents.coneImpact(
+				41L, WordRegistry.RIME, null, new Vec3(0, 64, 8), 3.0, 2, 6, 14.0);
+		assertEquals(FormVisualS2C.Action.IMPACT, coneImpact.action());
+		assertEquals("cone", coneImpact.form());
+		assertEquals(3.0, coneImpact.radius());
+		assertEquals(6, coneImpact.weight());
+
+		FormVisualS2C split = FormVisualEvents.split(
+				51L, WordRegistry.SHOCK, null, new Vec3(0, 64, 4), new Vec3(0, 0, 2),
+				6.0, 25.0, 2, 20, 5, 11.0);
+		assertEquals("split", split.form());
+		assertEquals(FormVisualS2C.Action.START, split.action());
+		assertEquals(1.0, split.dz(), 1.0E-9);
+		assertEquals(6.0, split.radius());
+		assertEquals(25.0, split.halfAngle());
+		assertEquals(2, split.count());
+		assertEquals(20, split.durationTicks());
+		assertEquals(5, split.weight());
+		assertEquals(11.0, split.visualMagnitude());
+
+		FormVisualS2C pierce = FormVisualEvents.pierce(
+				61L, WordRegistry.REND, null, new Vec3(0, 64, 6), new Vec3(0, 0, -3),
+				4.0, 1, 3, 7.5);
+		assertEquals("pierce", pierce.form());
+		assertEquals(FormVisualS2C.Action.START, pierce.action());
+		assertEquals(-1.0, pierce.dz(), 1.0E-9);
+		assertEquals(4.0, pierce.radius());
+		assertEquals(3, pierce.weight());
+		assertEquals(7.5, pierce.visualMagnitude());
+	}
+
+	@Test
 	void sigilZoneBuildersCarryAnchorRadiusTimingAndActions() {
 		Vec3 center = new Vec3(3.0, 64.0, -2.0);
 		FormVisualS2C start = FormVisualEvents.anchorStart(

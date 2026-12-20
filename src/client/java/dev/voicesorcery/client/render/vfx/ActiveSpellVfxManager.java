@@ -16,19 +16,41 @@ import net.minecraft.resources.Identifier;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * Pure-Java state machine for the migrated spell forms ({@code beam} and
- * {@code chain}). It deliberately references no Minecraft render classes so
- * the lifecycle, caps, culling, detail-tier particle budgets and extraction
- * snapshots can be unit-tested directly with a fake tick clock.
+ * Pure-Java state machine for the migrated spell forms ({@code beam},
+ * {@code chain}, {@code flick}, {@code cone}, {@code split}, {@code pierce},
+ * {@code zone}, {@code blink}, {@code detonate}).
+ * It deliberately references no Minecraft render classes so the lifecycle,
+ * caps, culling, detail-tier particle budgets and extraction snapshots can be
+ * unit-tested directly with a fake tick clock.
  */
 public final class ActiveSpellVfxManager {
 	public static final String FORM_BEAM = "beam";
 	public static final String FORM_CHAIN = "chain";
+	public static final String FORM_FLICK = "flick";
+	public static final String FORM_CONE = "cone";
+	public static final String FORM_SPLIT = "split";
+	public static final String FORM_PIERCE = "pierce";
+	public static final String FORM_ZONE = "zone";
+	public static final String FORM_BLINK = "blink";
+	public static final String FORM_DETONATE = "detonate";
 	public static final int MAX_ACTIVE_VISUALS = 64;
 	public static final int MAX_ONE_SHOTS = 48;
 	public static final int MAX_DURATION_TICKS = 6000;
 	public static final int BEAM_DEFAULT_DURATION_TICKS = 19;
 	public static final int CHAIN_DEFAULT_DURATION_TICKS = 7;
+	public static final int FLICK_DEFAULT_DURATION_TICKS = 12;
+	public static final int CONE_DEFAULT_DURATION_TICKS = 15;
+	public static final int SPLIT_DEFAULT_DURATION_TICKS = 12;
+	public static final int PIERCE_DEFAULT_DURATION_TICKS = 8;
+	public static final int ZONE_DEFAULT_DURATION_TICKS = 100;
+	public static final int ZONE_END_DISSOLVE_TICKS = 10;
+	public static final int ZONE_PULSE_DURATION_TICKS = 12;
+	public static final int BLINK_DEFAULT_DURATION_TICKS = 15;
+	public static final int BLINK_MIN_DURATION_TICKS = 14;
+	public static final int BLINK_MAX_DURATION_TICKS = 16;
+	public static final int DETONATE_DEFAULT_DURATION_TICKS = 16;
+	public static final double DETONATE_DEFAULT_RADIUS = 6.0;
+	public static final double BLINK_DEFAULT_EXTENT = 1.25;
 	public static final int ONE_SHOT_DURATION_TICKS = 8;
 	public static final double BASE_CULL_DISTANCE = 64.0;
 	public static final double CULL_EXTENT_MARGIN = 16.0;
@@ -52,13 +74,17 @@ public final class ActiveSpellVfxManager {
 			double dy,
 			double dz,
 			double length,
+			double radius,
+			double halfAngle,
+			int count,
 			int weight,
 			double magnitude,
 			float weightScale,
 			int durationTicks,
 			long startedAtTick,
 			double reach,
-			double cullDistance
+			double cullDistance,
+			long endedAtTick
 	) {
 		public ActiveVisual {
 			form = form == null ? "" : form.trim().toLowerCase(Locale.ROOT);
@@ -66,12 +92,16 @@ public final class ActiveSpellVfxManager {
 			mutation = mutation == null ? "" : mutation;
 			profile = profile == null ? EffectVfxRegistry.FALLBACK : profile;
 			length = Math.max(0.0, length);
+			radius = Math.max(0.0, radius);
+			halfAngle = Double.isFinite(halfAngle) ? Math.max(0.0, halfAngle) : 0.0;
+			count = Math.max(0, count);
 			weight = Math.max(0, weight);
 			magnitude = Double.isFinite(magnitude) ? Math.max(0.0, magnitude) : 1.0;
 			weightScale = Math.max(0.75f, Math.min(2.25f, weightScale));
 			durationTicks = Math.max(1, Math.min(MAX_DURATION_TICKS, durationTicks));
 			reach = Math.max(0.0, reach);
 			cullDistance = Math.max(BASE_CULL_DISTANCE, cullDistance);
+			endedAtTick = endedAtTick < 0L ? -1L : endedAtTick;
 		}
 
 		public boolean isBeam() {
@@ -82,15 +112,63 @@ public final class ActiveSpellVfxManager {
 			return FORM_CHAIN.equals(form);
 		}
 
+		public boolean isFlick() {
+			return FORM_FLICK.equals(form);
+		}
+
+		public boolean isCone() {
+			return FORM_CONE.equals(form);
+		}
+
+		public boolean isSplit() {
+			return FORM_SPLIT.equals(form);
+		}
+
+		public boolean isPierce() {
+			return FORM_PIERCE.equals(form);
+		}
+
+		public boolean isZone() {
+			return FORM_ZONE.equals(form);
+		}
+
+		public boolean isBlink() {
+			return FORM_BLINK.equals(form);
+		}
+
+		public boolean isDetonate() {
+			return FORM_DETONATE.equals(form);
+		}
+
+		public boolean isEnding(long nowTick) {
+			return endedAtTick >= 0L && nowTick >= endedAtTick;
+		}
+
+		public ActiveVisual withEndedAt(long tick) {
+			if (endedAtTick >= 0L) {
+				return this;
+			}
+			return new ActiveVisual(visualId, sequence, form, effect, mutation, profile,
+					x, y, z, dx, dy, dz, length, radius, halfAngle, count, weight, magnitude,
+					weightScale, durationTicks, startedAtTick, reach, cullDistance,
+					Math.max(0L, tick));
+		}
+
 		public long ageTicks(long nowTick) {
 			return Math.max(0L, nowTick - startedAtTick);
 		}
 
 		public boolean expired(long nowTick) {
+			if (endedAtTick >= 0L) {
+				return nowTick >= endedAtTick + ZONE_END_DISSOLVE_TICKS;
+			}
 			return nowTick >= startedAtTick + durationTicks;
 		}
 
 		public float progress(long nowTick) {
+			if (endedAtTick >= 0L) {
+				return clamp01((nowTick - endedAtTick) / (float) Math.max(1, ZONE_END_DISSOLVE_TICKS));
+			}
 			return clamp01(ageTicks(nowTick) / (float) Math.max(1, durationTicks));
 		}
 
@@ -112,18 +190,20 @@ public final class ActiveSpellVfxManager {
 		private final double z;
 		private final double radius;
 		private final int count;
+		private final int weight;
 		private final float weightScale;
 		private final double magnitude;
 		private final int durationTicks;
 		private final long startedAtTick;
 		private final double reach;
 		private final double cullDistance;
+		private final boolean zonePulse;
 		private boolean particlesEmitted;
 
 		OneShot(long sequence, long visualId, String form, String effect, String mutation,
 				EffectVfxProfile profile, double x, double y, double z, double radius, int count,
-				float weightScale, double magnitude, int durationTicks, long startedAtTick,
-				double reach, double cullDistance) {
+				int weight, float weightScale, double magnitude, int durationTicks, long startedAtTick,
+				double reach, double cullDistance, boolean zonePulse) {
 			this.visualId = visualId;
 			this.sequence = sequence;
 			this.form = form;
@@ -135,12 +215,18 @@ public final class ActiveSpellVfxManager {
 			this.z = z;
 			this.radius = Math.max(0.0, radius);
 			this.count = Math.max(0, count);
+			this.weight = Math.max(0, weight);
 			this.weightScale = Math.max(0.75f, Math.min(2.25f, weightScale));
 			this.magnitude = Double.isFinite(magnitude) ? Math.max(0.0, magnitude) : 1.0;
 			this.durationTicks = Math.max(1, durationTicks);
 			this.startedAtTick = startedAtTick;
 			this.reach = Math.max(0.0, reach);
 			this.cullDistance = Math.max(BASE_CULL_DISTANCE, cullDistance);
+			this.zonePulse = zonePulse;
+		}
+
+		public boolean isZonePulse() {
+			return zonePulse;
 		}
 
 		public long visualId() {
@@ -185,6 +271,10 @@ public final class ActiveSpellVfxManager {
 
 		public int count() {
 			return count;
+		}
+
+		public int weight() {
+			return weight;
 		}
 
 		public float weightScale() {
@@ -320,7 +410,12 @@ public final class ActiveSpellVfxManager {
 	}
 
 	public static boolean ownsForm(@Nullable String rawForm) {
-		return FORM_BEAM.equals(normalizeForm(rawForm)) || FORM_CHAIN.equals(normalizeForm(rawForm));
+		String form = normalizeForm(rawForm);
+		return FORM_BEAM.equals(form) || FORM_CHAIN.equals(form)
+				|| FORM_FLICK.equals(form) || FORM_CONE.equals(form)
+				|| FORM_SPLIT.equals(form) || FORM_PIERCE.equals(form)
+				|| FORM_ZONE.equals(form) || FORM_BLINK.equals(form)
+				|| FORM_DETONATE.equals(form);
 	}
 
 	public static double cullDistanceFor(double reach) {
@@ -383,21 +478,59 @@ public final class ActiveSpellVfxManager {
 				double dx = payload.dx();
 				double dy = payload.dy();
 				double dz = payload.dz();
-				double length = Math.sqrt(dx * dx + dy * dy + dz * dz);
+				double vectorLength = Math.sqrt(dx * dx + dy * dy + dz * dz);
 				int rawDuration = payload.durationTicks();
-				int defaultDuration = FORM_BEAM.equals(form)
-						? BEAM_DEFAULT_DURATION_TICKS : CHAIN_DEFAULT_DURATION_TICKS;
-				// Beams get a 19-tick (0.95s) lifecycle, overriding the legacy
-				// 6-tick SHORT_VISUAL_TICKS floor so Snap-In/Peak/Dissolve can finish.
-				int duration = rawDuration > defaultDuration ? rawDuration : defaultDuration;
-				duration = Math.max(1, Math.min(MAX_DURATION_TICKS, duration));
+				int duration;
+				if (FORM_ZONE.equals(form)) {
+					duration = rawDuration > 0 ? rawDuration : ZONE_DEFAULT_DURATION_TICKS;
+					duration = Math.max(1, Math.min(MAX_DURATION_TICKS, duration));
+				} else if (FORM_BLINK.equals(form)) {
+					duration = rawDuration > 0
+							? Math.max(BLINK_MIN_DURATION_TICKS,
+									Math.min(BLINK_MAX_DURATION_TICKS, rawDuration))
+							: BLINK_DEFAULT_DURATION_TICKS;
+				} else if (FORM_DETONATE.equals(form)) {
+					duration = rawDuration > 0 ? rawDuration : DETONATE_DEFAULT_DURATION_TICKS;
+					duration = Math.max(1, Math.min(MAX_DURATION_TICKS, duration));
+				} else {
+					int defaultDuration = switch (form) {
+						case FORM_BEAM -> BEAM_DEFAULT_DURATION_TICKS;
+						case FORM_CONE -> CONE_DEFAULT_DURATION_TICKS;
+						case FORM_FLICK -> FLICK_DEFAULT_DURATION_TICKS;
+						case FORM_SPLIT -> SPLIT_DEFAULT_DURATION_TICKS;
+						case FORM_PIERCE -> PIERCE_DEFAULT_DURATION_TICKS;
+						default -> CHAIN_DEFAULT_DURATION_TICKS;
+					};
+					// Short-lived forms get a smooth lifecycle floor, overriding the
+					// legacy 6-tick SHORT_VISUAL_TICKS floor so Snap-In/Peak/Dissolve finish.
+					duration = rawDuration > defaultDuration ? rawDuration : defaultDuration;
+					duration = Math.max(1, Math.min(MAX_DURATION_TICKS, duration));
+				}
+				double length;
+				double halfAngle = payload.halfAngle();
+				if (FORM_CONE.equals(form)) {
+					length = payload.radius() > 0.0 ? payload.radius() : vectorLength;
+					if (halfAngle <= 0.0) {
+						halfAngle = 30.0;
+					}
+				} else if (FORM_SPLIT.equals(form)) {
+					length = payload.radius() > 0.0 ? payload.radius() : vectorLength;
+					if (halfAngle <= 0.0) {
+						halfAngle = 25.0;
+					}
+				} else if (FORM_PIERCE.equals(form)) {
+					length = payload.radius() > 0.0 ? payload.radius() : vectorLength;
+				} else {
+					length = vectorLength;
+				}
 				double reach = Math.max(payload.visualReach(), length);
 				double cullDistance = cullDistanceFor(reach);
 				ActiveVisual visual = new ActiveVisual(
 						payload.visualId(), nextSequence++, form, payload.effect(), payload.mutation(),
 						profile, payload.x(), payload.y(), payload.z(), dx, dy, dz, length,
+						payload.radius(), halfAngle, payload.count(),
 						payload.weight(), payload.magnitude(), payload.weightScale(),
-						duration, nowTick, reach, cullDistance);
+						duration, nowTick, reach, cullDistance, -1L);
 				active.remove(payload.visualId());
 				active.put(payload.visualId(), visual);
 				evictOverflowVisuals(viewerX, viewerY, viewerZ);
@@ -411,15 +544,40 @@ public final class ActiveSpellVfxManager {
 				String mutation = existing != null ? existing.mutation() : payload.mutation();
 				float weightScale = existing != null ? existing.weightScale() : payload.weightScale();
 				double magnitude = existing != null ? existing.magnitude() : payload.magnitude();
-				double defaultRadius = FORM_BEAM.equals(form) ? 0.55 * weightScale : 0.35 * weightScale;
+				double defaultRadius = switch (form) {
+					case FORM_BEAM -> 0.55 * weightScale;
+					case FORM_CONE -> 0.65 * weightScale;
+					case FORM_FLICK -> 0.85 * weightScale;
+					case FORM_SPLIT -> 0.50 * weightScale;
+					case FORM_PIERCE -> 0.40 * weightScale;
+					case FORM_ZONE -> existing != null ? existing.radius() : 2.0;
+					case FORM_BLINK -> BLINK_DEFAULT_EXTENT * weightScale;
+					case FORM_DETONATE -> DETONATE_DEFAULT_RADIUS;
+					default -> 0.35 * weightScale;
+				};
 				double radius = payload.radius() > 0.0 ? payload.radius() : defaultRadius;
 				double reach = Math.max(radius, payload.visualReach());
 				double cullDistance = cullDistanceFor(reach);
+				boolean zonePulse = action == FormVisualS2C.Action.PULSE && FORM_ZONE.equals(form);
+				int shotDuration = FORM_DETONATE.equals(form) ? DETONATE_DEFAULT_DURATION_TICKS
+						: (zonePulse ? ZONE_PULSE_DURATION_TICKS : ONE_SHOT_DURATION_TICKS);
+				if (FORM_DETONATE.equals(form) && payload.durationTicks() > 0) {
+					shotDuration = Math.max(1, Math.min(MAX_DURATION_TICKS, payload.durationTicks()));
+				}
+				int shotWeight = existing != null ? existing.weight() : payload.weight();
 				addOneShot(new OneShot(nextSequence++, payload.visualId(), form, effect, mutation,
 						profile, payload.x(), payload.y(), payload.z(), radius, payload.count(),
-						weightScale, magnitude, ONE_SHOT_DURATION_TICKS, nowTick, reach, cullDistance));
+						shotWeight, weightScale, magnitude, shotDuration, nowTick, reach,
+						cullDistance, zonePulse));
 			}
-			case END -> active.remove(payload.visualId());
+			case END -> {
+				ActiveVisual existing = active.get(payload.visualId());
+				if (existing != null && existing.isZone()) {
+					active.put(payload.visualId(), existing.withEndedAt(nowTick));
+				} else {
+					active.remove(payload.visualId());
+				}
+			}
 			default -> {
 				return false;
 			}
@@ -513,7 +671,8 @@ public final class ActiveSpellVfxManager {
 					> visual.cullDistance() * visual.cullDistance()) {
 				continue;
 			}
-			int cadence = detail == ClientConfig.VfxDetail.FULL ? 1 : 3;
+			int cadence = detail == ClientConfig.VfxDetail.FULL ? 1
+					: (visual.isZone() || visual.isBlink() ? 1 : 3);
 			if (Math.floorMod(currentTick + visual.visualId(), cadence) != 0L) {
 				continue;
 			}
@@ -553,17 +712,38 @@ public final class ActiveSpellVfxManager {
 					> visual.cullDistance() * visual.cullDistance()) {
 				continue;
 			}
-			float ageTicks = Math.min(visual.durationTicks(),
-					Math.max(0.0f, (nowTick - visual.startedAtTick()) + partial));
-			float progress = clamp01(ageTicks / Math.max(1, visual.durationTicks()));
-			SpellRenderState.Kind kind = visual.isBeam()
-					? SpellRenderState.Kind.BEAM : SpellRenderState.Kind.CHAIN;
+			boolean ending = visual.isEnding(nowTick);
+			float ageTicks;
+			float progress;
+			if (ending) {
+				ageTicks = Math.max(0.0f, (nowTick - visual.startedAtTick()) + partial);
+				float endAge = Math.min(ZONE_END_DISSOLVE_TICKS,
+						Math.max(0.0f, (nowTick - visual.endedAtTick()) + partial));
+				progress = clamp01(endAge / (float) ZONE_END_DISSOLVE_TICKS);
+			} else {
+				ageTicks = Math.min(visual.durationTicks(),
+						Math.max(0.0f, (nowTick - visual.startedAtTick()) + partial));
+				progress = clamp01(ageTicks / Math.max(1, visual.durationTicks()));
+			}
+			SpellRenderState.Kind kind = switch (visual.form()) {
+				case FORM_BEAM -> SpellRenderState.Kind.BEAM;
+				case FORM_CHAIN -> SpellRenderState.Kind.CHAIN;
+				case FORM_FLICK -> SpellRenderState.Kind.FLICK;
+				case FORM_CONE -> SpellRenderState.Kind.CONE;
+				case FORM_SPLIT -> SpellRenderState.Kind.SPLIT;
+				case FORM_PIERCE -> SpellRenderState.Kind.PIERCE;
+				case FORM_ZONE -> SpellRenderState.Kind.ZONE;
+				case FORM_BLINK -> SpellRenderState.Kind.BLINK;
+				case FORM_DETONATE -> SpellRenderState.Kind.DETONATE;
+				default -> SpellRenderState.Kind.IMPACT;
+			};
 			items.add(new SpellRenderState.Item(
 					visual.visualId(), visual.sequence(), kind, visual.form(), visual.effect(),
 					visual.mutation(), visual.profile(), visual.x(), visual.y(), visual.z(),
-					visual.dx(), visual.dy(), visual.dz(), visual.length(), visual.weight(),
-					visual.magnitude(), visual.weightScale(), 0.0, 0, ageTicks,
-					visual.durationTicks(), progress, ageTicks / 20.0f));
+					visual.dx(), visual.dy(), visual.dz(), visual.length(), visual.halfAngle(),
+					visual.weight(), visual.magnitude(), visual.weightScale(), visual.radius(),
+					visual.count(), ageTicks, visual.durationTicks(), progress,
+					ageTicks / 20.0f, ending));
 		}
 		for (OneShot shot : oneShots) {
 			if (shot.expired(nowTick)) {
@@ -576,11 +756,16 @@ public final class ActiveSpellVfxManager {
 			float ageTicks = Math.min(shot.durationTicks(),
 					Math.max(0.0f, (nowTick - shot.startedAtTick()) + partial));
 			float progress = clamp01(ageTicks / Math.max(1, shot.durationTicks()));
+			SpellRenderState.Kind kind = FORM_DETONATE.equals(shot.form())
+					? SpellRenderState.Kind.DETONATE
+					: (shot.isZonePulse() && FORM_ZONE.equals(shot.form())
+							? SpellRenderState.Kind.ZONE_PULSE : SpellRenderState.Kind.IMPACT);
 			items.add(new SpellRenderState.Item(
-					shot.visualId(), shot.sequence(), SpellRenderState.Kind.IMPACT, shot.form(),
+					shot.visualId(), shot.sequence(), kind, shot.form(),
 					shot.effect(), shot.mutation(), shot.profile(), shot.x(), shot.y(), shot.z(),
-					0.0, 0.0, 0.0, 0.0, 0, shot.magnitude(), shot.weightScale(), shot.radius(),
-					shot.count(), ageTicks, shot.durationTicks(), progress, ageTicks / 20.0f));
+					0.0, 0.0, 0.0, 0.0, 0.0, shot.weight(), shot.magnitude(), shot.weightScale(),
+					shot.radius(), shot.count(), ageTicks, shot.durationTicks(), progress,
+					ageTicks / 20.0f, false));
 		}
 		return new SpellRenderState.Snapshot(items, cameraX, cameraY, cameraZ, detail, gameTime);
 	}
@@ -594,6 +779,30 @@ public final class ActiveSpellVfxManager {
 		Identifier ambient = visual.profile().ambientParticle();
 		Identifier impact = visual.profile().impactParticle();
 		double[] basis = orthonormalBasis(visual.dx(), visual.dy(), visual.dz());
+		if (visual.isZone()) {
+			return zoneActiveParticle(visual, index, count, seed, detail, a, b, c, d,
+					ambient, impact);
+		}
+		if (visual.isBlink()) {
+			return blinkActiveParticle(visual, index, count, seed, detail, nowTick, a, b, c, d,
+					ambient, impact);
+		}
+		if (visual.isCone()) {
+			return coneActiveParticle(visual, index, count, seed, detail, a, b, c, d,
+					ambient, impact, basis);
+		}
+		if (visual.isFlick()) {
+			return flickActiveParticle(visual, index, count, seed, detail, nowTick, a, b, c, d,
+					ambient, impact, basis);
+		}
+		if (visual.isSplit()) {
+			return splitActiveParticle(visual, index, count, seed, detail, nowTick, a, b, c, d,
+					ambient, impact, basis);
+		}
+		if (visual.isPierce()) {
+			return pierceActiveParticle(visual, index, count, seed, detail, a, b, c, d,
+					ambient, impact, basis);
+		}
 		double length = visual.length();
 		double fx = basis[0];
 		double fy = basis[1];
@@ -656,6 +865,238 @@ public final class ActiveSpellVfxManager {
 		double vy = fy * speed + uy * offU * 0.12 + 0.01;
 		double vz = fz * speed + rz * offR * 0.12;
 		Identifier id = useImpact && impact != null ? impact : (ambient != null ? ambient : impact);
+		return new ParticleSpawn(x, y, z, vx, vy, vz, id);
+	}
+
+	/**
+	 * Uniform area sampling across a grounded Zone footprint plus a perimeter
+	 * rim accent: interior samples use {@code sqrt(u) * radius} for even area
+	 * coverage; the final sample lands on the rim.
+	 */
+	private static ParticleSpawn zoneActiveParticle(ActiveVisual visual, int index, int count, long seed,
+			ClientConfig.VfxDetail detail, double a, double b, double c, double d,
+			Identifier ambient, Identifier impact) {
+		double radius = visual.radius() > 0.05 ? visual.radius() : 3.0;
+		double angle = a * Math.PI * 2.0;
+		boolean rim = count > 1 && index == count - 1;
+		double radialFraction;
+		if (rim) {
+			radialFraction = 0.92 + 0.08 * b;
+		} else if (count <= 1) {
+			radialFraction = 0.72;
+		} else {
+			double interiorCount = Math.max(1, count - 1);
+			double u = (index + b) / interiorCount;
+			radialFraction = Math.sqrt(clamp(u, 0.02, 1.0));
+		}
+		double radial = radius * clamp(radialFraction, 0.0, 1.0);
+		double cos = Math.cos(angle);
+		double sin = Math.sin(angle);
+		double speed = detail == ClientConfig.VfxDetail.FULL ? 0.045 : 0.028;
+		double outward = (rim ? 0.65 : 0.35) * speed;
+		double x = visual.x() + cos * radial;
+		double z = visual.z() + sin * radial;
+		double y = visual.y() + 0.06 + 0.10 * c;
+		double vx = cos * outward * (0.7 + 0.5 * c);
+		double vy = 0.015 + 0.03 * d;
+		double vz = sin * outward * (0.7 + 0.5 * d);
+		Identifier id = rim && impact != null ? impact : (ambient != null ? ambient : impact);
+		return new ParticleSpawn(x, y, z, vx, vy, vz, id);
+	}
+
+	/** Samples departure/arrival anchors of a Blink event across its resolved extent. */
+	private static ParticleSpawn blinkActiveParticle(ActiveVisual visual, int index, int count, long seed,
+			ClientConfig.VfxDetail detail, long nowTick, double a, double b, double c, double d,
+			Identifier ambient, Identifier impact) {
+		double extent = visual.radius() > 0.05 ? visual.radius() : BLINK_DEFAULT_EXTENT * visual.weightScale();
+		float progress = clamp01((nowTick - visual.startedAtTick() + 0.5f)
+				/ Math.max(1, visual.durationTicks()));
+		boolean departure = (index & 1) == 0;
+		double angle = a * Math.PI * 2.0;
+		double radialFraction = departure
+				? 0.25 + 0.65 * (1.0f - progress)
+				: 0.25 + 0.75 * progress;
+		radialFraction = clamp(radialFraction * (0.65 + 0.35 * b), 0.0, 1.0);
+		double radial = extent * radialFraction;
+		double baseX = departure ? visual.x() : visual.x() + visual.dx();
+		double baseY = departure ? visual.y() : visual.y() + visual.dy();
+		double baseZ = departure ? visual.z() : visual.z() + visual.dz();
+		double cos = Math.cos(angle);
+		double sin = Math.sin(angle);
+		double speed = detail == ClientConfig.VfxDetail.FULL ? 0.10 : 0.06;
+		double radialSpeed = (departure ? -0.35 : 0.55) * speed;
+		double x = baseX + cos * radial;
+		double y = baseY + 0.12 + 0.55 * c;
+		double z = baseZ + sin * radial;
+		double vx = cos * radialSpeed * (0.6 + 0.4 * c);
+		double vy = (departure ? 0.01 : 0.07) + 0.03 * d;
+		double vz = sin * radialSpeed * (0.6 + 0.4 * d);
+		Identifier id = !departure && index == count - 1 && impact != null
+				? impact : (ambient != null ? ambient : impact);
+		return new ParticleSpawn(x, y, z, vx, vy, vz, id);
+	}
+
+	/** Samples the full resolved cone volume from origin out to range and aperture. */
+	private static ParticleSpawn coneActiveParticle(ActiveVisual visual, int index, int count, long seed,
+			ClientConfig.VfxDetail detail, double a, double b, double c, double d,
+			Identifier ambient, Identifier impact, double[] basis) {
+		double fx = basis[0];
+		double fy = basis[1];
+		double fz = basis[2];
+		double rx = basis[3];
+		double ry = basis[4];
+		double rz = basis[5];
+		double ux = basis[6];
+		double uy = basis[7];
+		double uz = basis[8];
+		double range = visual.length() > 0.0 ? visual.length() : visual.radius();
+		boolean useImpact = index == count - 1 && (count > 1 || (seed & 1L) == 0L);
+		double axialFraction;
+		if (useImpact) {
+			axialFraction = 0.82 + 0.16 * a;
+		} else {
+			axialFraction = clamp((index + 0.5) / Math.max(1, count) * (0.35 + 0.60 * a) + 0.04,
+					0.04, 0.97);
+		}
+		double axial = Math.max(0.15, range * axialFraction);
+		double halfRadians = Math.toRadians(Math.max(0.5, Math.min(85.0,
+				visual.halfAngle() > 0.0 ? visual.halfAngle() : 30.0)));
+		double lateralMax = axial * Math.tan(halfRadians);
+		double radialFraction = Math.sqrt(clamp(b, 0.0, 1.0))
+				* (useImpact ? 0.86 + 0.14 * c : 0.35 + 0.62 * c);
+		double lateral = lateralMax * clamp(radialFraction, 0.0, 1.0);
+		double angle = c * Math.PI * 2.0;
+		double offR = Math.cos(angle) * lateral;
+		double offU = Math.sin(angle) * lateral;
+		double x = visual.x() + fx * axial + rx * offR + ux * offU;
+		double y = visual.y() + fy * axial + ry * offR + uy * offU;
+		double z = visual.z() + fz * axial + rz * offR + uz * offU;
+		double speed = detail == ClientConfig.VfxDetail.FULL ? 0.14 : 0.08;
+		double radialSpeed = speed * (0.45 + 0.45 * d);
+		double invLateral = lateral > 1.0E-6 ? 1.0 / lateral : 0.0;
+		double vx = fx * speed + (rx * offR + ux * offU) * invLateral * radialSpeed;
+		double vy = fy * speed + (ry * offR + uy * offU) * invLateral * radialSpeed + 0.01;
+		double vz = fz * speed + (rz * offR + uz * offU) * invLateral * radialSpeed;
+		Identifier id = useImpact && impact != null ? impact : (ambient != null ? ambient : impact);
+		return new ParticleSpawn(x, y, z, vx, vy, vz, id);
+	}
+
+	private static ParticleSpawn flickActiveParticle(ActiveVisual visual, int index, int count, long seed,
+			ClientConfig.VfxDetail detail, long nowTick, double a, double b, double c, double d,
+			Identifier ambient, Identifier impact, double[] basis) {
+		double fx = basis[0];
+		double fy = basis[1];
+		double fz = basis[2];
+		double rx = basis[3];
+		double ry = basis[4];
+		double rz = basis[5];
+		double ux = basis[6];
+		double uy = basis[7];
+		double uz = basis[8];
+		float progress = clamp01((nowTick - visual.startedAtTick() + 0.5f)
+				/ Math.max(1, visual.durationTicks()));
+		boolean useImpact = index == count - 1 && (count > 1 || (seed & 1L) == 0L);
+		double fraction = useImpact ? clamp(progress, 0.0, 1.0)
+				: clamp(progress - a * 0.30, 0.0, 1.0);
+		double x = visual.x() + visual.dx() * fraction;
+		double y = visual.y() + visual.dy() * fraction;
+		double z = visual.z() + visual.dz() * fraction;
+		double spread = clamp(0.12 * visual.weightScale()
+				+ 0.025 * Math.sqrt(Math.max(0.0, visual.radius())), 0.10, 0.55)
+				* (detail == ClientConfig.VfxDetail.FULL ? 1.0 : 0.7);
+		double offR = (c - 0.5) * 2.0 * spread;
+		double offU = (d - 0.5) * 2.0 * spread;
+		x += rx * offR + ux * offU;
+		y += ry * offR + uy * offU;
+		z += rz * offR + uz * offU;
+		double speed = detail == ClientConfig.VfxDetail.FULL ? 0.09 : 0.055;
+		double vx = fx * speed + rx * offR * 0.20;
+		double vy = fy * speed + uy * offU * 0.20 + 0.01;
+		double vz = fz * speed + rz * offR * 0.20;
+		Identifier id = useImpact && impact != null ? impact : (ambient != null ? ambient : impact);
+		return new ParticleSpawn(x, y, z, vx, vy, vz, id);
+	}
+
+	private static ParticleSpawn splitActiveParticle(ActiveVisual visual, int index, int count, long seed,
+			ClientConfig.VfxDetail detail, long nowTick, double a, double b, double c, double d,
+			Identifier ambient, Identifier impact, double[] basis) {
+		int branches = Math.max(1, Math.min(4, visual.count() > 0 ? visual.count() : 2));
+		int branch = Math.min(branches - 1, (int) Math.floor(a * branches));
+		double spreadRadians = Math.toRadians(Math.min(80.0,
+				visual.halfAngle() > 0.0 ? visual.halfAngle() : 25.0));
+		double angle = branches == 1 ? 0.0
+				: spreadRadians * ((2.0 * branch / (branches - 1.0)) - 1.0);
+		double cos = Math.cos(angle);
+		double sin = Math.sin(angle);
+		double bx = basis[0];
+		double by = basis[1];
+		double bz = basis[2];
+		double dx = bx * cos - bz * sin;
+		double dy = by;
+		double dz = bx * sin + bz * cos;
+		double dirLen = Math.sqrt(dx * dx + dy * dy + dz * dz);
+		if (dirLen < 1.0E-8) {
+			dx = bx;
+			dy = by;
+			dz = bz;
+			dirLen = 1.0;
+		}
+		dx /= dirLen;
+		dy /= dirLen;
+		dz /= dirLen;
+		double extent = visual.length() > 0.0 ? visual.length() : visual.radius();
+		float progress = clamp01((nowTick - visual.startedAtTick() + 0.5f)
+				/ Math.max(1, visual.durationTicks()));
+		double fraction = clamp(progress - b * 0.35, 0.0, 1.0);
+		double along = extent * fraction;
+		double spread = 0.08 + 0.08 * visual.weightScale();
+		double offR = (c - 0.5) * 2.0 * spread;
+		double offU = (d - 0.5) * 2.0 * spread;
+		double rx = basis[3];
+		double ry = basis[4];
+		double rz = basis[5];
+		double ux = basis[6];
+		double uy = basis[7];
+		double uz = basis[8];
+		double x = visual.x() + dx * along + rx * offR + ux * offU;
+		double y = visual.y() + dy * along + ry * offR + uy * offU;
+		double z = visual.z() + dz * along + rz * offR + uz * offU;
+		double speed = detail == ClientConfig.VfxDetail.FULL ? 0.10 : 0.06;
+		Identifier id = index == count - 1 && impact != null ? impact
+				: (ambient != null ? ambient : impact);
+		return new ParticleSpawn(x, y, z, dx * speed + rx * offR * 0.15, dy * speed + 0.01,
+				dz * speed + rz * offR * 0.15, id);
+	}
+
+	private static ParticleSpawn pierceActiveParticle(ActiveVisual visual, int index, int count, long seed,
+			ClientConfig.VfxDetail detail, double a, double b, double c, double d,
+			Identifier ambient, Identifier impact, double[] basis) {
+		double fx = basis[0];
+		double fy = basis[1];
+		double fz = basis[2];
+		double rx = basis[3];
+		double ry = basis[4];
+		double rz = basis[5];
+		double ux = basis[6];
+		double uy = basis[7];
+		double uz = basis[8];
+		double extent = visual.length() > 0.0 ? visual.length() : visual.radius();
+		double axial = (a - 0.5) * extent * 1.15;
+		double radial = extent * 0.40 * Math.sqrt(clamp(b, 0.0, 1.0)) * (0.25 + 0.70 * c);
+		double angle = c * Math.PI * 2.0;
+		double offR = Math.cos(angle) * radial;
+		double offU = Math.sin(angle) * radial;
+		double x = visual.x() + fx * axial + rx * offR + ux * offU;
+		double y = visual.y() + fy * axial + ry * offR + uy * offU;
+		double z = visual.z() + fz * axial + rz * offR + uz * offU;
+		double speed = detail == ClientConfig.VfxDetail.FULL ? 0.12 : 0.07;
+		double invRadial = radial > 1.0E-6 ? 1.0 / radial : 0.0;
+		double vx = fx * speed * 0.35 + (rx * offR + ux * offU) * invRadial * speed * 0.55;
+		double vy = fy * speed * 0.35 + (ry * offR + uy * offU) * invRadial * speed * 0.55 + 0.01;
+		double vz = fz * speed * 0.35 + (rz * offR + uz * offU) * invRadial * speed * 0.55;
+		Identifier id = (index & 1) == 0
+				? (impact != null ? impact : ambient)
+				: (ambient != null ? ambient : impact);
 		return new ParticleSpawn(x, y, z, vx, vy, vz, id);
 	}
 

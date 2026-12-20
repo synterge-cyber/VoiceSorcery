@@ -23,6 +23,7 @@ import org.jetbrains.annotations.Nullable;
 public final class FormVisualEvents {
 	public static final double MAX_BROADCAST_DISTANCE = 64.0;
 	public static final int SHORT_VISUAL_TICKS = 6;
+	public static final int BLINK_VISUAL_TICKS = 15;
 
 	private static final AtomicLong SENT_PACKETS = new AtomicLong();
 	private static final AtomicLong BUILT_EVENTS = new AtomicLong();
@@ -111,6 +112,12 @@ public final class FormVisualEvents {
 
 	public static FormVisualS2C cone(long visualId, @Nullable Identifier effect, @Nullable Identifier mutation,
 			Vec3 origin, Vec3 direction, double range, double halfAngleDegrees, int count) {
+		return cone(visualId, effect, mutation, origin, direction, range, halfAngleDegrees, count, 0, 0.0);
+	}
+
+	public static FormVisualS2C cone(long visualId, @Nullable Identifier effect, @Nullable Identifier mutation,
+			Vec3 origin, Vec3 direction, double range, double halfAngleDegrees, int count,
+			int weight, double visualMagnitude) {
 		Vec3 safeOrigin = origin == null ? Vec3.ZERO : origin;
 		Vec3 dir = direction == null || direction.lengthSqr() < 1.0E-8 ? new Vec3(0.0, 0.0, 1.0)
 				: direction.normalize();
@@ -118,7 +125,80 @@ public final class FormVisualEvents {
 				visualId, FormVisualS2C.Action.START, "cone", path(effect), path(mutation),
 				safeOrigin.x, safeOrigin.y, safeOrigin.z,
 				dir.x, dir.y, dir.z,
-				range, halfAngleDegrees, 0.0, SHORT_VISUAL_TICKS, 0, 0, count
+				range, halfAngleDegrees, 0.0, SHORT_VISUAL_TICKS, 0, 0, count,
+				weight, visualMagnitude
+		));
+	}
+
+	/** Flick projectile event: {@code dx/dy/dz} stores total travel displacement over the lifetime. */
+	public static FormVisualS2C flick(long visualId, @Nullable Identifier effect, @Nullable Identifier mutation,
+			Vec3 origin, Vec3 velocityPerTick, int lifetimeTicks, double extent, int count) {
+		return flick(visualId, effect, mutation, origin, velocityPerTick, lifetimeTicks, extent, count, 0, 0.0);
+	}
+
+	public static FormVisualS2C flick(long visualId, @Nullable Identifier effect, @Nullable Identifier mutation,
+			Vec3 origin, Vec3 velocityPerTick, int lifetimeTicks, double extent, int count,
+			int weight, double visualMagnitude) {
+		Vec3 safeOrigin = origin == null ? Vec3.ZERO : origin;
+		int ticks = Math.max(1, lifetimeTicks);
+		Vec3 velocity = velocityPerTick == null ? Vec3.ZERO : velocityPerTick;
+		Vec3 displacement = velocity.scale(ticks);
+		return built(new FormVisualS2C(
+				visualId, FormVisualS2C.Action.START, "flick", path(effect), path(mutation),
+				safeOrigin.x, safeOrigin.y, safeOrigin.z,
+				displacement.x, displacement.y, displacement.z,
+				extent, 0.0, 0.0, ticks, 0, 0, count, weight, visualMagnitude
+		));
+	}
+
+	public static FormVisualS2C flickEnd(long visualId, @Nullable Identifier effect, @Nullable Identifier mutation,
+			Vec3 point, double extent) {
+		Vec3 safePoint = point == null ? Vec3.ZERO : point;
+		return built(new FormVisualS2C(
+				visualId, FormVisualS2C.Action.END, "flick", path(effect), path(mutation),
+				safePoint.x, safePoint.y, safePoint.z,
+				0.0, 0.0, 0.0, extent, 0.0, 0.0, 0, 0, 0, 0
+		));
+	}
+
+	public static FormVisualS2C flickImpact(long visualId, @Nullable Identifier effect,
+			@Nullable Identifier mutation, Vec3 point, double radius, int count) {
+		return flickImpact(visualId, effect, mutation, point, radius, count, 0, 0.0);
+	}
+
+	public static FormVisualS2C flickImpact(long visualId, @Nullable Identifier effect,
+			@Nullable Identifier mutation, Vec3 point, double radius, int count,
+			int weight, double visualMagnitude) {
+		return pointImpact(visualId, "flick", effect, mutation, point, radius, count, weight, visualMagnitude);
+	}
+
+	/** Split event at the split point; {@code halfAngle} stores the resolved spread in degrees. */
+	public static FormVisualS2C split(long visualId, @Nullable Identifier effect, @Nullable Identifier mutation,
+			Vec3 point, Vec3 direction, double branchExtent, double spreadDegrees, int count,
+			int durationTicks, int weight, double visualMagnitude) {
+		Vec3 safePoint = point == null ? Vec3.ZERO : point;
+		Vec3 dir = direction == null || direction.lengthSqr() < 1.0E-8 ? new Vec3(0.0, 0.0, 1.0)
+				: direction.normalize();
+		return built(new FormVisualS2C(
+				visualId, FormVisualS2C.Action.START, "split", path(effect), path(mutation),
+				safePoint.x, safePoint.y, safePoint.z,
+				dir.x, dir.y, dir.z,
+				branchExtent, spreadDegrees, 0.0, Math.max(0, durationTicks), 0, 0, count,
+				weight, visualMagnitude
+		));
+	}
+
+	/** Pierce event at a penetration point; {@code dx/dy/dz} is the trajectory direction. */
+	public static FormVisualS2C pierce(long visualId, @Nullable Identifier effect, @Nullable Identifier mutation,
+			Vec3 point, Vec3 direction, double extent, int count, int weight, double visualMagnitude) {
+		Vec3 safePoint = point == null ? Vec3.ZERO : point;
+		Vec3 dir = direction == null || direction.lengthSqr() < 1.0E-8 ? new Vec3(0.0, 0.0, 1.0)
+				: direction.normalize();
+		return built(new FormVisualS2C(
+				visualId, FormVisualS2C.Action.START, "pierce", path(effect), path(mutation),
+				safePoint.x, safePoint.y, safePoint.z,
+				dir.x, dir.y, dir.z,
+				extent, 0.0, 0.0, SHORT_VISUAL_TICKS, 0, 0, count, weight, visualMagnitude
 		));
 	}
 
@@ -127,9 +207,19 @@ public final class FormVisualEvents {
 		return pointImpact(visualId, "beam", effect, mutation, point, 0.0, count);
 	}
 
+	public static FormVisualS2C beamImpact(long visualId, @Nullable Identifier effect, @Nullable Identifier mutation,
+			Vec3 point, double radius, int count, int weight, double visualMagnitude) {
+		return pointImpact(visualId, "beam", effect, mutation, point, radius, count, weight, visualMagnitude);
+	}
+
 	public static FormVisualS2C coneImpact(long visualId, @Nullable Identifier effect, @Nullable Identifier mutation,
 			Vec3 point, double radius, int count) {
 		return pointImpact(visualId, "cone", effect, mutation, point, radius, count);
+	}
+
+	public static FormVisualS2C coneImpact(long visualId, @Nullable Identifier effect, @Nullable Identifier mutation,
+			Vec3 point, double radius, int count, int weight, double visualMagnitude) {
+		return pointImpact(visualId, "cone", effect, mutation, point, radius, count, weight, visualMagnitude);
 	}
 
 	public static FormVisualS2C skyfallStart(long visualId, @Nullable Identifier effect, @Nullable Identifier mutation,
@@ -152,56 +242,112 @@ public final class FormVisualEvents {
 	public static FormVisualS2C anchorStart(long visualId, String form, @Nullable Identifier effect,
 			@Nullable Identifier mutation, Vec3 center, double radius, int durationTicks, int armDelayTicks,
 			int intervalTicks, int count) {
+		return anchorStart(visualId, form, effect, mutation, center, radius, durationTicks,
+				armDelayTicks, intervalTicks, count, 0, 0.0);
+	}
+
+	public static FormVisualS2C anchorStart(long visualId, String form, @Nullable Identifier effect,
+			@Nullable Identifier mutation, Vec3 center, double radius, int durationTicks, int armDelayTicks,
+			int intervalTicks, int count, int weight, double visualMagnitude) {
 		Vec3 safeCenter = center == null ? Vec3.ZERO : center;
 		return built(new FormVisualS2C(
 				visualId, FormVisualS2C.Action.START, form, path(effect), path(mutation),
 				safeCenter.x, safeCenter.y, safeCenter.z,
 				0.0, 0.0, 0.0,
-				radius, 0.0, 0.0, durationTicks, armDelayTicks, intervalTicks, count
+				radius, 0.0, 0.0, durationTicks, armDelayTicks, intervalTicks, count,
+				weight, visualMagnitude
 		));
 	}
 
 	public static FormVisualS2C anchorPulse(long visualId, String form, @Nullable Identifier effect,
 			@Nullable Identifier mutation, Vec3 center, double radius, int intervalTicks) {
+		return anchorPulse(visualId, form, effect, mutation, center, radius, intervalTicks, 0, 0.0);
+	}
+
+	public static FormVisualS2C anchorPulse(long visualId, String form, @Nullable Identifier effect,
+			@Nullable Identifier mutation, Vec3 center, double radius, int intervalTicks,
+			int weight, double visualMagnitude) {
 		Vec3 safeCenter = center == null ? Vec3.ZERO : center;
 		return built(new FormVisualS2C(
 				visualId, FormVisualS2C.Action.PULSE, form, path(effect), path(mutation),
 				safeCenter.x, safeCenter.y, safeCenter.z,
 				0.0, 0.0, 0.0,
-				radius, 0.0, 0.0, 0, 0, intervalTicks, 0
+				radius, 0.0, 0.0, 0, 0, intervalTicks, 0, weight, visualMagnitude
 		));
 	}
 
 	public static FormVisualS2C anchorImpact(long visualId, String form, @Nullable Identifier effect,
 			@Nullable Identifier mutation, Vec3 point, double radius) {
-		return pointImpact(visualId, form, effect, mutation, point, radius, 0);
+		return anchorImpact(visualId, form, effect, mutation, point, radius, 0, 0.0);
+	}
+
+	public static FormVisualS2C anchorImpact(long visualId, String form, @Nullable Identifier effect,
+			@Nullable Identifier mutation, Vec3 point, double radius, int weight, double visualMagnitude) {
+		return pointImpact(visualId, form, effect, mutation, point, radius, 0, weight, visualMagnitude);
 	}
 
 	/** Distinct secondary Detonate burst treatment at its own center and resolved radius. */
 	public static FormVisualS2C detonateImpact(long visualId, @Nullable Identifier effect,
 			@Nullable Identifier mutation, Vec3 point, double radius) {
-		return pointImpact(visualId, "detonate", effect, mutation, point, radius, 0);
+		return detonateImpact(visualId, effect, mutation, point, radius, 0, 0.0);
+	}
+
+	public static FormVisualS2C detonateImpact(long visualId, @Nullable Identifier effect,
+			@Nullable Identifier mutation, Vec3 point, double radius, int weight, double visualMagnitude) {
+		return pointImpact(visualId, "detonate", effect, mutation, point, radius, 0, weight, visualMagnitude);
+	}
+
+	/** Blink event: departure at {@code x/y/z}, arrival displacement in {@code dx/dy/dz}. */
+	public static FormVisualS2C blink(long visualId, @Nullable Identifier effect, @Nullable Identifier mutation,
+			Vec3 departure, Vec3 arrival, double extent) {
+		return blink(visualId, effect, mutation, departure, arrival, extent,
+				BLINK_VISUAL_TICKS, 0, 0.0);
+	}
+
+	public static FormVisualS2C blink(long visualId, @Nullable Identifier effect, @Nullable Identifier mutation,
+			Vec3 departure, Vec3 arrival, double extent, int durationTicks, int weight,
+			double visualMagnitude) {
+		Vec3 safeDeparture = departure == null ? Vec3.ZERO : departure;
+		Vec3 delta = arrival == null ? Vec3.ZERO : arrival.subtract(safeDeparture);
+		int ticks = durationTicks > 0 ? durationTicks : BLINK_VISUAL_TICKS;
+		return built(new FormVisualS2C(
+				visualId, FormVisualS2C.Action.START, "blink", path(effect), path(mutation),
+				safeDeparture.x, safeDeparture.y, safeDeparture.z,
+				delta.x, delta.y, delta.z,
+				extent, 0.0, 0.0, ticks, 0, 0, 0, weight, visualMagnitude
+		));
 	}
 
 	public static FormVisualS2C anchorEnd(long visualId, String form, @Nullable Identifier effect,
 			@Nullable Identifier mutation, Vec3 center, double radius) {
+		return anchorEnd(visualId, form, effect, mutation, center, radius, 0, 0.0);
+	}
+
+	public static FormVisualS2C anchorEnd(long visualId, String form, @Nullable Identifier effect,
+			@Nullable Identifier mutation, Vec3 center, double radius, int weight, double visualMagnitude) {
 		Vec3 safeCenter = center == null ? Vec3.ZERO : center;
 		return built(new FormVisualS2C(
 				visualId, FormVisualS2C.Action.END, form, path(effect), path(mutation),
 				safeCenter.x, safeCenter.y, safeCenter.z,
 				0.0, 0.0, 0.0,
-				radius, 0.0, 0.0, 0, 0, 0, 0
+				radius, 0.0, 0.0, 0, 0, 0, 0, weight, visualMagnitude
 		));
 	}
 
 	private static FormVisualS2C pointImpact(long visualId, String form, @Nullable Identifier effect,
 			@Nullable Identifier mutation, Vec3 point, double radius, int count) {
+		return pointImpact(visualId, form, effect, mutation, point, radius, count, 0, 0.0);
+	}
+
+	private static FormVisualS2C pointImpact(long visualId, String form, @Nullable Identifier effect,
+			@Nullable Identifier mutation, Vec3 point, double radius, int count,
+			int weight, double visualMagnitude) {
 		Vec3 safePoint = point == null ? Vec3.ZERO : point;
 		return built(new FormVisualS2C(
 				visualId, FormVisualS2C.Action.IMPACT, form, path(effect), path(mutation),
 				safePoint.x, safePoint.y, safePoint.z,
 				0.0, 0.0, 0.0,
-				radius, 0.0, 0.0, 0, 0, 0, count
+				radius, 0.0, 0.0, 0, 0, 0, count, weight, visualMagnitude
 		));
 	}
 

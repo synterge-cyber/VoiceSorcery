@@ -5,11 +5,13 @@ import java.util.Set;
 import dev.voicesorcery.VoiceSorcery;
 import dev.voicesorcery.config.ServerConfig;
 import dev.voicesorcery.spell.EffectApplier;
+import dev.voicesorcery.spell.FormVisualEvents;
 import dev.voicesorcery.spell.SpellContext;
 import dev.voicesorcery.spell.SpellFeedback;
 import dev.voicesorcery.spell.modifiers.ChainModifier;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.Identifier;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -48,6 +50,7 @@ public final class BlinkForm {
 			VoiceSorcery.LOGGER.debug("Blink found no safe landing for {}", caster.getUUID());
 			return;
 		}
+		Vec3 departure = caster.position();
 		boolean moved = caster.teleportTo(
 				level,
 				landing.x,
@@ -64,6 +67,19 @@ public final class BlinkForm {
 		caster.setDeltaMovement(Vec3.ZERO);
 		caster.resetFallDistance();
 		SpellFeedback.send(level, caster.position(), "blink", context.effectId());
+		Vec3 arrivalPosition = caster.position();
+		double resolvedExtent = context.resolvedOperation() == null
+				? 0.0 : context.resolvedOperation().radius();
+		int visualWeight = context.resolvedWeight();
+		double visualMagnitude = context.resolvedVisualMagnitude();
+		Identifier visualEffect = context.effectId();
+		Identifier visualMutation = context.blueprint().mutation();
+		long visualId = FormVisualEvents.nextVisualId();
+		double travel = departure.distanceTo(arrivalPosition);
+		FormVisualEvents.sendNearby(level, departure, () -> FormVisualEvents.blink(
+				visualId, visualEffect, visualMutation, departure, arrivalPosition, resolvedExtent,
+				FormVisualEvents.BLINK_VISUAL_TICKS, visualWeight, visualMagnitude),
+				Math.max(travel, Math.max(0.0, resolvedExtent)));
 		if (context.effectId() == null) {
 			return;
 		}

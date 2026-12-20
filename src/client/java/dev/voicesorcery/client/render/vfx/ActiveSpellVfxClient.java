@@ -42,6 +42,8 @@ public final class ActiveSpellVfxClient {
 	private static volatile SpellRenderState.Snapshot lastSnapshot = SpellRenderState.Snapshot.empty();
 	/** Maximum downward ray distance for floor bounce decals. */
 	private static final double GROUND_SEARCH_DEPTH = 3.0;
+	/** Deeper floor search so grounded Zone fields and Detonate hoops snap to terrain. */
+	private static final double GROUND_FIELD_SEARCH_DEPTH = 8.0;
 	/** Discards vertices for dark non-additive cores during bloom capture. */
 	private static final VertexConsumer NO_OP_CONSUMER = new VertexConsumer() {
 		@Override
@@ -96,7 +98,7 @@ public final class ActiveSpellVfxClient {
 		return lastSnapshot;
 	}
 
-	/** Forms owned by the new renderer during migration (Beam + Chain only). */
+	/** Forms owned by the new renderer during migration (Beam + Chain + Batch A/B). */
 	public static boolean ownsForm(@Nullable String rawForm) {
 		if (rawForm == null) {
 			return false;
@@ -106,8 +108,7 @@ public final class ActiveSpellVfxClient {
 		if (colon >= 0) {
 			value = value.substring(colon + 1);
 		}
-		return ActiveSpellVfxManager.FORM_BEAM.equals(value)
-				|| ActiveSpellVfxManager.FORM_CHAIN.equals(value);
+		return ActiveSpellVfxManager.ownsForm(value);
 	}
 
 	public static void accept(FormVisualS2C payload, long localTick, ClientConfig.VfxDetail detail,
@@ -147,12 +148,17 @@ public final class ActiveSpellVfxClient {
 	 * floor surface; returns {@link Double#NaN} when no floor is nearby.
 	 */
 	private static double findGroundY(@Nullable ClientLevel level, double x, double y, double z) {
+		return findGroundY(level, x, y, z, GROUND_SEARCH_DEPTH);
+	}
+
+	private static double findGroundY(@Nullable ClientLevel level, double x, double y, double z,
+			double depth) {
 		if (level == null) {
 			return Double.NaN;
 		}
 		try {
 			Vec3 from = new Vec3(x, y + 0.05, z);
-			Vec3 to = new Vec3(x, y - GROUND_SEARCH_DEPTH, z);
+			Vec3 to = new Vec3(x, y - Math.max(0.5, depth), z);
 			ClipContext clip = new ClipContext(from, to, ClipContext.Block.COLLIDER,
 					ClipContext.Fluid.NONE, CollisionContext.empty());
 			BlockHitResult hit = level.clip(clip);
@@ -376,6 +382,7 @@ public final class ActiveSpellVfxClient {
 			double camLocalZ = camZ - item.z();
 			double midpointGroundY = Double.NaN;
 			double impactGroundY = Double.NaN;
+			double fieldGroundY = Double.NaN;
 			if (level != null) {
 				if (item.kind() == SpellRenderState.Kind.BEAM) {
 					midpointGroundY = findGroundY(level,
@@ -385,8 +392,15 @@ public final class ActiveSpellVfxClient {
 							item.x() + item.dx(), item.y() + item.dy(), item.z() + item.dz());
 				} else if (item.kind() == SpellRenderState.Kind.IMPACT) {
 					impactGroundY = findGroundY(level, item.x(), item.y(), item.z());
+				} else if (item.kind() == SpellRenderState.Kind.ZONE
+						|| item.kind() == SpellRenderState.Kind.ZONE_PULSE
+						|| item.kind() == SpellRenderState.Kind.DETONATE) {
+					fieldGroundY = findGroundY(level, item.x(), item.y(), item.z(),
+							GROUND_FIELD_SEARCH_DEPTH);
 				}
 			}
+			float fieldGroundLocalY = Double.isFinite(fieldGroundY)
+					? (float) (fieldGroundY - item.y()) : 0.0f;
 			VertexConsumer bloomGlowVc = null;
 			VertexConsumer ringGlowVc = null;
 			VertexConsumer bounceGlowVc = null;
@@ -427,9 +441,46 @@ public final class ActiveSpellVfxClient {
 							midpointGroundY, impactGroundY, snapshot.detail());
 					case CHAIN -> ChainGeometryBuilder.build(captureOnly ? shellVc : coreVc, pose, item,
 							custom, scrollU, scrollV, camLocalX, camLocalY, camLocalZ, snapshot.detail());
-					case IMPACT -> BeamGeometryBuilder.buildImpactFlare(shellVc, coreVc, ringGlowVc,
-							bounceGlowVc, pose, item, custom, scrollU, scrollV,
-							camLocalX, camLocalY, camLocalZ, impactGroundY, snapshot.detail());
+					case FLICK -> FlickGeometryBuilder.buildFlick(shellVc, coreVc, pose, item,
+							custom, scrollU, scrollV, camLocalX, camLocalY, camLocalZ,
+							snapshot.detail(), irisActive);
+					case CONE -> ConeGeometryBuilder.buildCone(shellVc, coreVc, pose, item,
+							custom, scrollU, scrollV, camLocalX, camLocalY, camLocalZ,
+							snapshot.detail(), irisActive);
+					case SPLIT -> SplitGeometryBuilder.buildBranches(shellVc, coreVc, pose, item,
+							custom, scrollU, scrollV, camLocalX, camLocalY, camLocalZ,
+							snapshot.detail(), irisActive);
+					case PIERCE -> PierceGeometryBuilder.buildPierce(shellVc, coreVc, pose, item,
+							custom, scrollU, scrollV, camLocalX, camLocalY, camLocalZ,
+							snapshot.detail(), irisActive);
+					case ZONE -> ZoneGeometryBuilder.buildZone(shellVc, coreVc, pose, item,
+							custom, scrollU, scrollV, camLocalX, camLocalY, camLocalZ,
+							fieldGroundLocalY, snapshot.detail(), irisActive);
+					case ZONE_PULSE -> ZoneGeometryBuilder.buildPulse(shellVc, coreVc, pose, item,
+							custom, scrollU, scrollV, camLocalX, camLocalY, camLocalZ,
+							fieldGroundLocalY, snapshot.detail(), irisActive);
+					case BLINK -> BlinkGeometryBuilder.buildBlink(shellVc, coreVc, pose, item,
+							custom, scrollU, scrollV, camLocalX, camLocalY, camLocalZ,
+							snapshot.detail(), irisActive);
+					case DETONATE -> DetonateGeometryBuilder.buildDetonate(shellVc, coreVc, pose, item,
+							custom, scrollU, scrollV, camLocalX, camLocalY, camLocalZ,
+							fieldGroundLocalY, snapshot.detail(), irisActive);
+					case IMPACT -> {
+						if (ActiveSpellVfxManager.FORM_FLICK.equals(item.form())) {
+							FlickGeometryBuilder.buildImpactBurst(shellVc, coreVc, ringGlowVc,
+									bounceGlowVc, pose, item, custom, scrollU, scrollV,
+									camLocalX, camLocalY, camLocalZ, impactGroundY,
+									snapshot.detail(), irisActive);
+						} else if (ActiveSpellVfxManager.FORM_ZONE.equals(item.form())) {
+							ZoneGeometryBuilder.buildPulse(shellVc, coreVc, pose, item,
+									custom, scrollU, scrollV, camLocalX, camLocalY, camLocalZ,
+									fieldGroundLocalY, snapshot.detail(), irisActive);
+						} else {
+							BeamGeometryBuilder.buildImpactFlare(shellVc, coreVc, ringGlowVc,
+									bounceGlowVc, pose, item, custom, scrollU, scrollV,
+									camLocalX, camLocalY, camLocalZ, impactGroundY, snapshot.detail());
+						}
+					}
 				}
 			} finally {
 				matrices.popPose();

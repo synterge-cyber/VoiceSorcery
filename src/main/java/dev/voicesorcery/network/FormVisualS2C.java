@@ -152,10 +152,10 @@ public record FormVisualS2C(
 		return Math.max(0.75f, Math.min(2.25f, raw));
 	}
 
-	/** Effective spatial reach for broadcast/culling (handles vector forms like beam/chain). */
+	/** Effective spatial reach for broadcast/culling (handles directional vector forms). */
 	public double visualReach() {
 		double vecLen = Math.sqrt(dx * dx + dy * dy + dz * dz);
-		return Math.max(radius, ("beam".equals(form) || "chain".equals(form)) ? vecLen : 0.0);
+		return Math.max(radius, vecLen);
 	}
 
 	private static String boundString(String raw, int maxChars) {

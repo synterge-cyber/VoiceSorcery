@@ -2,7 +2,12 @@ package dev.voicesorcery.spell.modifiers;
 
 import dev.voicesorcery.blueprint.Blueprint;
 import dev.voicesorcery.config.ServerConfig;
+import dev.voicesorcery.spell.FormVisualEvents;
 import dev.voicesorcery.word.WordRegistry;
+
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -39,5 +44,23 @@ public final class PierceModifier {
 		}
 		falloff = Math.max(0.1, Math.min(1.0, falloff));
 		return Math.pow(falloff, index);
+	}
+
+	/**
+	 * Cosmetic-only directional breakthrough visual at a hit point using the
+	 * active Effect material. Broadcast range scales with the resolved extent.
+	 */
+	public static void emitPierceVisual(ServerLevel level, @Nullable Identifier effect,
+			@Nullable Identifier mutation, Vec3 point, Vec3 direction, double extent,
+			int count, int weight, double visualMagnitude) {
+		if (level == null || point == null) {
+			return;
+		}
+		double safeExtent = Double.isFinite(extent) ? Math.max(0.0, extent) : 0.0;
+		int safeCount = Math.max(1, Math.min(64, count));
+		long visualId = FormVisualEvents.nextVisualId();
+		FormVisualEvents.sendNearby(level, point, () -> FormVisualEvents.pierce(
+				visualId, effect, mutation, point, direction, safeExtent, safeCount,
+				weight, visualMagnitude), safeExtent);
 	}
 }

@@ -2,7 +2,6 @@ package dev.voicesorcery.client.render;
 
 import dev.voicesorcery.network.SpellFeedbackS2C;
 import dev.voicesorcery.registry.ModSounds;
-import dev.voicesorcery.spell.FlickProjectile;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -13,35 +12,17 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Client-only visual particle trails and spell feedback cues. Bounded to a
- * couple of trail particles per projectile every other tick and at most 10
- * burst particles per feedback event; no gameplay state is derived from
- * visuals. All feedback is purely cosmetic and client-side.
+ * Client-only spell feedback audio cues plus legacy particle bursts for forms
+ * not yet migrated to ActiveSpellVfxManager. Migrated Batch A/B cues (Flick,
+ * Cone, Beam, Split, Pierce, Chain, Zone, Blink, Detonate and shared impact)
+ * keep their localized audio here with no duplicate legacy particles; no
+ * gameplay state is derived from visuals.
  */
 public final class ParticleTrails {
 	private ParticleTrails() {
 	}
 
-	public static void flickTrail(FlickProjectile projectile) {
-		if (projectile == null || projectile.level() == null || !projectile.level().isClientSide()) {
-			return;
-		}
-		if ((projectile.tickCount + projectile.getId()) % 2 != 0) {
-			return;
-		}
-		Vec3 position = projectile.position();
-		Vec3 velocity = projectile.getDeltaMovement();
-		double backX = position.x - velocity.x * 0.35;
-		double backY = position.y - velocity.y * 0.35;
-		double backZ = position.z - velocity.z * 0.35;
-		net.minecraft.world.level.Level level = projectile.level();
-		level.addParticle(ParticleTypes.ENCHANT, backX, backY, backZ, 0.0, 0.02, 0.0);
-		if ((projectile.tickCount % 4) == 0) {
-			level.addParticle(ParticleTypes.END_ROD, position.x, position.y, position.z, 0.0, 0.0, 0.0);
-		}
-	}
-
-	/** Handles a server-broadcast cosmetic spell cue: particles + localized sound. */
+	/** Handles a server-broadcast cosmetic spell cue: audio + legacy particle bursts. */
 	public static void showFeedback(SpellFeedbackS2C payload) {
 		if (payload == null) {
 			return;
@@ -56,11 +37,11 @@ public final class ParticleTrails {
 		String effect = payload.effect() == null ? "" : payload.effect();
 		switch (kind) {
 			case "flick_cast" -> {
-				ring(level, ParticleTypes.ENCHANT, center, 4, 0.18, 0.04);
+				// Projectile orb/wake visual is rendered by ActiveSpellVfxManager.
 				playAt(level, ModSounds.FLICK_CAST, center, 0.65f, 1.0f);
 			}
 			case "impact" -> {
-				impactBurst(level, center, effect);
+				// Impact burst visual is rendered by ActiveSpellVfxManager.
 				playAt(level, impactSound(effect), center, 0.8f, 1.0f);
 			}
 			case "ward" -> {
@@ -79,8 +60,7 @@ public final class ParticleTrails {
 				playAt(level, ModSounds.WARD_BLOCK, center, 0.9f, 1.0f);
 			}
 			case "blink" -> {
-				ring(level, ParticleTypes.REVERSE_PORTAL, center.add(0.0, 1.0, 0.0), 8, 0.45, 0.08);
-				ring(level, ParticleTypes.END_ROD, center.add(0.0, 1.0, 0.0), 4, 0.3, 0.03);
+				// Departure/arrival teleport visuals are rendered by ActiveSpellVfxManager.
 				playAt(level, ModSounds.BLINK_ARRIVAL, center, 0.8f, 1.0f);
 			}
 			case "shock_chain" -> {
@@ -88,17 +68,15 @@ public final class ParticleTrails {
 				playAt(level, ModSounds.SHOCK_IMPACT, center, 0.6f, 1.35f);
 			}
 			case "beam_cast" -> {
-				ring(level, ParticleTypes.END_ROD, center, 6, 0.16, 0.05);
-				ring(level, ParticleTypes.ENCHANT, center, 4, 0.22, 0.02);
+				// Beam muzzle/core visuals are rendered by ActiveSpellVfxManager.
 				playAt(level, ModSounds.FLICK_CAST, center, 0.7f, 1.25f);
 			}
 			case "cone_cast" -> {
-				ring(level, ParticleTypes.SMALL_GUST, center, 8, 0.4, 0.08);
+				// Cone volumetric mesh is rendered by ActiveSpellVfxManager.
 				playAt(level, ModSounds.GALE_BURST, center, 0.65f, 1.15f);
 			}
 			case "quake_pulse" -> {
-				ring(level, ParticleTypes.CLOUD, center, 10, 0.7, 0.08);
-				ring(level, ParticleTypes.CRIT, center, 6, 0.4, 0.05);
+				// Expanding Zone ripple is rendered by ActiveSpellVfxManager.
 				playAt(level, ModSounds.GALE_BURST, center, 0.85f, 0.7f);
 			}
 			case "modifier_chain" -> {
@@ -107,7 +85,7 @@ public final class ParticleTrails {
 				playAt(level, ModSounds.SHOCK_IMPACT, center, 0.6f, 1.35f);
 			}
 			case "modifier_detonate" -> {
-				impactBurst(level, center, effect);
+				// Detonate blast visual is rendered by ActiveSpellVfxManager.
 				playAt(level, impactSound(effect), center, 0.85f, 0.95f);
 			}
 			case "damage_immune" -> {
@@ -122,29 +100,6 @@ public final class ParticleTrails {
 				// Unknown cue: ignore safely so a newer server cannot crash an older client.
 			}
 		}
-	}
-
-	private static void impactBurst(ClientLevel level, Vec3 center, String effect) {
-		ParticleOptions primary = switch (effect) {
-			case "ember" -> ParticleTypes.FLAME;
-			case "gale" -> ParticleTypes.SMALL_GUST;
-			case "rime" -> ParticleTypes.SNOWFLAKE;
-			case "shock" -> ParticleTypes.ELECTRIC_SPARK;
-			case "rend" -> ParticleTypes.CRIT;
-			case "quake" -> ParticleTypes.CLOUD;
-			default -> ParticleTypes.ENCHANT;
-		};
-		ParticleOptions secondary = switch (effect) {
-			case "ember" -> ParticleTypes.LAVA;
-			case "gale" -> ParticleTypes.CLOUD;
-			case "rime" -> ParticleTypes.ITEM_SNOWBALL;
-			case "shock" -> ParticleTypes.END_ROD;
-			case "rend" -> ParticleTypes.ENCHANTED_HIT;
-			case "quake" -> ParticleTypes.CRIT;
-			default -> ParticleTypes.END_ROD;
-		};
-		ring(level, primary, center, 8, 0.28, 0.05);
-		ring(level, secondary, center, 2, 0.18, 0.02);
 	}
 
 	private static SoundEvent impactSound(String effect) {

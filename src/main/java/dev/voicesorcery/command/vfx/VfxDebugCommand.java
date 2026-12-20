@@ -11,6 +11,7 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 
 import dev.voicesorcery.VoiceSorcery;
+import dev.voicesorcery.command.vfx.VfxDebugRegistry.BlinkArrivalResolver;
 import dev.voicesorcery.command.vfx.VfxDebugRegistry.ChainTargetLocator;
 import dev.voicesorcery.command.vfx.VfxDebugRegistry.DebugContext;
 import dev.voicesorcery.command.vfx.VfxDebugRegistry.DebugEmission;
@@ -22,14 +23,20 @@ import dev.voicesorcery.word.WordRegistry;
 
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.permissions.Permissions;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Operator-only VFX preview command registered as {@code /voicesorcery vfx}
@@ -40,6 +47,9 @@ import net.minecraft.world.phys.Vec3;
  */
 public final class VfxDebugCommand {
 	private static final int CHAIN_CANDIDATE_SCAN_CAP = 64;
+	private static final double BLINK_RAY_STEP = 0.5;
+	private static final double BLINK_SURFACE_BACKOFF = 0.30;
+	private static final double BLINK_GROUND_LIFT = 0.02;
 
 	private VfxDebugCommand() {
 	}
@@ -98,6 +108,37 @@ public final class VfxDebugCommand {
 			Vec3 lookDirection,
 			ChainTargetLocator chainTargets
 	) {
+		return plan(hasGamemasterPermission, debugCommandsEnabled, rawForm, rawEffect, rawArgs,
+				origin, lookDirection, chainTargets, null);
+	}
+
+	public static PlanResult plan(
+			boolean hasGamemasterPermission,
+			boolean debugCommandsEnabled,
+			String rawForm,
+			String rawEffect,
+			String rawArgs,
+			Vec3 origin,
+			Vec3 lookDirection,
+			ChainTargetLocator chainTargets,
+			@Nullable BlinkArrivalResolver blinkArrival
+	) {
+		return plan(hasGamemasterPermission, debugCommandsEnabled, rawForm, rawEffect, rawArgs,
+				origin, lookDirection, chainTargets, blinkArrival, null);
+	}
+
+	public static PlanResult plan(
+			boolean hasGamemasterPermission,
+			boolean debugCommandsEnabled,
+			String rawForm,
+			String rawEffect,
+			String rawArgs,
+			Vec3 origin,
+			Vec3 lookDirection,
+			ChainTargetLocator chainTargets,
+			@Nullable BlinkArrivalResolver blinkArrival,
+			@Nullable Vec3 blinkDeparture
+	) {
 		if (!isGatingAllowed(hasGamemasterPermission, debugCommandsEnabled)) {
 			return PlanResult.failure(!hasGamemasterPermission
 					? "VoiceSorcery VFX debug command requires gamemaster permission"
@@ -125,7 +166,8 @@ public final class VfxDebugCommand {
 						+ "' is not supported on VFX form '" + spec.form() + "'");
 			}
 		}
-		DebugContext context = new DebugContext(origin, lookDirection, chainTargets);
+		DebugContext context = new DebugContext(origin, lookDirection, chainTargets, blinkArrival,
+				blinkDeparture);
 		try {
 			List<DebugEmission> emissions = new ArrayList<>(handler.emit(spec, context));
 			if (modifierHandler != null) {
@@ -171,8 +213,11 @@ public final class VfxDebugCommand {
 		String rawEffect = StringArgumentType.getString(context, "effect");
 		ChainTargetLocator locator = (endpoint, radius, maxTargets) ->
 				nearbyEntityTargets(level, player, endpoint, radius, maxTargets);
+		BlinkArrivalResolver blinkArrival = (origin, direction, distance) ->
+				resolveBlinkArrival(level, player, origin, direction, distance);
 		PlanResult result = plan(hasPermission, debugEnabled, rawForm, rawEffect, rawArgs,
-				player.getEyePosition(), player.getLookAngle(), locator);
+				player.getEyePosition(), player.getLookAngle(), locator, blinkArrival,
+				player.position());
 		if (!result.success()) {
 			source.sendFailure(Component.literal(result.message()));
 			return 0;
@@ -199,6 +244,52 @@ public final class VfxDebugCommand {
 			return FormVisualEvents.sendChain(level, emission.from(), emission.to(), () -> payload, emission.extent());
 		}
 		return FormVisualEvents.sendNearby(level, emission.from(), payload, emission.extent());
+	}
+
+	/**
+	 * Resolves the debug Blink arrival point along the look ray clipped to loaded
+	 * terrain. Top-face hits (looking at the ground) land slightly above the
+	 * surface; side hits back off along the ray so preview geometry never embeds
+	 * inside blocks.
+	 */
+	private static Vec3 resolveBlinkArrival(ServerLevel level, ServerPlayer player, Vec3 origin,
+			Vec3 lookDirection, double requestedDistance) {
+		if (level == null || origin == null) {
+			return null;
+		}
+		Vec3 direction = lookDirection == null || lookDirection.lengthSqr() < 1.0E-8
+				? new Vec3(0.0, 0.0, 1.0) : lookDirection.normalize();
+		double requested = Math.max(1.0, Math.min(FormVisualS2C.MAX_RADIUS,
+				Double.isFinite(requestedDistance) ? requestedDistance : 1.0));
+		if (!level.hasChunkAt(BlockPos.containing(origin))) {
+			return origin.add(direction.scale(Math.min(1.0, requested)));
+		}
+		double loadedDistance = 0.0;
+		for (double distance = 0.0; distance <= requested + 1.0E-6; distance += BLINK_RAY_STEP) {
+			Vec3 point = origin.add(direction.scale(distance));
+			if (!level.hasChunkAt(BlockPos.containing(point))) {
+				break;
+			}
+			loadedDistance = Math.min(distance, requested);
+		}
+		if (loadedDistance <= 0.0) {
+			return origin.add(direction.scale(Math.min(1.0, requested)));
+		}
+		Vec3 rayEnd = origin.add(direction.scale(loadedDistance));
+		try {
+			BlockHitResult hit = level.clip(new ClipContext(origin, rayEnd,
+					ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+			if (hit != null && hit.getType() == HitResult.Type.BLOCK) {
+				Vec3 location = hit.getLocation();
+				if (hit.getDirection() == Direction.UP) {
+					return location.add(0.0, BLINK_GROUND_LIFT, 0.0);
+				}
+				return location.subtract(direction.scale(BLINK_SURFACE_BACKOFF));
+			}
+		} catch (RuntimeException ignored) {
+			// Degenerate/unloaded ray contexts fall through to the unclipped endpoint.
+		}
+		return rayEnd;
 	}
 
 	private static List<Vec3> nearbyEntityTargets(ServerLevel level, ServerPlayer caster, Vec3 endpoint,

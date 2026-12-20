@@ -26,15 +26,43 @@ import org.jetbrains.annotations.Nullable;
  */
 public final class VfxDebugRegistry {
 	public static final String FORM_BEAM = "beam";
+	public static final String FORM_FLICK = "flick";
+	public static final String FORM_CONE = "cone";
+	public static final String FORM_SPLIT = "split";
+	public static final String FORM_PIERCE = "pierce";
+	public static final String FORM_ZONE = "zone";
+	public static final String FORM_BLINK = "blink";
+	public static final String FORM_DETONATE = "detonate";
 	public static final String MODIFIER_CHAIN = "chain";
+	public static final String MODIFIER_SPLIT = "split";
+	public static final String MODIFIER_PIERCE = "pierce";
+	public static final String MODIFIER_DETONATE = "detonate";
 	public static final int MAX_CHAIN_PREVIEW_JUMPS = 3;
+	public static final int MAX_SPLIT_PREVIEW_CHILDREN = 2;
+	public static final int FLICK_PREVIEW_LIFETIME_TICKS = 16;
+	public static final int SPLIT_PREVIEW_DURATION_TICKS = 14;
+	public static final int ZONE_PREVIEW_DURATION_TICKS = 100;
+	public static final int ZONE_PREVIEW_INTERVAL_TICKS = 20;
+	public static final double DEFAULT_CONE_HALF_ANGLE_DEGREES = 30.0;
+	public static final double DEFAULT_SPLIT_SPREAD_DEGREES = 25.0;
+	private static final double[] PIERCE_PREVIEW_FRACTIONS = { 0.42, 0.66, 0.88 };
 
 	private static final Map<String, FormHandler> FORMS = new LinkedHashMap<>();
 	private static final Map<String, ModifierHandler> MODIFIERS = new LinkedHashMap<>();
 
 	static {
 		registerForm(FORM_BEAM, new BeamHandler());
+		registerForm(FORM_FLICK, new FlickHandler());
+		registerForm(FORM_CONE, new ConeHandler());
+		registerForm(FORM_SPLIT, new SplitHandler());
+		registerForm(FORM_PIERCE, new PierceHandler());
+		registerForm(FORM_ZONE, new ZoneHandler());
+		registerForm(FORM_BLINK, new BlinkHandler());
+		registerForm(FORM_DETONATE, new DetonateHandler());
 		registerModifier(MODIFIER_CHAIN, new ChainModifierHandler());
+		registerModifier(MODIFIER_SPLIT, new SplitModifierHandler());
+		registerModifier(MODIFIER_PIERCE, new PierceModifierHandler());
+		registerModifier(MODIFIER_DETONATE, new DetonateModifierHandler());
 	}
 
 	private VfxDebugRegistry() {
@@ -46,11 +74,32 @@ public final class VfxDebugRegistry {
 		List<Vec3> targetsNear(Vec3 endpoint, double radius, int maxTargets);
 	}
 
+	@FunctionalInterface
+	public interface BlinkArrivalResolver {
+		/**
+		 * Resolves a safe cosmetic arrival point for the debug Blink preview along
+		 * the look ray. The server implementation clips against loaded terrain so
+		 * looking at the ground never places the arrival anchor underground.
+		 */
+		Vec3 resolve(Vec3 origin, Vec3 lookDirection, double requestedDistance);
+	}
+
 	public record DebugContext(
 			Vec3 origin,
 			Vec3 lookDirection,
-			@Nullable ChainTargetLocator chainTargets
+			@Nullable ChainTargetLocator chainTargets,
+			@Nullable BlinkArrivalResolver blinkArrival,
+			@Nullable Vec3 blinkDeparture
 	) {
+		public DebugContext(Vec3 origin, Vec3 lookDirection, @Nullable ChainTargetLocator chainTargets) {
+			this(origin, lookDirection, chainTargets, null, null);
+		}
+
+		public DebugContext(Vec3 origin, Vec3 lookDirection, @Nullable ChainTargetLocator chainTargets,
+				@Nullable BlinkArrivalResolver blinkArrival) {
+			this(origin, lookDirection, chainTargets, blinkArrival, null);
+		}
+
 		public DebugContext {
 			origin = origin == null ? Vec3.ZERO : origin;
 			lookDirection = normalizeLook(lookDirection);
@@ -178,7 +227,9 @@ public final class VfxDebugRegistry {
 	private static final class BeamHandler implements FormHandler {
 		@Override
 		public boolean supportsModifier(String modifier) {
-			return MODIFIER_CHAIN.equals(normalizeId(modifier));
+			String id = normalizeId(modifier);
+			return MODIFIER_CHAIN.equals(id) || MODIFIER_PIERCE.equals(id)
+					|| MODIFIER_DETONATE.equals(id);
 		}
 
 		@Override
@@ -193,10 +244,309 @@ public final class VfxDebugRegistry {
 		}
 	}
 
+	private static final class FlickHandler implements FormHandler {
+		@Override
+		public boolean supportsModifier(String modifier) {
+			String id = normalizeId(modifier);
+			return MODIFIER_CHAIN.equals(id) || MODIFIER_SPLIT.equals(id)
+					|| MODIFIER_PIERCE.equals(id) || MODIFIER_DETONATE.equals(id);
+		}
+
+		@Override
+		public List<DebugEmission> emit(VfxDebugSpec spec, DebugContext context) {
+			Vec3 origin = context.origin();
+			Vec3 direction = context.lookDirection();
+			Vec3 endpoint = origin.add(direction.scale(spec.range()));
+			int lifetime = FLICK_PREVIEW_LIFETIME_TICKS;
+			Vec3 velocity = endpoint.subtract(origin).scale(1.0 / lifetime);
+			long visualId = FormVisualEvents.nextVisualId();
+			FormVisualS2C payload = FormVisualEvents.flick(
+					visualId, effectId(spec), null, origin, velocity, lifetime,
+					spec.radius(), 1, spec.weight(), spec.visualMagnitude());
+			return List.of(new DebugEmission(payload, origin, endpoint,
+					Math.max(spec.range(), spec.radius())));
+		}
+	}
+
+	private static final class ConeHandler implements FormHandler {
+		@Override
+		public boolean supportsModifier(String modifier) {
+			return MODIFIER_CHAIN.equals(normalizeId(modifier));
+		}
+
+		@Override
+		public List<DebugEmission> emit(VfxDebugSpec spec, DebugContext context) {
+			Vec3 origin = context.origin();
+			Vec3 direction = context.lookDirection();
+			Vec3 endpoint = origin.add(direction.scale(spec.range()));
+			long visualId = FormVisualEvents.nextVisualId();
+			FormVisualS2C payload = FormVisualEvents.cone(
+					visualId, effectId(spec), null, origin, direction, spec.range(),
+					DEFAULT_CONE_HALF_ANGLE_DEGREES, 0, spec.weight(), spec.visualMagnitude());
+			return List.of(new DebugEmission(payload, origin, endpoint, spec.range()));
+		}
+	}
+
+	private static final class SplitHandler implements FormHandler {
+		@Override
+		public boolean supportsModifier(String modifier) {
+			return false;
+		}
+
+		@Override
+		public List<DebugEmission> emit(VfxDebugSpec spec, DebugContext context) {
+			Vec3 origin = context.origin();
+			Vec3 direction = context.lookDirection();
+			double ahead = Math.max(1.5, Math.min(4.0, spec.range()));
+			Vec3 point = origin.add(direction.scale(ahead));
+			long visualId = FormVisualEvents.nextVisualId();
+			FormVisualS2C payload = FormVisualEvents.split(
+					visualId, effectId(spec), null, point, direction, spec.radius(),
+					DEFAULT_SPLIT_SPREAD_DEGREES, MAX_SPLIT_PREVIEW_CHILDREN,
+					SPLIT_PREVIEW_DURATION_TICKS, spec.weight(), spec.visualMagnitude());
+			Vec3 endpoint = point.add(direction.scale(Math.max(0.75, spec.radius())));
+			return List.of(new DebugEmission(payload, point, endpoint,
+					Math.max(spec.radius(), 1.0)));
+		}
+	}
+
+	private static final class PierceHandler implements FormHandler {
+		@Override
+		public boolean supportsModifier(String modifier) {
+			return false;
+		}
+
+		@Override
+		public List<DebugEmission> emit(VfxDebugSpec spec, DebugContext context) {
+			Vec3 origin = context.origin();
+			Vec3 direction = context.lookDirection();
+			double ahead = Math.max(1.5, Math.min(6.0, spec.range() * 0.5));
+			Vec3 point = origin.add(direction.scale(ahead));
+			long visualId = FormVisualEvents.nextVisualId();
+			FormVisualS2C payload = FormVisualEvents.pierce(
+					visualId, effectId(spec), null, point, direction, spec.radius(), 1,
+					spec.weight(), spec.visualMagnitude());
+			Vec3 endpoint = point.add(direction.scale(Math.max(0.75, spec.radius())));
+			return List.of(new DebugEmission(payload, point, endpoint,
+					Math.max(spec.radius(), 1.0)));
+		}
+	}
+
+	private static final class ZoneHandler implements FormHandler {
+		@Override
+		public boolean supportsModifier(String modifier) {
+			String id = normalizeId(modifier);
+			return MODIFIER_CHAIN.equals(id) || MODIFIER_DETONATE.equals(id);
+		}
+
+		@Override
+		public List<DebugEmission> emit(VfxDebugSpec spec, DebugContext context) {
+			Vec3 origin = context.origin();
+			Vec3 direction = context.lookDirection();
+			double ahead = Math.max(1.5, Math.min(4.0, spec.range()));
+			Vec3 point = origin.add(direction.scale(ahead));
+			long visualId = FormVisualEvents.nextVisualId();
+			FormVisualS2C payload = FormVisualEvents.anchorStart(
+					visualId, FORM_ZONE, effectId(spec), null, point, spec.radius(),
+					ZONE_PREVIEW_DURATION_TICKS, 0, ZONE_PREVIEW_INTERVAL_TICKS, 0,
+					spec.weight(), spec.visualMagnitude());
+			return List.of(new DebugEmission(payload, point, point, Math.max(spec.radius(), 1.0)));
+		}
+	}
+
+	private static final class BlinkHandler implements FormHandler {
+		@Override
+		public boolean supportsModifier(String modifier) {
+			String id = normalizeId(modifier);
+			return MODIFIER_CHAIN.equals(id) || MODIFIER_DETONATE.equals(id);
+		}
+
+		@Override
+		public List<DebugEmission> emit(VfxDebugSpec spec, DebugContext context) {
+			Vec3 eyeOrigin = context.origin();
+			Vec3 direction = context.lookDirection();
+			double requestedDistance = Math.max(1.0, spec.range());
+			Vec3 departure = context.blinkDeparture() != null && isFiniteVec(context.blinkDeparture())
+					? context.blinkDeparture() : eyeOrigin;
+			Vec3 arrival = departure.add(direction.scale(requestedDistance));
+			BlinkArrivalResolver resolver = context.blinkArrival();
+			if (resolver != null) {
+				Vec3 resolved = resolver.resolve(eyeOrigin, direction, requestedDistance);
+				if (resolved != null && isFiniteVec(resolved)) {
+					arrival = resolved;
+				}
+			}
+			long visualId = FormVisualEvents.nextVisualId();
+			FormVisualS2C payload = FormVisualEvents.blink(
+					visualId, effectId(spec), null, departure, arrival, spec.radius(),
+					FormVisualEvents.BLINK_VISUAL_TICKS, spec.weight(), spec.visualMagnitude());
+			return List.of(new DebugEmission(payload, departure, arrival,
+					Math.max(requestedDistance, spec.radius())));
+		}
+	}
+
+	private static boolean isFiniteVec(Vec3 value) {
+		return value != null && Double.isFinite(value.x) && Double.isFinite(value.y)
+				&& Double.isFinite(value.z);
+	}
+
+	private static final class DetonateHandler implements FormHandler {
+		@Override
+		public boolean supportsModifier(String modifier) {
+			return false;
+		}
+
+		@Override
+		public List<DebugEmission> emit(VfxDebugSpec spec, DebugContext context) {
+			Vec3 origin = context.origin();
+			Vec3 direction = context.lookDirection();
+			double ahead = Math.max(1.5, Math.min(6.0, spec.range() * 0.5));
+			Vec3 point = origin.add(direction.scale(ahead));
+			long visualId = FormVisualEvents.nextVisualId();
+			FormVisualS2C payload = FormVisualEvents.detonateImpact(
+					visualId, effectId(spec), null, point, spec.radius(),
+					spec.weight(), spec.visualMagnitude());
+			return List.of(new DebugEmission(payload, point, point, Math.max(spec.radius(), 1.0)));
+		}
+	}
+
+	private static final class SplitModifierHandler implements ModifierHandler {
+		@Override
+		public boolean supportsForm(String form) {
+			return FORM_FLICK.equals(normalizeId(form));
+		}
+
+		@Override
+		public List<DebugEmission> decorate(List<DebugEmission> base, VfxDebugSpec spec,
+				DebugContext context) {
+			if (base == null || base.isEmpty()) {
+				return List.of();
+			}
+			Vec3 anchor = null;
+			Vec3 direction = context.lookDirection();
+			for (DebugEmission emission : base) {
+				if (emission == null) {
+					continue;
+				}
+				if (FORM_FLICK.equals(normalizeId(emission.payload().form()))) {
+					anchor = emission.to() != null ? emission.to() : emission.from();
+					break;
+				}
+			}
+			if (anchor == null) {
+				anchor = base.get(0).to() != null ? base.get(0).to() : base.get(0).from();
+			}
+			long visualId = FormVisualEvents.nextVisualId();
+			Vec3 point = anchor;
+			FormVisualS2C payload = FormVisualEvents.split(
+					visualId, effectId(spec), null, point, direction, spec.radius(),
+					DEFAULT_SPLIT_SPREAD_DEGREES, MAX_SPLIT_PREVIEW_CHILDREN,
+					SPLIT_PREVIEW_DURATION_TICKS, spec.weight(), spec.visualMagnitude());
+			List<DebugEmission> emissions = new ArrayList<>(base);
+			emissions.add(new DebugEmission(payload, point,
+					point.add(direction.scale(Math.max(0.75, spec.radius()))),
+					Math.max(spec.radius(), 1.0)));
+			return emissions;
+		}
+	}
+
+	private static final class PierceModifierHandler implements ModifierHandler {
+		@Override
+		public boolean supportsForm(String form) {
+			String id = normalizeId(form);
+			return FORM_FLICK.equals(id) || FORM_BEAM.equals(id);
+		}
+
+		@Override
+		public List<DebugEmission> decorate(List<DebugEmission> base, VfxDebugSpec spec,
+				DebugContext context) {
+			if (base == null || base.isEmpty()) {
+				return List.of();
+			}
+			DebugEmission baseEmission = null;
+			for (DebugEmission emission : base) {
+				if (emission == null) {
+					continue;
+				}
+				String form = normalizeId(emission.payload().form());
+				if (FORM_FLICK.equals(form) || FORM_BEAM.equals(form)) {
+					baseEmission = emission;
+					break;
+				}
+			}
+			if (baseEmission == null) {
+				return List.copyOf(base);
+			}
+			Vec3 start = baseEmission.from();
+			Vec3 end = baseEmission.to() != null ? baseEmission.to() : start;
+			Vec3 delta = end.subtract(start);
+			if (delta.lengthSqr() < 1.0E-6) {
+				delta = context.lookDirection().scale(Math.max(1.0, spec.range()));
+				end = start.add(delta);
+			}
+			Vec3 direction = normalizeLook(delta);
+			List<DebugEmission> emissions = new ArrayList<>(base);
+			double extent = spec.radius();
+			for (double fraction : PIERCE_PREVIEW_FRACTIONS) {
+				Vec3 point = start.add(delta.scale(fraction));
+				long visualId = FormVisualEvents.nextVisualId();
+				FormVisualS2C payload = FormVisualEvents.pierce(
+						visualId, effectId(spec), null, point, direction, extent, 1,
+						spec.weight(), spec.visualMagnitude());
+				emissions.add(new DebugEmission(payload, point,
+						point.add(direction.scale(Math.max(0.5, extent))),
+						Math.max(extent, 1.0)));
+			}
+			return emissions;
+		}
+	}
+
+	private static final class DetonateModifierHandler implements ModifierHandler {
+		@Override
+		public boolean supportsForm(String form) {
+			String id = normalizeId(form);
+			return FORM_BEAM.equals(id) || FORM_FLICK.equals(id)
+					|| FORM_BLINK.equals(id) || FORM_ZONE.equals(id);
+		}
+
+		@Override
+		public List<DebugEmission> decorate(List<DebugEmission> base, VfxDebugSpec spec,
+				DebugContext context) {
+			if (base == null || base.isEmpty()) {
+				return List.of();
+			}
+			Vec3 anchor = null;
+			for (DebugEmission emission : base) {
+				if (emission == null) {
+					continue;
+				}
+				String form = normalizeId(emission.payload().form());
+				if (FORM_BEAM.equals(form) || FORM_FLICK.equals(form)
+						|| FORM_BLINK.equals(form) || FORM_ZONE.equals(form)) {
+					anchor = emission.to() != null ? emission.to() : emission.from();
+					break;
+				}
+			}
+			if (anchor == null) {
+				anchor = base.get(0).to() != null ? base.get(0).to() : base.get(0).from();
+			}
+			Vec3 point = anchor;
+			long visualId = FormVisualEvents.nextVisualId();
+			FormVisualS2C payload = FormVisualEvents.detonateImpact(
+					visualId, effectId(spec), null, point, spec.radius(),
+					spec.weight(), spec.visualMagnitude());
+			List<DebugEmission> emissions = new ArrayList<>(base);
+			emissions.add(new DebugEmission(payload, point, point, Math.max(spec.radius(), 1.0)));
+			return emissions;
+		}
+	}
+
 	private static final class ChainModifierHandler implements ModifierHandler {
 		@Override
 		public boolean supportsForm(String form) {
-			return FORM_BEAM.equals(normalizeId(form));
+			String id = normalizeId(form);
+			return FORM_BEAM.equals(id) || FORM_FLICK.equals(id) || FORM_CONE.equals(id)
+					|| FORM_ZONE.equals(id) || FORM_BLINK.equals(id);
 		}
 
 		@Override
@@ -209,7 +559,9 @@ public final class VfxDebugRegistry {
 				if (emission == null) {
 					continue;
 				}
-				if (FORM_BEAM.equals(normalizeId(emission.payload().form()))) {
+				String form = normalizeId(emission.payload().form());
+				if (FORM_BEAM.equals(form) || FORM_FLICK.equals(form) || FORM_CONE.equals(form)
+						|| FORM_ZONE.equals(form) || FORM_BLINK.equals(form)) {
 					anchor = emission.to() != null ? emission.to() : emission.from();
 					break;
 				}

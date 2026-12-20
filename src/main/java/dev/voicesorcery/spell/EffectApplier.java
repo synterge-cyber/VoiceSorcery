@@ -13,9 +13,11 @@ import dev.voicesorcery.progression.MutationRegistry;
 import dev.voicesorcery.spell.effects.SpellEffect;
 import dev.voicesorcery.spell.effects.SpellEffects;
 import dev.voicesorcery.spell.geometry.QuakePulse;
+import dev.voicesorcery.spell.plan.ResolvedOperation;
 import dev.voicesorcery.word.WordRegistry;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -368,6 +370,18 @@ public final class EffectApplier {
 		}
 		if (detonate && !WordRegistry.QUAKE.equals(arrivalContext.effectId())) {
 			SpellFeedback.send(level, center, "modifier_detonate", arrivalContext.effectId());
+			ResolvedOperation resolved = arrivalContext.resolvedOperation();
+			double visualRadius = resolved != null && resolved.burst().enabled()
+					? resolved.burst().radius() : radius;
+			int visualWeight = arrivalContext.resolvedWeight();
+			double visualMagnitude = arrivalContext.resolvedVisualMagnitude();
+			Identifier visualEffect = arrivalContext.effectId();
+			Identifier visualMutation = arrivalContext.blueprint().mutation();
+			long visualId = FormVisualEvents.nextVisualId();
+			Vec3 visualCenter = center;
+			FormVisualEvents.sendNearby(level, visualCenter, () -> FormVisualEvents.detonateImpact(
+					visualId, visualEffect, visualMutation, visualCenter, visualRadius,
+					visualWeight, visualMagnitude), visualRadius);
 		}
 		LivingEntity nearest = limit > 0 ? candidates.get(0) : null;
 		return new BlinkArrivalResult(applied, nearest);
@@ -563,6 +577,14 @@ public final class EffectApplier {
 			}
 		}
 		SpellFeedback.send(level, center, "quake_pulse", WordRegistry.QUAKE);
+		int visualWeight = context.resolvedWeight();
+		double visualMagnitude = context.resolvedVisualMagnitude();
+		double pulseRadius = pulse.radius();
+		long pulseVisualId = FormVisualEvents.nextVisualId();
+		Vec3 pulseCenter = center;
+		FormVisualEvents.sendNearby(level, pulseCenter, () -> FormVisualEvents.anchorPulse(
+				pulseVisualId, "zone", WordRegistry.QUAKE, null, pulseCenter, pulseRadius, 20,
+				visualWeight, visualMagnitude), pulseRadius);
 		LivingEntity nearest = selectedCount > 0 ? candidates.get(0) : null;
 		return new PulseResult(applied, nearest);
 	}

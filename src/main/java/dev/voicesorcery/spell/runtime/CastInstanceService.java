@@ -493,9 +493,10 @@ public final class CastInstanceService {
 				return;
 			}
 			String form = anchorForm(anchor.kind());
+			double extent = anchor.visualRadius();
 			FormVisualEvents.sendNearby(level, center, () -> FormVisualEvents.anchorEnd(
 					anchor.anchorId(), form, anchor.visualEffect(), anchor.visualMutation(), center,
-					anchor.visualRadius()));
+					anchor.visualRadius(), anchor.visualWeight(), anchor.visualMagnitude()), extent);
 		} catch (RuntimeException exception) {
 			VoiceSorcery.LOGGER.debug("Could not emit anchor end visual: {}", exception.getMessage());
 		}
@@ -669,28 +670,48 @@ public final class CastInstanceService {
 			direction = new Vec3(0.0, 0.0, 1.0);
 		}
 		direction = direction.normalize();
+		int weight = plan == null || plan.cost() == null ? 0 : plan.cost().weight();
+		double magnitude = resolvedOp != null ? resolvedOp.visualMagnitude()
+				: plan == null ? 0.0 : plan.visualMagnitude();
 		if (kind == EmitterKind.BEAM) {
 			double maxLength = Math.max(0.1, shape.length() > 0.0 ? shape.length()
 					: shape.range() > 0.0 ? shape.range() : 12.0);
 			Vec3 endpoint = resolveProgramBeamEndpoint(level, ctx.caster(), center, direction, maxLength);
-			int weight = plan == null || plan.cost() == null ? 0 : plan.cost().weight();
-			double magnitude = resolvedOp != null ? resolvedOp.visualMagnitude()
-					: plan == null ? 0.0 : plan.visualMagnitude();
 			double extent = center.distanceTo(endpoint);
 			long visualId = FormVisualEvents.nextVisualId();
 			FormVisualEvents.sendBeam(level, center, endpoint, () -> FormVisualEvents.beam(
 					visualId, effectId, mutationId, center, endpoint, 0, weight, magnitude), extent);
+			double impactRadius = resolvedOp == null ? 0.0
+					: resolvedOp.burst().enabled() ? resolvedOp.burst().radius() : resolvedOp.radius();
+			long impactId = FormVisualEvents.nextVisualId();
+			Vec3 impactPoint = endpoint;
+			FormVisualEvents.sendNearby(level, impactPoint, () -> FormVisualEvents.beamImpact(
+					impactId, effectId, mutationId, impactPoint, impactRadius, 0, weight, magnitude),
+					Math.max(extent, impactRadius));
+			if (resolvedOp != null && resolvedOp.maxTargets() > 1) {
+				PierceModifier.emitPierceVisual(level, effectId, mutationId, impactPoint, direction,
+						Math.max(resolvedOp.width(), impactRadius), resolvedOp.maxTargets(),
+						weight, magnitude);
+			}
 		} else if (kind == EmitterKind.CONE) {
-			double range = Math.max(0.1, shape.range() > 0.0 ? shape.range() : 4.0);
+			double range = Math.max(0.1, resolvedOp != null && resolvedOp.range() > 0.0
+					? resolvedOp.range()
+					: shape.range() > 0.0 ? shape.range() : 4.0);
 			double halfAngle = Math.max(0.0, Math.min(90.0,
-					shape.halfAngleDegrees() > 0.0 ? shape.halfAngleDegrees() : 30.0));
+					resolvedOp != null && resolvedOp.halfAngleDegrees() > 0.0
+							? resolvedOp.halfAngleDegrees()
+							: shape.halfAngleDegrees() > 0.0 ? shape.halfAngleDegrees() : 30.0));
 			Vec3 coneDirection = direction;
 			Vec3 endpoint = center.add(coneDirection.scale(range));
+			double impactRadius = resolvedOp != null && resolvedOp.burst().enabled()
+					? resolvedOp.burst().radius() : 0.0;
 			long visualId = FormVisualEvents.nextVisualId();
 			FormVisualEvents.sendNearby(level, center, () -> FormVisualEvents.cone(
-					visualId, effectId, mutationId, center, coneDirection, range, halfAngle, 0));
+					visualId, effectId, mutationId, center, coneDirection, range, halfAngle, 0,
+					weight, magnitude), range);
 			FormVisualEvents.sendNearby(level, endpoint, () -> FormVisualEvents.coneImpact(
-					visualId, effectId, mutationId, endpoint, range, 0));
+					visualId, effectId, mutationId, endpoint, impactRadius, 0, weight, magnitude),
+					range);
 		}
 	}
 
@@ -906,6 +927,16 @@ public final class CastInstanceService {
 		}
 		if (fresh.level().hasChunkAt(BlockPos.containing(impact))) {
 			SpellFeedback.send(fresh.level(), impact, "quake_pulse", WordRegistry.QUAKE);
+			ResolvedCastPlan plan = fresh.instance() == null ? null : fresh.instance().resolvedPlan();
+			int weight = plan == null || plan.cost() == null ? 0 : plan.cost().weight();
+			double magnitude = plan != null ? plan.visualMagnitude() : 0.0;
+			double pulseRadius = burstRadius > 0.0 ? burstRadius
+					: Math.max(0.5, shape != null && shape.radius() > 0.0 ? shape.radius() : 2.0);
+			long pulseVisualId = FormVisualEvents.nextVisualId();
+			Vec3 pulseCenter = impact;
+			FormVisualEvents.sendNearby(fresh.level(), pulseCenter, () -> FormVisualEvents.anchorPulse(
+					pulseVisualId, "zone", WordRegistry.QUAKE, null, pulseCenter, pulseRadius, 20,
+					weight, magnitude), pulseRadius);
 		}
 	}
 
@@ -993,15 +1024,49 @@ public final class CastInstanceService {
 				.withMutation(effect.mutation());
 		SpellPower scaled = ctx.power().scale(Math.max(0.01, Math.max(1.0, effect.potency())));
 		SpellFeedback.send(ctx.level(), center, "modifier_detonate", effect.effect());
+		ResolvedCastPlan plan = ctx.instance() == null ? null : ctx.instance().resolvedPlan();
+		int visualWeight = plan == null || plan.cost() == null ? 0 : plan.cost().weight();
+		ResolvedOperation burstOperation = findBurstOperation(plan, radius);
+		double visualMagnitude = burstOperation != null ? burstOperation.visualMagnitude()
+				: plan != null ? plan.visualMagnitude() : 0.0;
 		long visualId = FormVisualEvents.nextVisualId();
 		FormVisualEvents.sendNearby(ctx.level(), center, () -> FormVisualEvents.detonateImpact(
-				visualId, effect.effect(), effect.mutation(), center, radius));
+				visualId, effect.effect(), effect.mutation(), center, radius,
+				visualWeight, visualMagnitude), radius);
 		// For effect-only Skyfall/zone bursts, create a short-lived SpellContext and apply full area eligibility.
 		SpellContext spellContext = new SpellContext(ctx.level(), ctx.caster(), template, ctx.balance(), config,
 				center, ctx.direction(), scaled, ctx.instance().pageId(), ctx.instance().castId(), ctx.hits(),
 				1.0, ctx.instance().shoutKnockbackMultiplier());
 		EffectApplier.applyArea(spellContext, center, radius, directHit, true, 0,
 				SpellLimits.from(config).maxCandidateEntitiesPerScan());
+	}
+
+	private static @Nullable ResolvedOperation findBurstOperation(@Nullable ResolvedCastPlan plan, double radius) {
+		if (plan == null) {
+			return null;
+		}
+		for (ResolvedOperation operation : plan.operations()) {
+			if (operation.burst().enabled()
+					&& Math.abs(operation.burst().radius() - radius) <= 1.0E-6) {
+				return operation;
+			}
+		}
+		return plan.primaryOperation();
+	}
+
+	private static @Nullable ResolvedOperation resolvedOperationFor(@Nullable ResolvedCastPlan plan,
+			@Nullable CompiledOp sourceOp, @Nullable CompiledOp.ShapeOp shapeChild) {
+		if (plan == null) {
+			return null;
+		}
+		ResolvedOperation operation = sourceOp == null ? null : plan.operation(sourceOp.nodeId());
+		if (operation == null && shapeChild != null) {
+			operation = plan.operation(shapeChild.nodeId());
+		}
+		if (operation == null && plan.operations().size() == 1) {
+			operation = plan.primaryOperation();
+		}
+		return operation;
 	}
 
 	private void executeTeleport(ProgramRuntimeContext ctx, CompiledOp.EmitterOp emitterOp,
@@ -1019,6 +1084,7 @@ public final class CastInstanceService {
 			VoiceSorcery.LOGGER.debug("Teleport found no safe landing for {}", caster.getUUID());
 			return;
 		}
+		Vec3 departure = caster.position();
 		boolean moved = caster.teleportTo(level, landing.x, landing.y, landing.z, Set.of(),
 				caster.getYRot(), caster.getXRot(), true);
 		if (!moved) {
@@ -1027,9 +1093,42 @@ public final class CastInstanceService {
 		caster.setDeltaMovement(Vec3.ZERO);
 		caster.resetFallDistance();
 		SpellFeedback.send(level, caster.position(), "blink", null);
+		List<CompiledOp> actions = collectActions(emitterOp, shapeChild, null);
+		ResolvedCastPlan plan = ctx.instance() == null ? null : ctx.instance().resolvedPlan();
+		ResolvedOperation resolvedOp = resolvedOperationFor(plan, emitterOp, shapeChild);
+		EffectNode visualEffectNode = findVisualEffect(emitterOp, actions);
+		Identifier visualEffect = visualEffectNode == null ? null : visualEffectNode.effect();
+		Identifier visualMutation = visualEffectNode == null ? null : visualEffectNode.mutation();
+		if (visualEffect == null && resolvedOp != null) {
+			visualEffect = resolvedOp.effect();
+			visualMutation = resolvedOp.mutation();
+		}
+		int visualWeight = plan == null || plan.cost() == null ? 0 : plan.cost().weight();
+		double visualMagnitude = resolvedOp != null ? resolvedOp.visualMagnitude()
+				: plan != null ? plan.visualMagnitude() : 0.0;
+		double visualExtent = resolvedOp == null ? 0.0 : resolvedOp.radius();
+		Vec3 arrivalPoint = caster.position();
+		double blinkTravel = departure.distanceTo(arrivalPoint);
+		long blinkVisualId = FormVisualEvents.nextVisualId();
+		Identifier blinkEffect = visualEffect;
+		Identifier blinkMutation = visualMutation;
+		Vec3 blinkDeparture = departure;
+		Vec3 blinkArrival = arrivalPoint;
+		FormVisualEvents.sendNearby(level, blinkDeparture, () -> FormVisualEvents.blink(
+				blinkVisualId, blinkEffect, blinkMutation, blinkDeparture, blinkArrival, visualExtent,
+				FormVisualEvents.BLINK_VISUAL_TICKS, visualWeight, visualMagnitude),
+				Math.max(blinkTravel, Math.max(0.0, visualExtent)));
+		if (resolvedOp != null && resolvedOp.burst().enabled() && resolvedOp.burst().radius() > 0.0
+				&& !WordRegistry.QUAKE.equals(resolvedOp.effect())) {
+			double burstRadius = resolvedOp.burst().radius();
+			Vec3 burstCenter = EffectApplier.bodyCenter(caster);
+			long burstVisualId = FormVisualEvents.nextVisualId();
+			FormVisualEvents.sendNearby(level, burstCenter, () -> FormVisualEvents.detonateImpact(
+					burstVisualId, blinkEffect, blinkMutation, burstCenter, burstRadius,
+					visualWeight, visualMagnitude), burstRadius);
+		}
 		ProgramRuntimeContext arrival = ctx.withHits(new CastHits())
 				.withOriginDirection(caster.getEyePosition(), caster.getLookAngle());
-		List<CompiledOp> actions = collectActions(emitterOp, shapeChild, null);
 		for (CompiledOp action : actions) {
 			executeOp(arrival, action, shapeChild != null ? shapeChild.node() : null,
 					EffectApplier.bodyCenter(caster), targetCap);
@@ -1073,11 +1172,18 @@ public final class CastInstanceService {
 		double resolvedBurst = resolvedOp != null
 				? (resolvedOp.burst().enabled() ? resolvedOp.burst().radius() : 0.0)
 				: Math.max(0.0, emitter.detonateRadius());
+		double resolvedVisualExtent = resolvedOp != null
+				? Math.max(resolvedOp.radius(), resolvedOp.burst().enabled()
+						? resolvedOp.burst().radius() : 0.0)
+				: Math.max(0.0, emitter.detonateRadius());
+		int visualWeight = plan == null || plan.cost() == null ? 0 : plan.cost().weight();
+		double visualMagnitude = resolvedOp != null ? resolvedOp.visualMagnitude()
+				: plan == null ? 0.0 : plan.visualMagnitude();
 		FlickProjectile projectile = FlickProjectile.spawnResolved(
 				ctx.level(), ctx.caster(), blueprint, scaledPower, canSplit, lifetime,
 				spawn, velocity, ctx.instance().pageId(), ctx.instance().castId(), hook,
 				ctx.instance().shoutRadiusMultiplier(), ctx.instance().shoutKnockbackMultiplier(),
-				resolvedBurst);
+				resolvedBurst, resolvedVisualExtent, visualWeight, visualMagnitude);
 		if (projectile != null) {
 			SpellFeedback.send(ctx.level(), spawn, "flick_cast",
 					primaryEffect == null ? null : primaryEffect.effect());
@@ -1538,9 +1644,21 @@ public final class CastInstanceService {
 		EffectNode visualEffectNode = findVisualEffect(sourceOp, actionOps);
 		Identifier visualEffect = visualEffectNode == null ? null : visualEffectNode.effect();
 		Identifier visualMutation = visualEffectNode == null ? null : visualEffectNode.mutation();
-		double visualRadius = Math.max(0.1, shape.radius() > 0.0 ? shape.radius()
-				: kind == EmitterKind.SIGIL ? 2.5 : 3.0);
-		anchor.setVisualProfile(visualEffect, visualMutation, visualRadius);
+		ResolvedCastPlan plan = instance.resolvedPlan();
+		ResolvedOperation resolvedOp = resolvedOperationFor(plan, sourceOp, shapeChild);
+		if (visualEffect == null && resolvedOp != null) {
+			visualEffect = resolvedOp.effect();
+			visualMutation = resolvedOp.mutation();
+		}
+		double visualRadius = resolvedOp != null && resolvedOp.radius() > 0.0
+				? resolvedOp.radius()
+				: shape.radius() > 0.0 ? shape.radius()
+				: kind == EmitterKind.SIGIL ? 2.5 : 3.0;
+		visualRadius = Math.max(0.1, visualRadius);
+		int visualWeight = plan == null || plan.cost() == null ? 0 : plan.cost().weight();
+		double visualMagnitude = resolvedOp != null ? resolvedOp.visualMagnitude()
+				: plan != null ? plan.visualMagnitude() : 0.0;
+		anchor.setVisualProfile(visualEffect, visualMutation, visualRadius, visualWeight, visualMagnitude);
 		anchors.put(anchor.anchorId(), anchor);
 		instance.setActiveTriggers(instance.activeTriggers() + states.size());
 		if ((kind == EmitterKind.ZONE || kind == EmitterKind.SIGIL) && fixedCenter != null) {
@@ -1550,9 +1668,15 @@ public final class CastInstanceService {
 			int visualDuration = (int) Math.max(1L, Math.min(Integer.MAX_VALUE, anchor.expiryTick() - now));
 			int pulseInterval = anchor.intervalTicks();
 			long visualId = anchor.anchorId();
+			Identifier startEffect = visualEffect;
+			Identifier startMutation = visualMutation;
+			double startRadius = visualRadius;
+			int startWeight = visualWeight;
+			double startMagnitude = visualMagnitude;
 			FormVisualEvents.sendNearby(level, fixedCenter, () -> FormVisualEvents.anchorStart(
-					visualId, form, visualEffect, visualMutation, fixedCenter, visualRadius,
-					visualDuration, armDelay, pulseInterval, 0));
+					visualId, form, startEffect, startMutation, fixedCenter, startRadius,
+					visualDuration, armDelay, pulseInterval, 0, startWeight, startMagnitude),
+					startRadius);
 		}
 		updateMaxima();
 	}
@@ -1657,9 +1781,11 @@ public final class CastInstanceService {
 		if (anchor.kind() == EmitterKind.ZONE || anchor.kind() == EmitterKind.SIGIL) {
 			String form = anchorForm(anchor.kind());
 			Vec3 pulseCenter = center;
+			double pulseRadius = anchor.visualRadius();
 			FormVisualEvents.sendNearby(level, pulseCenter, () -> FormVisualEvents.anchorPulse(
 					anchor.anchorId(), form, anchor.visualEffect(), anchor.visualMutation(),
-					pulseCenter, anchor.visualRadius(), anchor.intervalTicks()));
+					pulseCenter, pulseRadius, anchor.intervalTicks(),
+					anchor.visualWeight(), anchor.visualMagnitude()), pulseRadius);
 		}
 		// Non-trigger pulse actions
 		for (CompiledOp action : anchor.actionOps()) {
@@ -1859,9 +1985,11 @@ public final class CastInstanceService {
 				if (visualLevel != null) {
 					String form = anchorForm(anchor.kind());
 					Vec3 impactPoint = effectiveCenter;
+					double impactRadius = anchor.visualRadius();
 					FormVisualEvents.sendNearby(visualLevel, impactPoint, () -> FormVisualEvents.anchorImpact(
 							anchor.anchorId(), form, anchor.visualEffect(), anchor.visualMutation(),
-							impactPoint, anchor.visualRadius()));
+							impactPoint, impactRadius, anchor.visualWeight(), anchor.visualMagnitude()),
+							impactRadius);
 				}
 			}
 			instance.setActiveTriggers(activeTriggersForInstance(instance.castId()));

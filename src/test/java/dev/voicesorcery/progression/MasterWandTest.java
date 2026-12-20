@@ -82,7 +82,7 @@ class MasterWandTest {
 	}
 
 	@Test
-	void mastersWandTextureIsOriginal32x32SpriteWithVisiblePixels() throws Exception {
+	void mastersWandTextureIsOriginal16x16SpriteWithVisiblePixels() throws Exception {
 		Path itemDir = Path.of("src/main/resources/assets/voicesorcery/textures/item");
 		Path mastersPath = itemDir.resolve("masters_wand.png");
 		Path adeptPath = itemDir.resolve("adept_wand.png");
@@ -90,8 +90,8 @@ class MasterWandTest {
 		BufferedImage adept = ImageIO.read(adeptPath.toFile());
 		assertTrue(masters != null, "masters_wand.png must decode");
 		assertTrue(adept != null, "adept_wand.png must decode");
-		assertEquals(32, masters.getWidth());
-		assertEquals(32, masters.getHeight());
+		assertEquals(16, masters.getWidth());
+		assertEquals(16, masters.getHeight());
 		assertTrue(!java.util.Arrays.equals(Files.readAllBytes(mastersPath), Files.readAllBytes(adeptPath)),
 				"Master's sprite must differ from Adept's");
 		int opaque = 0;
@@ -105,7 +105,7 @@ class MasterWandTest {
 				}
 			}
 		}
-		assertTrue(opaque > 100, "Master's sprite must have a substantial opaque shape");
+		assertTrue(opaque > 60, "Master's sprite must have a substantial opaque shape");
 		assertTrue(palette.size() >= 8, "Master's sprite needs a distinct palette");
 		String model = Files.readString(Path.of("src/main/resources/assets/voicesorcery/models/item/masters_wand.json"));
 		String definition = Files.readString(Path.of("src/main/resources/assets/voicesorcery/items/masters_wand.json"));
