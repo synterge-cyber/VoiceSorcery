@@ -1,0 +1,251 @@
+{
+	"format_version": "1.8.0",
+	"animations": {
+		"spawn": {
+			"loop": "hold_on_last_frame",
+			"animation_length": 0.4,
+			"bones": {
+				"shard_1": {
+					"rotation": {
+						"0.0": { "vector": [0, -120, 0] },
+						"0.4": { "vector": [0, 0, 0], "easing": "easeOutCubic" }
+					}
+				},
+				"shard_1_body": {
+					"position": {
+						"0.0": { "vector": [0, -4.0, -9.0] },
+						"0.4": { "vector": [0, 0, 0], "easing": "easeOutCubic" }
+					},
+					"scale": {
+						"0.0": { "vector": [0.05, 0.05, 0.05] },
+						"0.24": { "vector": [1.15, 1.15, 1.15], "easing": "easeOutCubic" },
+						"0.4": { "vector": [1, 1, 1], "easing": "easeInOutSine" }
+					}
+				},
+				"shard_2": {
+					"rotation": {
+						"0.0": { "vector": [0, -120, 0] },
+						"0.4": { "vector": [0, 0, 0], "easing": "easeOutCubic" }
+					}
+				},
+				"shard_2_body": {
+					"position": {
+						"0.0": { "vector": [-9.0, -4.0, 0] },
+						"0.4": { "vector": [0, 0, 0], "easing": "easeOutCubic" }
+					},
+					"scale": {
+						"0.0": { "vector": [0.05, 0.05, 0.05] },
+						"0.24": { "vector": [1.15, 1.15, 1.15], "easing": "easeOutCubic" },
+						"0.4": { "vector": [1, 1, 1], "easing": "easeInOutSine" }
+					}
+				},
+				"shard_3": {
+					"rotation": {
+						"0.0": { "vector": [0, -120, 0] },
+						"0.4": { "vector": [0, 0, 0], "easing": "easeOutCubic" }
+					}
+				},
+				"shard_3_body": {
+					"position": {
+						"0.0": { "vector": [0, -4.0, 9.0] },
+						"0.4": { "vector": [0, 0, 0], "easing": "easeOutCubic" }
+					},
+					"scale": {
+						"0.0": { "vector": [0.05, 0.05, 0.05] },
+						"0.24": { "vector": [1.15, 1.15, 1.15], "easing": "easeOutCubic" },
+						"0.4": { "vector": [1, 1, 1], "easing": "easeInOutSine" }
+					}
+				},
+				"shard_4": {
+					"rotation": {
+						"0.0": { "vector": [0, -120, 0] },
+						"0.4": { "vector": [0, 0, 0], "easing": "easeOutCubic" }
+					}
+				},
+				"shard_4_body": {
+					"position": {
+						"0.0": { "vector": [9.0, -4.0, 0] },
+						"0.4": { "vector": [0, 0, 0], "easing": "easeOutCubic" }
+					},
+					"scale": {
+						"0.0": { "vector": [0.05, 0.05, 0.05] },
+						"0.24": { "vector": [1.15, 1.15, 1.15], "easing": "easeOutCubic" },
+						"0.4": { "vector": [1, 1, 1], "easing": "easeInOutSine" }
+					}
+				}
+			}
+		},
+		"idle": {
+			"loop": true,
+			"animation_length": 2.0,
+			"bones": {
+				"shard_1": {
+					"rotation": {
+						"0.0": { "vector": [0, 0, 0] },
+						"2.0": { "vector": [0, 360, 0] }
+					}
+				},
+				"shard_1_body": {
+					"position": {
+						"0.0": { "vector": [0, 0, 0] },
+						"0.5": { "vector": [0, 1.4, 0], "easing": "easeInOutSine" },
+						"1.0": { "vector": [0, 0, 0], "easing": "easeInOutSine" },
+						"1.5": { "vector": [0, -1.4, 0], "easing": "easeInOutSine" },
+						"2.0": { "vector": [0, 0, 0], "easing": "easeInOutSine" }
+					},
+					"scale": {
+						"0.0": { "vector": [1, 1, 1] },
+						"1.0": { "vector": [1.06, 1.06, 1.06], "easing": "easeInOutSine" },
+						"2.0": { "vector": [1, 1, 1], "easing": "easeInOutSine" }
+					}
+				},
+				"shard_2": {
+					"rotation": {
+						"0.0": { "vector": [0, 0, 0] },
+						"2.0": { "vector": [0, 360, 0] }
+					}
+				},
+				"shard_2_body": {
+					"position": {
+						"0.0": { "vector": [0, 0, 0] },
+						"0.5": { "vector": [0, -1.4, 0], "easing": "easeInOutSine" },
+						"1.0": { "vector": [0, 0, 0], "easing": "easeInOutSine" },
+						"1.5": { "vector": [0, 1.4, 0], "easing": "easeInOutSine" },
+						"2.0": { "vector": [0, 0, 0], "easing": "easeInOutSine" }
+					},
+					"scale": {
+						"0.0": { "vector": [1, 1, 1] },
+						"1.0": { "vector": [1.06, 1.06, 1.06], "easing": "easeInOutSine" },
+						"2.0": { "vector": [1, 1, 1], "easing": "easeInOutSine" }
+					}
+				},
+				"shard_3": {
+					"rotation": {
+						"0.0": { "vector": [0, 0, 0] },
+						"2.0": { "vector": [0, 360, 0] }
+					}
+				},
+				"shard_3_body": {
+					"position": {
+						"0.0": { "vector": [0, 0, 0] },
+						"0.5": { "vector": [0, 1.4, 0], "easing": "easeInOutSine" },
+						"1.0": { "vector": [0, 0, 0], "easing": "easeInOutSine" },
+						"1.5": { "vector": [0, -1.4, 0], "easing": "easeInOutSine" },
+						"2.0": { "vector": [0, 0, 0], "easing": "easeInOutSine" }
+					},
+					"scale": {
+						"0.0": { "vector": [1, 1, 1] },
+						"1.0": { "vector": [1.06, 1.06, 1.06], "easing": "easeInOutSine" },
+						"2.0": { "vector": [1, 1, 1], "easing": "easeInOutSine" }
+					}
+				},
+				"shard_4": {
+					"rotation": {
+						"0.0": { "vector": [0, 0, 0] },
+						"2.0": { "vector": [0, 360, 0] }
+					}
+				},
+				"shard_4_body": {
+					"position": {
+						"0.0": { "vector": [0, 0, 0] },
+						"0.5": { "vector": [0, -1.4, 0], "easing": "easeInOutSine" },
+						"1.0": { "vector": [0, 0, 0], "easing": "easeInOutSine" },
+						"1.5": { "vector": [0, 1.4, 0], "easing": "easeInOutSine" },
+						"2.0": { "vector": [0, 0, 0], "easing": "easeInOutSine" }
+					},
+					"scale": {
+						"0.0": { "vector": [1, 1, 1] },
+						"1.0": { "vector": [1.06, 1.06, 1.06], "easing": "easeInOutSine" },
+						"2.0": { "vector": [1, 1, 1], "easing": "easeInOutSine" }
+					}
+				}
+			}
+		},
+		"trigger": {
+			"loop": "hold_on_last_frame",
+			"animation_length": 0.35,
+			"bones": {
+				"shard_1": {
+					"rotation": {
+						"0.0": { "vector": [0, 0, 0] },
+						"0.1": { "vector": [0, 28, 0], "easing": "easeOutCubic" },
+						"0.35": { "vector": [0, 0, 0], "easing": "easeInOutSine" }
+					}
+				},
+				"shard_1_body": {
+					"position": {
+						"0.0": { "vector": [0, 0, 0] },
+						"0.1": { "vector": [0, 0.8, 4.5], "easing": "easeOutCubic" },
+						"0.25": { "vector": [0, -0.3, -0.8], "easing": "easeInOutSine" },
+						"0.35": { "vector": [0, 0, 0], "easing": "easeInOutSine" }
+					},
+					"scale": {
+						"0.0": { "vector": [1, 1, 1] },
+						"0.1": { "vector": [1.38, 1.28, 1.38], "easing": "easeOutCubic" },
+						"0.35": { "vector": [1, 1, 1], "easing": "easeInOutSine" }
+					}
+				},
+				"shard_2": {
+					"rotation": {
+						"0.0": { "vector": [0, 0, 0] },
+						"0.1": { "vector": [0, 28, 0], "easing": "easeOutCubic" },
+						"0.35": { "vector": [0, 0, 0], "easing": "easeInOutSine" }
+					}
+				},
+				"shard_2_body": {
+					"position": {
+						"0.0": { "vector": [0, 0, 0] },
+						"0.1": { "vector": [4.5, 0.8, 0], "easing": "easeOutCubic" },
+						"0.25": { "vector": [-0.8, -0.3, 0], "easing": "easeInOutSine" },
+						"0.35": { "vector": [0, 0, 0], "easing": "easeInOutSine" }
+					},
+					"scale": {
+						"0.0": { "vector": [1, 1, 1] },
+						"0.1": { "vector": [1.38, 1.28, 1.38], "easing": "easeOutCubic" },
+						"0.35": { "vector": [1, 1, 1], "easing": "easeInOutSine" }
+					}
+				},
+				"shard_3": {
+					"rotation": {
+						"0.0": { "vector": [0, 0, 0] },
+						"0.1": { "vector": [0, 28, 0], "easing": "easeOutCubic" },
+						"0.35": { "vector": [0, 0, 0], "easing": "easeInOutSine" }
+					}
+				},
+				"shard_3_body": {
+					"position": {
+						"0.0": { "vector": [0, 0, 0] },
+						"0.1": { "vector": [0, 0.8, -4.5], "easing": "easeOutCubic" },
+						"0.25": { "vector": [0, -0.3, 0.8], "easing": "easeInOutSine" },
+						"0.35": { "vector": [0, 0, 0], "easing": "easeInOutSine" }
+					},
+					"scale": {
+						"0.0": { "vector": [1, 1, 1] },
+						"0.1": { "vector": [1.38, 1.28, 1.38], "easing": "easeOutCubic" },
+						"0.35": { "vector": [1, 1, 1], "easing": "easeInOutSine" }
+					}
+				},
+				"shard_4": {
+					"rotation": {
+						"0.0": { "vector": [0, 0, 0] },
+						"0.1": { "vector": [0, 28, 0], "easing": "easeOutCubic" },
+						"0.35": { "vector": [0, 0, 0], "easing": "easeInOutSine" }
+					}
+				},
+				"shard_4_body": {
+					"position": {
+						"0.0": { "vector": [0, 0, 0] },
+						"0.1": { "vector": [-4.5, 0.8, 0], "easing": "easeOutCubic" },
+						"0.25": { "vector": [0.8, -0.3, 0], "easing": "easeInOutSine" },
+						"0.35": { "vector": [0, 0, 0], "easing": "easeInOutSine" }
+					},
+					"scale": {
+						"0.0": { "vector": [1, 1, 1] },
+						"0.1": { "vector": [1.38, 1.28, 1.38], "easing": "easeOutCubic" },
+						"0.35": { "vector": [1, 1, 1], "easing": "easeInOutSine" }
+					}
+				}
+			}
+		}
+	}
+}
