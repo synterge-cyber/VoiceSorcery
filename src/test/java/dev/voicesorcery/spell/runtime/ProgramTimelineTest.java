@@ -52,6 +52,22 @@ class ProgramTimelineTest {
 	}
 
 	@Test
+	void skyfallVortexFieldSchedulesPulsesAndPreviewMatches() {
+		CompiledSpell emberSkyfall = compile(SpellProgramBuilder.program()
+				.entryEmitter(Kind.SKYFALL).shape(ShapeKind.SPHERE).effect(WordRegistry.EMBER));
+		CompiledSpell vortexSkyfall = compile(SpellProgramBuilder.program()
+				.entryEmitter(Kind.SKYFALL).shape(ShapeKind.SPHERE).effect(WordRegistry.VORTEX));
+		ProgramPreview emberPreview = ProgramPreview.compute(emberSkyfall, new ServerConfig(),
+				dev.voicesorcery.balance.WandTier.APPRENTICE);
+		ProgramPreview vortexPreview = ProgramPreview.compute(vortexSkyfall, new ServerConfig(),
+				dev.voicesorcery.balance.WandTier.APPRENTICE);
+		// Builder default Skyfall count is 4: impacts schedule 3 tasks; a continuous
+		// Vortex field adds 5 scheduled pulses (plus one immediate tick-zero pulse).
+		assertEquals(3, emberPreview.scheduledTaskEstimate());
+		assertEquals(8, vortexPreview.scheduledTaskEstimate());
+	}
+
+	@Test
 	void delayChargeAndPersistResolveBoundedDurations() {
 		CompiledSpell charge = compile(SpellProgramBuilder.program()
 				.entryEmitter(Kind.BEAM).timing(Timing.charge(12)).timing(Timing.delay(8)).effect(WordRegistry.EMBER));

@@ -52,6 +52,7 @@ import dev.voicesorcery.spell.forms.FlickForm;
 import dev.voicesorcery.spell.forms.WardForm;
 import dev.voicesorcery.spell.geometry.BeamGeometry;
 import dev.voicesorcery.spell.geometry.ConeGeometry;
+import dev.voicesorcery.spell.geometry.SkyfallGeometry;
 import dev.voicesorcery.spell.modifiers.DetonateModifier;
 import dev.voicesorcery.spell.modifiers.PierceModifier;
 import dev.voicesorcery.spell.plan.EffectiveValueNote;
@@ -262,10 +263,13 @@ public final class CastInstanceService {
 			completeIfIdle(instance);
 			return;
 		}
+		ResolvedCastPlan legacyPlan = instance.resolvedPlan();
+		ResolvedOperation legacyOperation = legacyPlan == null ? null : legacyPlan.primaryOperation();
 		SpellContext spellContext = new SpellContext(
 				context.level(), context.caster(), canonical, context.balance(), context.config(),
 				context.origin(), context.direction(), context.power(), instance.pageId(), instance.castId(),
-				new CastHits(), instance.shoutRadiusMultiplier(), instance.shoutKnockbackMultiplier());
+				new CastHits(), instance.shoutRadiusMultiplier(), instance.shoutKnockbackMultiplier(),
+				legacyPlan, legacyOperation);
 		CompiledOp root = compiled.entryOp();
 		if (root instanceof CompiledOp.TimingOp timingRoot
 				&& containsTrigger(timingRoot, TriggerKind.ON_DAMAGE_TAKEN)) {
@@ -637,7 +641,7 @@ public final class CastInstanceService {
 					applyResolvedBurst(ctx, burstCenter, null, resolvedOp.burst().radius(), findFirstEffect(actions));
 				}
 				fireImpactTriggers(ctx, emitterOp, shapeChild, effectiveShape, center, null);
-				emitProgramBeamOrCone(ctx, emitter.kind(), effectiveShape, center, actions);
+				emitProgramBeamOrCone(ctx, emitter.kind(), effectiveShape, center, actions, plan, resolvedOp);
 			}
 			case ZONE, AURA, SIGIL -> {
 				CompiledOp.TimingOp persist = findPersistTiming(emitterOp);
@@ -649,7 +653,7 @@ public final class CastInstanceService {
 	}
 
 	private void emitProgramBeamOrCone(ProgramRuntimeContext ctx, EmitterKind kind, ShapeNode shape, Vec3 center,
-			List<CompiledOp> actions) {
+			List<CompiledOp> actions, @Nullable ResolvedCastPlan plan, @Nullable ResolvedOperation resolvedOp) {
 		ServerLevel level = ctx.level();
 		if (level == null || center == null || shape == null) {
 			return;
@@ -669,9 +673,13 @@ public final class CastInstanceService {
 			double maxLength = Math.max(0.1, shape.length() > 0.0 ? shape.length()
 					: shape.range() > 0.0 ? shape.range() : 12.0);
 			Vec3 endpoint = resolveProgramBeamEndpoint(level, ctx.caster(), center, direction, maxLength);
+			int weight = plan == null || plan.cost() == null ? 0 : plan.cost().weight();
+			double magnitude = resolvedOp != null ? resolvedOp.visualMagnitude()
+					: plan == null ? 0.0 : plan.visualMagnitude();
+			double extent = center.distanceTo(endpoint);
 			long visualId = FormVisualEvents.nextVisualId();
 			FormVisualEvents.sendBeam(level, center, endpoint, () -> FormVisualEvents.beam(
-					visualId, effectId, mutationId, center, endpoint, 0));
+					visualId, effectId, mutationId, center, endpoint, 0, weight, magnitude), extent);
 		} else if (kind == EmitterKind.CONE) {
 			double range = Math.max(0.1, shape.range() > 0.0 ? shape.range() : 4.0);
 			double halfAngle = Math.max(0.0, Math.min(90.0,
@@ -805,41 +813,60 @@ public final class CastInstanceService {
 	private void executeSkyfall(ProgramRuntimeContext ctx, CompiledOp.EmitterOp emitterOp,
 			@Nullable CompiledOp.ShapeOp shapeChild, ShapeNode shape, int targetCap, @Nullable Vec3 overrideAim) {
 		EmitterNode emitter = emitterOp.node();
-		int count = Math.max(1, Math.min(emitter.count(),
-				SpellLimits.from(ctx.config()).maxScheduledTasks() + 1));
 		Vec3 aim = overrideAim != null ? overrideAim : resolveAimPoint(ctx, emitter, shape);
 		if (aim == null) {
 			return;
 		}
 		List<CompiledOp> actions = collectActions(emitterOp, shapeChild, null);
+		List<CompiledOp> vortexActions = new ArrayList<>();
+		List<CompiledOp> impactActions = new ArrayList<>();
+		for (CompiledOp action : actions) {
+			if (isVortexEffectAction(action)) {
+				vortexActions.add(action);
+			} else {
+				impactActions.add(action);
+			}
+		}
+		boolean vortexField = !vortexActions.isEmpty();
+		int maxTasks = SpellLimits.from(ctx.config()).maxScheduledTasks();
+		int maxCount = vortexField ? Math.max(1, maxTasks / 2) : maxTasks + 1;
+		int count = Math.max(1, Math.min(emitter.count(), maxCount));
 		long now = ctx.level().getGameTime();
-		int spacingTicks = Math.max(1, (int) Math.round(Math.max(1.0, emitter.spacing())));
+		int spacingTicks = SkyfallGeometry.IMPACT_INTERVAL_TICKS;
+		double spacingBlocks = Math.max(0.0, emitter.spacing());
 		long visualId = FormVisualEvents.nextVisualId();
 		EffectNode visualEffectNode = findVisualEffect(null, actions);
 		Identifier visualEffect = visualEffectNode == null ? null : visualEffectNode.effect();
 		Identifier visualMutation = visualEffectNode == null ? null : visualEffectNode.mutation();
 		double visualRadius = Math.max(0.5, emitter.radius() > 0.0 ? emitter.radius()
 				: shape.radius() > 0.0 ? shape.radius() : 2.0);
-		int visualDuration = Math.max(10, (count - 1) * spacingTicks + 10);
+		int visualDuration = vortexField
+				? Math.max(10, SkyfallGeometry.vortexFieldDurationTicks(count) + 10)
+				: Math.max(10, (count - 1) * spacingTicks + 10);
 		ServerLevel visualLevel = ctx.level();
 		FormVisualEvents.sendNearby(visualLevel, aim, () -> FormVisualEvents.skyfallStart(
-				visualId, visualEffect, visualMutation, aim, visualRadius, visualDuration, 0, spacingTicks, count));
+				visualId, visualEffect, visualMutation, aim, visualRadius, spacingBlocks,
+				visualDuration, 0, spacingTicks, count));
+		Set<UUID> vortexCrushClaims = new HashSet<>();
+		Runnable vortexPulseVisual = vortexField
+				? () -> FormVisualEvents.sendNearby(visualLevel, aim, () -> FormVisualEvents.anchorPulse(
+						visualId, "skyfall", visualEffect, visualMutation, aim, visualRadius, spacingTicks))
+				: null;
 		for (int i = 0; i < count; i++) {
-			double angle = count <= 1 ? 0.0 : (Math.PI * 2.0 * i / count);
-			double radius = Math.max(0.0, emitter.radius());
-			Vec3 impact = aim.add(Math.cos(angle) * radius * 0.5, 0.0, Math.sin(angle) * radius * 0.5);
+			Vec3 impact = SkyfallGeometry.impactPoint(aim, i, count, spacingBlocks);
 			long due = now + (long) i * spacingTicks;
 			ResolvedCastPlan plan = ctx.instance().resolvedPlan();
 			ResolvedOperation resolvedOp = plan == null ? null : plan.operation(emitterOp.nodeId());
 			double burstRadius = resolvedOp != null && resolvedOp.burst().enabled()
 					? resolvedOp.burst().radius() : 0.0;
 			if (i == 0) {
-				executeSkyfallImpact(ctx, actions, shape, impact, targetCap, burstRadius);
+				executeSkyfallImpact(ctx, impactActions, actions, shape, impact, targetCap, burstRadius);
 				FormVisualEvents.sendNearby(visualLevel, impact, () -> FormVisualEvents.skyfallImpact(
 						visualId, visualEffect, visualMutation, impact, visualRadius, count));
 			} else {
 				Vec3 landingPoint = impact;
-				if (!scheduleSkyfallForContext(ctx, due, shape, impact, targetCap, actions, burstRadius, () ->
+				if (!scheduleSkyfallForContext(ctx, due, shape, impact, targetCap, impactActions, actions,
+						burstRadius, () ->
 						FormVisualEvents.sendNearby(visualLevel, landingPoint,
 								() -> FormVisualEvents.skyfallImpact(visualId, visualEffect, visualMutation,
 										landingPoint, visualRadius, count)))) {
@@ -847,16 +874,35 @@ public final class CastInstanceService {
 				}
 			}
 		}
+		if (vortexField && ctx.instance().active()) {
+			int pulseCount = SkyfallGeometry.vortexFieldPulseCount(count);
+			executeSkyfallVortexPulse(ctx, vortexActions, shape, aim, targetCap, vortexCrushClaims);
+			if (vortexPulseVisual != null) {
+				vortexPulseVisual.run();
+			}
+			for (int pulse = 1; pulse < pulseCount; pulse++) {
+				long due = now + (long) pulse * spacingTicks;
+				if (!scheduleSkyfallVortexPulseForContext(ctx, due, shape, aim, targetCap, vortexActions,
+						vortexCrushClaims, vortexPulseVisual)) {
+					break;
+				}
+			}
+		}
 	}
 
-	private void executeSkyfallImpact(ProgramRuntimeContext ctx, List<CompiledOp> actions, ShapeNode shape,
-			Vec3 impact, int targetCap, double burstRadius) {
-		ProgramRuntimeContext fresh = ctx.withHits(new CastHits()).withOriginDirection(impact, new Vec3(0.0, -1.0, 0.0));
-		for (CompiledOp action : actions) {
+	private static boolean isVortexEffectAction(CompiledOp op) {
+		return op instanceof CompiledOp.EffectOp effectOp && WordRegistry.VORTEX.equals(effectOp.node().effect());
+	}
+
+	private void executeSkyfallImpact(ProgramRuntimeContext ctx, List<CompiledOp> impactActions,
+			List<CompiledOp> allActions, ShapeNode shape, Vec3 impact, int targetCap, double burstRadius) {
+		ProgramRuntimeContext fresh = ctx.withHits(CastHits.volleyImpact())
+				.withOriginDirection(impact, new Vec3(0.0, -1.0, 0.0));
+		for (CompiledOp action : impactActions) {
 			executeOp(fresh, action, shape, impact, targetCap);
 		}
 		if (burstRadius > 0.0) {
-			applyResolvedBurst(fresh, impact, null, burstRadius, findFirstEffect(actions));
+			applyResolvedBurst(fresh, impact, null, burstRadius, findFirstEffect(allActions));
 		}
 		if (fresh.level().hasChunkAt(BlockPos.containing(impact))) {
 			SpellFeedback.send(fresh.level(), impact, "quake_pulse", WordRegistry.QUAKE);
@@ -864,7 +910,8 @@ public final class CastInstanceService {
 	}
 
 	private boolean scheduleSkyfallForContext(ProgramRuntimeContext ctx, long due, ShapeNode shape, Vec3 impact,
-			int targetCap, List<CompiledOp> actions, double burstRadius, @Nullable Runnable afterActions) {
+			int targetCap, List<CompiledOp> impactActions, List<CompiledOp> allActions, double burstRadius,
+			@Nullable Runnable afterActions) {
 		CastInstance instance = ctx.instance();
 		ProgramRuntimeContext base = ctx;
 		return schedule(instance, due, nowTick -> {
@@ -886,7 +933,50 @@ public final class CastInstanceService {
 					level, caster, current, config, config.toBalanceDefaults(),
 					base.origin(), base.direction(), base.power(), new CastHits(), base.depth(),
 					base.eventTarget(), base.anchor());
-			executeSkyfallImpact(fresh, actions, shape, impact, targetCap, burstRadius);
+			executeSkyfallImpact(fresh, impactActions, allActions, shape, impact, targetCap, burstRadius);
+			if (afterActions != null) {
+				afterActions.run();
+			}
+		});
+	}
+
+	private void executeSkyfallVortexPulse(ProgramRuntimeContext ctx, List<CompiledOp> vortexActions, ShapeNode shape,
+			Vec3 aim, int targetCap, Set<UUID> crushClaims) {
+		if (vortexActions.isEmpty()) {
+			return;
+		}
+		ProgramRuntimeContext fresh = ctx.withHits(CastHits.skyfallVortexPulse(crushClaims))
+				.withOriginDirection(aim, new Vec3(0.0, -1.0, 0.0));
+		for (CompiledOp action : vortexActions) {
+			executeOp(fresh, action, shape, aim, targetCap);
+		}
+	}
+
+	private boolean scheduleSkyfallVortexPulseForContext(ProgramRuntimeContext ctx, long due, ShapeNode shape,
+			Vec3 aim, int targetCap, List<CompiledOp> vortexActions, Set<UUID> crushClaims,
+			@Nullable Runnable afterActions) {
+		CastInstance instance = ctx.instance();
+		ProgramRuntimeContext base = ctx;
+		return schedule(instance, due, nowTick -> {
+			CastInstance current = instances.get(instance.castId());
+			if (current == null || !current.active()) {
+				return;
+			}
+			ServerPlayer caster = current.casterRef();
+			if (caster == null || caster.isRemoved() || !caster.isAlive() || caster.isSpectator()) {
+				cancelInstance(current.castId(), CastInstance.State.CANCELLED, false);
+				return;
+			}
+			if (!(caster.level() instanceof ServerLevel level) || !level.dimension().equals(current.dimension())) {
+				cancelInstance(current.castId(), CastInstance.State.CANCELLED, false);
+				return;
+			}
+			ServerConfig config = VoiceSorcery.serverConfig();
+			ProgramRuntimeContext fresh = new ProgramRuntimeContext(
+					level, caster, current, config, config.toBalanceDefaults(),
+					base.origin(), base.direction(), base.power(), new CastHits(), base.depth(),
+					base.eventTarget(), base.anchor());
+			executeSkyfallVortexPulse(fresh, vortexActions, shape, aim, targetCap, crushClaims);
 			if (afterActions != null) {
 				afterActions.run();
 			}

@@ -50,7 +50,9 @@ Rules for running sessions:
   `sosadly/blockbench-mcp` bridge plugin connected to the agent session on
   port 8787 (or the configured MCP port). If Blockbench MCP tools are not
   visible in the session, stop and tell the user instead of hand-writing
-  `.geo.json`.
+  `.geo.json` (exception: when the user explicitly supplies an exact
+  `.geo.json`/`.animation.json` blueprint, write those files directly and
+  still use Blockbench MCP for texturing, UV inspection, and screenshots).
 - **Visual QA (user-run)**: the user runs the dev client and reviews
   `tools/out/vfx_mask_preview.png`, Blockbench screenshots, and in-game shots.
   Agents run scripts/validators and `./gradlew test` / `./gradlew build`.
@@ -190,15 +192,17 @@ Common prompt preamble for each session:
 >
 > Using the Blockbench MCP tools, create the GeckoLib animated model for the
 > `<form>` Form of the VoiceSorcery `voicesorcery` mod. Strict rules:
-> - canonical frame from the spec (centered on origin, ~2.0 blocks across,
->   `+Y` up/motion axis, ward facing `+Z`)
+> - canonical frame from the spec (centered on origin, ~2.0 blocks across;
+>   `+Y` up for `sigil`/`ward`/`aura`, `-Y` downward travel nose at `y = 0`
+>   for `skyfall_meteor`, `ward_plate` facing `+Z`)
 > - paint ALL textures strictly neutral white/grayscale (`R == G == B`,
 >   128x128 power-of-two PNG, bright white runes/core highlights, subtle
 >   mid-gray bevels, dark edges; no baked hue)
 > - exact required top-level bones from the spec
 > - exact animations `spawn`, `idle`, `trigger` with durations and loop modes
 >   from the spec (`idle` loops; `spawn`/`trigger` play once and hold last)
-> - take front, top, and isometric screenshots, save them under
+> - take front (`+Z` face for `ward_plate`), top, and isometric screenshots
+>   on a dark background (`#141418`), save them under
 >   `tools/out/models/<model>-front.png`, `-top.png`, `-iso.png`, inspect for
 >   clipping, bad pivots, ugly UV stretching and fix before exporting
 > - export exactly to the paths in the spec table
@@ -229,11 +233,11 @@ skyfall_meteor` and `--all`. Commit: `Add skyfall_meteor GeckoLib model`.
 
 ### Session 5 — `ward_plate` (ward)
 
-Model brief: hexagonal faceted floating barrier shield (`plate`, `core`),
-vertical hex plate with beveled facets and thin raised rim, facing `+Z`;
-animations `spawn` 0.30s, `idle` 2.0s loop (slow hover/shimmer), `trigger`
-0.35s (block flash/rim flare). Validate `--model ward_plate` and `--all`.
-Commit: `Add ward_plate GeckoLib model`.
+Model brief: faceted octagonal/articulated floating barrier shield (`plate`,
+`core`, with stepped arches, wrap-around wings, and front boss crystal)
+facing `+Z`; animations `spawn` 0.30s, `idle` 2.0s loop (hover/shimmer/core
+spin), `trigger` 0.35s (impact recoil/rim flare). Validate `--model
+ward_plate` and `--all`. Commit: `Add ward_plate GeckoLib model`.
 
 ### Session 6 — `aura_shards` (aura)
 
@@ -264,16 +268,21 @@ approves silhouette/UV/pivots before the next model is considered final.
 > 1. Add GeckoLib 5.4.7 for Fabric 1.21.11 via Modrinth Maven (scoped
 >    `exclusiveContent`, filter `maven.modrinth`) in `build.gradle`, pin in
 >    `gradle.properties`, add `"geckolib": ">=5.4.7"` to
->    `src/main/resources/fabric.mod.json`.
+>    `src/main/resources/fabric.mod.json`. *(From this session onward, the dev
+>    client and any test players need GeckoLib 5.4.7 installed even though
+>    GeckoLib form rendering lands in Session 10.)*
 > 2. `EffectVfxRegistry`: resource-reload listener loading the 7
 >    `spell_vfx/effects/*.json` profiles, defensive validation, built-in
 >    `arcane` fallback, mutation accents and impact sound hooks.
-> 3. `SpellRenderPipelines` + `shaders/core/spell_energy.{vsh,fsh,json}`:
+> 3. `SpellRenderPipelines` + `shaders/core/spell_energy.{vsh,fsh}` (add a
+>    descriptor JSON only if required by the inspected 1.21.11 `RenderPipeline`
+>    API):
 >    dual-scrolling grayscale mask sampling (primary + secondary), 3-stop
 >    color ramp mapping, Fresnel rim glow, alpha dissolve, vertex jitter,
->    emissive/dynamic-light response, plus a standard additive translucent
->    fallback path when Iris shaders are active (optional Iris detection only,
->    no hard dependency). Register the pipeline in client init.
+>    emissive response driven by `lighting.dynamic_light_level` (with a packed
+>    block-light floor), plus a standard additive translucent fallback path
+>    when Iris shaders are active (optional Iris detection only, no hard
+>    dependency). Register the pipeline in client init via `RenderPipelines`.
 > 4. Extend `FormVisualS2C` / `FormVisualEvents` with bounded `weight` and
 >    `visualMagnitude` fields, sourced from `ResolvedCastPlan`/`ResolvedOperation`
 >    at emission (fallback to legacy derivation when zero). Update payload
@@ -406,14 +415,17 @@ approves silhouette/UV/pivots before the next model is considered final.
 >
 > Implement the four GeckoLib hybrid forms using the Phase 3 assets:
 > - Register/load `sigil_rings`, `skyfall_meteor`, `ward_plate`, `aura_shards`
->   from `geo/spells/`, `animations/spells/`,
->   `textures/spells/models/` via GeckoLib renderers/GeoRenderState.
+>   from `geo/spells/`, `animations/spells/`, `textures/spells/models/` via
+>   GeckoLib's `GeoObjectRenderer` / `GeoRenderState` (do NOT spawn dummy
+>   `EntityType` entities just to render VFX).
 > - Custom `GeoRenderLayer` tinting from `EffectVfxRegistry` (core/mid/edge
 >   ramp, mutation accents where defined); neutral grayscale textures only;
 >   honor `VfxDetail` and distance/extent culling.
 > - Map animations: `spawn` on start, `idle` loop while active, `trigger` on
->   pulse/impact; scale uniformly by `resolvedExtent / 1.0 * weightScale` and
->   orient from the resolved trajectory/point (spec canonical frame).
+>   pulse/impact; apply the sublinear/capped per-form scaling rules from
+>   `docs/vfx_spec.md` (separating procedural footprint/orbit/volley radius
+>   from solid mesh scale) and align `-Y` to velocity for `skyfall_meteor`
+>   and `+Z` outward for `ward_plate`.
 > - Extend emission for `Sigil`/`Skyfall`/`Ward`/`Aura` from resolved plans;
 >   Aura and Ward currently lack proper resolved visual emission — add it.
 >   Migrate remaining `SpellFeedback` visual cues (`ward`, `ward_block`,

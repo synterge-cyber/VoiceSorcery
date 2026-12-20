@@ -123,8 +123,12 @@ public final class BeamForm {
 		}
 		// Cosmetic-only ribbon event at the actual origin and resolved endpoint.
 		long visualId = FormVisualEvents.nextVisualId();
+		int visualWeight = context.resolvedWeight();
+		double visualMagnitude = context.resolvedVisualMagnitude();
+		double visualExtent = origin.distanceTo(impactPoint);
 		FormVisualEvents.sendBeam(level, origin, impactPoint, () -> FormVisualEvents.beam(
-				visualId, context.effectId(), context.blueprint().mutation(), origin, impactPoint, hits.size()));
+				visualId, context.effectId(), context.blueprint().mutation(), origin, impactPoint, hits.size(),
+				visualWeight, visualMagnitude), visualExtent);
 		for (BeamGeometry.Hit hit : hits) {
 			context.hits().reserve(hit.id());
 		}

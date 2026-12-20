@@ -12,6 +12,7 @@ import dev.voicesorcery.balance.BalanceDefaults;
 import dev.voicesorcery.balance.CostModel;
 import dev.voicesorcery.balance.WandTier;
 import dev.voicesorcery.blueprint.Blueprint;
+import dev.voicesorcery.command.vfx.VfxDebugCommand;
 import dev.voicesorcery.blueprint.BlueprintCodec;
 import dev.voicesorcery.blueprint.BlueprintValidator;
 import dev.voicesorcery.config.ServerConfig;
@@ -64,6 +65,7 @@ public final class DebugCommands {
 						), true);
 						return 1;
 					}))
+					.then(VfxDebugCommand.command())
 					.then(Commands.literal("debug")
 							.requires(source -> source.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER)
 									&& VoiceSorcery.serverConfig().debugCommandsEnabled)

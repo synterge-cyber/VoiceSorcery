@@ -19,7 +19,9 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
  * <p>Vector convention: for {@code beam}, {@code dx/dy/dz} is the endpoint
  * offset from {@code x/y/z} (radius stays 0); for {@code cone}, {@code dx/dy/dz}
  * is the normalized aim direction and {@code radius} is the cone range.
- * {@code halfAngle} is expressed in degrees in {@code [0, 90]}.
+ * {@code halfAngle} is expressed in degrees in {@code [0, 90]}; for
+ * {@code skyfall}, {@code spacing} is the spatial spacing between impacts in
+ * blocks and {@code intervalTicks} is their temporal cadence.
  */
 public record FormVisualS2C(
 		long visualId,
@@ -35,10 +37,13 @@ public record FormVisualS2C(
 		double dz,
 		double radius,
 		double halfAngle,
+		double spacing,
 		int durationTicks,
 		int delayTicks,
 		int intervalTicks,
-		int count
+		int count,
+		int weight,
+		double visualMagnitude
 ) implements CustomPacketPayload {
 	public static final Type<FormVisualS2C> TYPE = new Type<>(VoiceSorcery.id("form_visual"));
 	public static final StreamCodec<RegistryFriendlyByteBuf, FormVisualS2C> STREAM_CODEC =
@@ -51,10 +56,13 @@ public record FormVisualS2C(
 	public static final double MAX_VECTOR = 512.0;
 	public static final double MAX_RADIUS = 64.0;
 	public static final double MAX_HALF_ANGLE_DEGREES = 90.0;
+	public static final double MAX_SPACING = 64.0;
 	public static final int MAX_DURATION_TICKS = 6000;
 	public static final int MAX_DELAY_TICKS = 1200;
 	public static final int MAX_INTERVAL_TICKS = 1200;
 	public static final int MAX_COUNT = 64;
+	public static final int MAX_WEIGHT = 64;
+	public static final double MAX_VISUAL_MAGNITUDE = 128.0;
 
 	public enum Action {
 		START,
@@ -91,10 +99,38 @@ public record FormVisualS2C(
 		dz = clampFinite(dz, -MAX_VECTOR, MAX_VECTOR);
 		radius = clampFinite(radius, 0.0, MAX_RADIUS);
 		halfAngle = clampFinite(halfAngle, 0.0, MAX_HALF_ANGLE_DEGREES);
+		spacing = clampFinite(spacing, 0.0, MAX_SPACING);
 		durationTicks = clampInt(durationTicks, 0, MAX_DURATION_TICKS);
 		delayTicks = clampInt(delayTicks, 0, MAX_DELAY_TICKS);
 		intervalTicks = clampInt(intervalTicks, 0, MAX_INTERVAL_TICKS);
 		count = clampInt(count, 0, MAX_COUNT);
+		weight = clampInt(weight, 0, MAX_WEIGHT);
+		visualMagnitude = clampFinite(visualMagnitude, 0.0, MAX_VISUAL_MAGNITUDE);
+	}
+
+	/** Backward-compatible constructor for form builders without weight/magnitude data. */
+	public FormVisualS2C(
+			long visualId,
+			Action action,
+			String form,
+			String effect,
+			String mutation,
+			double x,
+			double y,
+			double z,
+			double dx,
+			double dy,
+			double dz,
+			double radius,
+			double halfAngle,
+			double spacing,
+			int durationTicks,
+			int delayTicks,
+			int intervalTicks,
+			int count
+	) {
+		this(visualId, action, form, effect, mutation, x, y, z, dx, dy, dz, radius, halfAngle, spacing,
+				durationTicks, delayTicks, intervalTicks, count, 0, 0.0);
 	}
 
 	/** Resolved visual extent used by clients for scale/falloff; cosmetic only. */
@@ -104,8 +140,22 @@ public record FormVisualS2C(
 
 	/** Bounded visual magnitude derived from the event's resolved extent and count. */
 	public double magnitude() {
+		if (visualMagnitude > 0.0) {
+			return Math.max(1.0, visualMagnitude);
+		}
 		double countScale = 1.0 + Math.min(16, Math.max(0, count)) * 0.02;
 		return Math.max(1.0, 1.0 + radius * 0.35 * countScale);
+	}
+
+	public float weightScale() {
+		float raw = 0.75f + 0.12f * Math.max(0, weight);
+		return Math.max(0.75f, Math.min(2.25f, raw));
+	}
+
+	/** Effective spatial reach for broadcast/culling (handles vector forms like beam/chain). */
+	public double visualReach() {
+		double vecLen = Math.sqrt(dx * dx + dy * dy + dz * dz);
+		return Math.max(radius, ("beam".equals(form) || "chain".equals(form)) ? vecLen : 0.0);
 	}
 
 	private static String boundString(String raw, int maxChars) {
@@ -144,10 +194,13 @@ public record FormVisualS2C(
 		buffer.writeDouble(dz);
 		buffer.writeDouble(radius);
 		buffer.writeDouble(halfAngle);
+		buffer.writeDouble(spacing);
 		buffer.writeVarInt(durationTicks);
 		buffer.writeVarInt(delayTicks);
 		buffer.writeVarInt(intervalTicks);
 		buffer.writeVarInt(count);
+		buffer.writeVarInt(weight);
+		buffer.writeDouble(visualMagnitude);
 	}
 
 	private static FormVisualS2C read(RegistryFriendlyByteBuf buffer) {
@@ -165,10 +218,13 @@ public record FormVisualS2C(
 				buffer.readDouble(),
 				buffer.readDouble(),
 				buffer.readDouble(),
+				buffer.readDouble(),
 				buffer.readVarInt(),
 				buffer.readVarInt(),
 				buffer.readVarInt(),
-				buffer.readVarInt()
+				buffer.readVarInt(),
+				buffer.readVarInt(),
+				buffer.readDouble()
 		);
 	}
 

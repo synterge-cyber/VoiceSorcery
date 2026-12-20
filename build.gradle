@@ -26,6 +26,7 @@ sourceSets {
 
 loom {
 	splitEnvironmentSourceSets()
+	accessWidenerPath = file("src/main/resources/voicesorcery.accesswidener")
 
 	mods {
 		"voicesorcery" {
@@ -63,6 +64,7 @@ dependencies {
 
 	// Fabric API. This is technically optional, but you probably want it anyway.
 	modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+	modImplementation "maven.modrinth:geckolib:${project.geckolib_version}"
 
 	// Dev/test server profiler only (see the sparkDev source set above).
 	modSparkDevRuntimeOnly "maven.modrinth:spark:${project.spark_version}"

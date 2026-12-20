@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.HashSet;
+import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -38,5 +40,32 @@ final class CastHitsTest {
 		assertFalse(hits.markApplied(excess), "excess tracking fails closed");
 		assertFalse(hits.isReservedOrApplied(excess));
 		assertTrue(hits.isReservedOrApplied(overflow));
+	}
+
+	@Test
+	void volleyImpactGuardBypassesDamageCooldownWhileNormalGuardDoesNot() {
+		assertFalse(new CastHits().bypassesDamageCooldown());
+		assertTrue(CastHits.volleyImpact().bypassesDamageCooldown());
+		CastHits first = CastHits.volleyImpact();
+		CastHits second = CastHits.volleyImpact();
+		UUID target = new UUID(0L, 7L);
+		assertTrue(first.markApplied(target));
+		assertFalse(first.isReservedOrApplied(new UUID(0L, 8L)));
+		assertTrue(second.markApplied(target), "each volley impact gets a fresh hit guard");
+		assertTrue(second.bypassesDamageCooldown());
+	}
+
+	@Test
+	void skyfallVortexPulsesShareOneCrushClaimPerTarget() {
+		Set<UUID> claims = new HashSet<>();
+		CastHits firstPulse = CastHits.skyfallVortexPulse(claims);
+		CastHits secondPulse = CastHits.skyfallVortexPulse(claims);
+		UUID target = new UUID(0L, 11L);
+		assertTrue(firstPulse.bypassesDamageCooldown());
+		assertTrue(firstPulse.tryClaimCrush(target));
+		assertFalse(secondPulse.tryClaimCrush(target), "Crush triggers at most once per volley target");
+		assertTrue(secondPulse.tryClaimCrush(new UUID(0L, 12L)), "other targets keep their own claim");
+		assertTrue(new CastHits().tryClaimCrush(target), "normal casts retain existing Crush behavior");
+		assertFalse(firstPulse.tryClaimCrush(null));
 	}
 }

@@ -7,6 +7,8 @@ import dev.voicesorcery.balance.BalanceDefaults;
 import dev.voicesorcery.balance.SpellPower;
 import dev.voicesorcery.blueprint.Blueprint;
 import dev.voicesorcery.config.ServerConfig;
+import dev.voicesorcery.spell.plan.ResolvedCastPlan;
+import dev.voicesorcery.spell.plan.ResolvedOperation;
 import dev.voicesorcery.word.WordRegistry;
 
 import net.minecraft.resources.Identifier;
@@ -20,6 +22,10 @@ import org.jetbrains.annotations.Nullable;
  * is resolved once at cast start and carried unchanged (Split children carry
  * their already-scaled copy). {@code hits} is the optional per-cast hit guard;
  * existing constructors create a fresh one so old callers keep working.
+ *
+ * <p>Optional resolved plan/operation snapshots carry cosmetic envelope data
+ * ({@code weight}, {@code visualMagnitude}) to visual emission sites; they are
+ * read-only and never feed gameplay.
  */
 public record SpellContext(
 		ServerLevel level,
@@ -34,7 +40,9 @@ public record SpellContext(
 		@Nullable UUID castId,
 		CastHits hits,
 		double shoutRadiusMultiplier,
-		double shoutKnockbackMultiplier
+		double shoutKnockbackMultiplier,
+		@Nullable ResolvedCastPlan resolvedPlan,
+		@Nullable ResolvedOperation resolvedOperation
 ) {
 	public SpellContext {
 		Objects.requireNonNull(level, "level");
@@ -52,6 +60,26 @@ public record SpellContext(
 				? shoutRadiusMultiplier : 1.0;
 		shoutKnockbackMultiplier = Double.isFinite(shoutKnockbackMultiplier) && shoutKnockbackMultiplier > 0.0
 				? shoutKnockbackMultiplier : 1.0;
+	}
+
+	/** Compatibility constructor preserving the pre-resolved-envelope signature. */
+	public SpellContext(
+			ServerLevel level,
+			ServerPlayer caster,
+			Blueprint blueprint,
+			BalanceDefaults balance,
+			ServerConfig config,
+			Vec3 origin,
+			Vec3 direction,
+			SpellPower power,
+			@Nullable UUID pageId,
+			@Nullable UUID castId,
+			CastHits hits,
+			double shoutRadiusMultiplier,
+			double shoutKnockbackMultiplier
+	) {
+		this(level, caster, blueprint, balance, config, origin, direction, power, pageId, castId, hits,
+				shoutRadiusMultiplier, shoutKnockbackMultiplier, null, null);
 	}
 
 	/** Compatibility constructor without Shout multipliers. */
@@ -105,6 +133,26 @@ public record SpellContext(
 		return blueprint.effect();
 	}
 
+	/** Resolved total spell weight, or 0 when no resolved plan is attached. */
+	public int resolvedWeight() {
+		ResolvedCastPlan plan = resolvedPlan;
+		if (plan != null && plan.cost() != null) {
+			return Math.max(0, plan.cost().weight());
+		}
+		return 0;
+	}
+
+	/** Resolved operation/plan visual magnitude, or 0.0 for legacy fallback derivation. */
+	public double resolvedVisualMagnitude() {
+		if (resolvedOperation != null) {
+			return resolvedOperation.visualMagnitude();
+		}
+		if (resolvedPlan != null) {
+			return resolvedPlan.visualMagnitude();
+		}
+		return 0.0;
+	}
+
 	public boolean isCantrip() {
 		return blueprint.isCantrip();
 	}
@@ -119,16 +167,25 @@ public record SpellContext(
 
 	public SpellContext withOriginAndDirection(Vec3 newOrigin, Vec3 newDirection) {
 		return new SpellContext(level, caster, blueprint, balance, config, newOrigin, newDirection, power,
-				pageId, castId, hits, shoutRadiusMultiplier, shoutKnockbackMultiplier);
+				pageId, castId, hits, shoutRadiusMultiplier, shoutKnockbackMultiplier,
+				resolvedPlan, resolvedOperation);
 	}
 
 	public SpellContext withPower(SpellPower newPower) {
 		return new SpellContext(level, caster, blueprint, balance, config, origin, direction, newPower,
-				pageId, castId, hits, shoutRadiusMultiplier, shoutKnockbackMultiplier);
+				pageId, castId, hits, shoutRadiusMultiplier, shoutKnockbackMultiplier,
+				resolvedPlan, resolvedOperation);
 	}
 
 	public SpellContext withShoutMultipliers(double radiusMultiplier, double knockbackMultiplier) {
 		return new SpellContext(level, caster, blueprint, balance, config, origin, direction, power,
-				pageId, castId, hits, radiusMultiplier, knockbackMultiplier);
+				pageId, castId, hits, radiusMultiplier, knockbackMultiplier,
+				resolvedPlan, resolvedOperation);
+	}
+
+	public SpellContext withResolved(@Nullable ResolvedCastPlan plan, @Nullable ResolvedOperation operation) {
+		return new SpellContext(level, caster, blueprint, balance, config, origin, direction, power,
+				pageId, castId, hits, shoutRadiusMultiplier, shoutKnockbackMultiplier,
+				plan, operation);
 	}
 }

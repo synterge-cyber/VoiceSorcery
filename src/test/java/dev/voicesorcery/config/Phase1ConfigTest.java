@@ -28,7 +28,7 @@ class Phase1ConfigTest {
 		assertEquals(20, config.spells.sigilArmDelayTicks);
 		assertEquals(16.0, config.spells.sigilPlacementRange, EPS);
 		assertEquals(2.5, config.spells.sigilBaseRadius, EPS);
-		assertEquals(1, config.spells.skyfallBaseCount);
+		assertEquals(3, config.spells.skyfallBaseCount);
 		assertEquals(1, config.spells.skyfallSizeCountBonus);
 		assertEquals(2.0, config.spells.skyfallSpacing, EPS);
 		assertEquals(10.0, config.spells.skyfallHeight, EPS);

@@ -1,6 +1,7 @@
 package dev.voicesorcery.program.compile;
 
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -16,6 +17,8 @@ import dev.voicesorcery.program.model.TimingNode;
 import dev.voicesorcery.program.model.TriggerNode;
 import dev.voicesorcery.progression.ProficiencyProfile;
 import dev.voicesorcery.progression.ProficiencyService;
+import dev.voicesorcery.spell.geometry.SkyfallGeometry;
+import dev.voicesorcery.word.WordRegistry;
 import org.jetbrains.annotations.Nullable;
 
 /** Debug/preview record for compiled programs with budget usage and toll. */
@@ -80,6 +83,8 @@ public record ProgramPreview(
 		int maxRepeat = 0;
 		int duration = 0;
 		int scheduled = 0;
+		Map<String, Boolean> skyfallVortexFields = new HashMap<>();
+		collectSkyfallVortexFields(compiled.entryOp(), skyfallVortexFields);
 		if (program != null) {
 			for (ProgramNode node : program.nodes()) {
 				if (node instanceof EmitterNode emitter
@@ -88,7 +93,8 @@ public record ProgramPreview(
 					anchorEmitters++;
 				}
 				if (node instanceof EmitterNode emitter && emitter.kind() == EmitterKind.SKYFALL) {
-					scheduled += Math.max(0, emitter.count() - 1);
+					scheduled += SkyfallGeometry.scheduledTaskCount(emitter.count(),
+							skyfallVortexFields.getOrDefault(emitter.id(), false));
 				}
 				if (node instanceof TriggerNode) {
 					triggers++;
@@ -150,6 +156,30 @@ public record ProgramPreview(
 				metrics.maxTargets(), metrics.areaBlocks(), metrics.expectedTotalDamage(), toll,
 				duration, plan.chargeTicks(), maxRepeat, persistent, triggers,
 				compiled.nodeCount(), compiled.opCount(), scheduled, mergedBudget, within, proficiencyBudget);
+	}
+
+	private static void collectSkyfallVortexFields(CompiledOp op, Map<String, Boolean> out) {
+		if (op == null) {
+			return;
+		}
+		if (op instanceof CompiledOp.EmitterOp emitter && emitter.node().kind() == EmitterKind.SKYFALL) {
+			out.put(emitter.nodeId(), containsVortexEffect(emitter));
+		}
+		for (CompiledOp.Child child : op.children()) {
+			collectSkyfallVortexFields(child.op(), out);
+		}
+	}
+
+	private static boolean containsVortexEffect(CompiledOp op) {
+		if (op instanceof CompiledOp.EffectOp effect && WordRegistry.VORTEX.equals(effect.node().effect())) {
+			return true;
+		}
+		for (CompiledOp.Child child : op.children()) {
+			if (containsVortexEffect(child.op())) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private static int maxTimelineDuration(CompiledOp op) {

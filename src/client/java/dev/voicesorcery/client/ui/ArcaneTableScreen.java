@@ -136,7 +136,14 @@ public final class ArcaneTableScreen extends Screen {
 			int filterCursor = restoreFilterFocus ? activeBefore.filterSearchCursor() : 0;
 			boolean blocked = sync != null && sync.blocked();
 			hasNotice = sync != null && !blocked && !sync.firstAttunementComplete();
-			shell = TableLayout.shell(this.width, this.height, hasNotice, blocked);
+			int purposeLines = 2;
+			if (sync != null && !blocked) {
+				Component purposeText = activeTabObject().purpose();
+				int purposeWidth = Math.max(1, this.width - 2 * TableStyle.PAD);
+				purposeLines = Math.max(1, Math.min(2,
+						UiKit.wrappedLineCount(this.font, purposeText, purposeWidth)));
+			}
+			shell = TableLayout.shell(this.width, this.height, hasNotice, blocked, purposeLines);
 			contentRect = shell.content();
 			clearWidgets();
 			tabManager = null;
@@ -582,8 +589,8 @@ public final class ArcaneTableScreen extends Screen {
 		if (lines <= 0) {
 			return;
 		}
-		int height = Math.min(purpose.height() - 2, lines * TableStyle.LINE_HEIGHT);
-		UiKit.drawWrappedBounded(graphics, this.font, text, x, purpose.y() + 2, width,
+		int height = Math.min(purpose.height() - 1, lines * TableStyle.LINE_HEIGHT);
+		UiKit.drawWrappedBounded(graphics, this.font, text, x, purpose.y() + 1, width,
 				Math.max(TableStyle.LINE_HEIGHT, height), UiKit.COLOR_MUTED);
 	}
 

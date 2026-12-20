@@ -26,12 +26,13 @@ import re
 import sys
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 ROOT = Path(__file__).resolve().parent.parent
 ASSETS = ROOT / "src/main/resources/assets/voicesorcery"
 EFFECT_DIR = ASSETS / "spell_vfx/effects"
 MASK_DIR_REL = "textures/spells/masks"
+ALPHA_MASK_DIR_REL = "textures/spells/masks/alpha"
 MASK_SIZE = (128, 128)
 
 # Locked gameplay default weights from the spec.
@@ -307,6 +308,47 @@ def validate_effect(path: Path, sound_keys: set[str] | None) -> tuple[str, list[
     return effect_id, errors
 
 
+def validate_alpha_mask_copies() -> list[str]:
+    """Checks RGBA white-RGB / mask-alpha copies used by Iris fallbacks."""
+    errors: list[str] = []
+    mask_dir = ASSETS / MASK_DIR_REL
+    alpha_dir = ASSETS / ALPHA_MASK_DIR_REL
+    if not mask_dir.is_dir():
+        return [f"mask directory not found: {mask_dir}"]
+    if not alpha_dir.is_dir():
+        return [f"alpha mask directory not found: {alpha_dir}"]
+    expected = {p.name for p in mask_dir.glob("*.png")}
+    actual = {p.name for p in alpha_dir.glob("*.png")}
+    missing = sorted(expected - actual)
+    extra = sorted(actual - expected)
+    if missing:
+        errors.append(f"missing alpha mask copies: {', '.join(missing)}")
+    if extra:
+        errors.append(f"unexpected alpha mask copies: {', '.join(extra)}")
+    for name in sorted(expected & actual):
+        src_path = mask_dir / name
+        dst_path = alpha_dir / name
+        try:
+            with Image.open(src_path) as src, Image.open(dst_path) as dst:
+                if dst.format != "PNG" or dst.mode != "RGBA" or dst.size != MASK_SIZE:
+                    errors.append(
+                        f"{ALPHA_MASK_DIR_REL}/{name} must be a {MASK_SIZE[0]}x{MASK_SIZE[1]} "
+                        f"RGBA PNG (format={dst.format}, mode={dst.mode}, size={dst.size})"
+                    )
+                    continue
+                rgb = dst.convert("RGB")
+                if rgb.getextrema() != ((255, 255), (255, 255), (255, 255)):
+                    errors.append(f"{ALPHA_MASK_DIR_REL}/{name} RGB channels must be white")
+                alpha = dst.getchannel("A")
+                if ImageChops.difference(src.convert("L"), alpha).getbbox() is not None:
+                    errors.append(
+                        f"{ALPHA_MASK_DIR_REL}/{name} alpha channel must match source luminance"
+                    )
+        except OSError as exc:
+            errors.append(f"could not validate alpha mask copy {name}: {exc}")
+    return errors
+
+
 def main() -> int:
     if not EFFECT_DIR.is_dir():
         print(f"FAIL: effect directory not found: {EFFECT_DIR}")
@@ -323,6 +365,7 @@ def main() -> int:
         failures.append(f"missing effect JSON file(s): {', '.join(missing)}")
     if unexpected:
         failures.append(f"unexpected effect JSON file(s): {', '.join(unexpected)}")
+    failures.extend(validate_alpha_mask_copies())
 
     sound_keys = load_sound_keys()
     passed: list[str] = []
@@ -348,7 +391,8 @@ def main() -> int:
 
     print(
         f"PASS: {len(passed)} effect profiles validated "
-        f"({', '.join(sorted(passed))}); masks exist as 128x128 L PNGs."
+        f"({', '.join(sorted(passed))}); masks exist as 128x128 L PNGs "
+        "with matching RGBA alpha copies."
     )
     return 0
 

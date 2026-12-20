@@ -363,7 +363,7 @@ public final class ServerConfig {
 		public int sigilArmDelayTicks = 20;
 		public double sigilPlacementRange = 16.0;
 		public double sigilBaseRadius = 2.5;
-		public int skyfallBaseCount = 1;
+		public int skyfallBaseCount = 3;
 		public int skyfallSizeCountBonus = 1;
 		public double skyfallSpacing = 2.0;
 		public double skyfallHeight = 10.0;

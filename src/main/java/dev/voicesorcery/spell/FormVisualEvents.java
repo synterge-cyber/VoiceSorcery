@@ -22,7 +22,6 @@ import org.jetbrains.annotations.Nullable;
  */
 public final class FormVisualEvents {
 	public static final double MAX_BROADCAST_DISTANCE = 64.0;
-	private static final double RANGE_SQR = MAX_BROADCAST_DISTANCE * MAX_BROADCAST_DISTANCE;
 	public static final int SHORT_VISUAL_TICKS = 6;
 
 	private static final AtomicLong SENT_PACKETS = new AtomicLong();
@@ -56,21 +55,57 @@ public final class FormVisualEvents {
 		BUILT_EVENTS.set(0L);
 	}
 
+	public static double broadcastDistance(double extent) {
+		return Math.max(MAX_BROADCAST_DISTANCE, Math.max(0.0, extent) + 16.0);
+	}
+
 	public static boolean withinBroadcastRange(Vec3 origin, Vec3 target) {
-		return origin != null && target != null && origin.distanceToSqr(target) <= RANGE_SQR;
+		return withinBroadcastRange(origin, target, 0.0);
+	}
+
+	public static boolean withinBroadcastRange(Vec3 origin, Vec3 target, double extent) {
+		if (origin == null || target == null) {
+			return false;
+		}
+		double distance = broadcastDistance(extent);
+		return origin.distanceToSqr(target) <= distance * distance;
 	}
 
 	// ---------- Pure payload builders (unit-testable bounds) ----------
 
 	public static FormVisualS2C beam(long visualId, @Nullable Identifier effect, @Nullable Identifier mutation,
 			Vec3 origin, Vec3 endpoint, int count) {
+		return beam(visualId, effect, mutation, origin, endpoint, count, 0, 0.0);
+	}
+
+	public static FormVisualS2C beam(long visualId, @Nullable Identifier effect, @Nullable Identifier mutation,
+			Vec3 origin, Vec3 endpoint, int count, int weight, double visualMagnitude) {
 		Vec3 safeOrigin = origin == null ? Vec3.ZERO : origin;
 		Vec3 offset = endpoint == null ? Vec3.ZERO : endpoint.subtract(safeOrigin);
 		return built(new FormVisualS2C(
 				visualId, FormVisualS2C.Action.START, "beam", path(effect), path(mutation),
 				safeOrigin.x, safeOrigin.y, safeOrigin.z,
 				offset.x, offset.y, offset.z,
-				0.0, 0.0, SHORT_VISUAL_TICKS, 0, 0, count
+				0.0, 0.0, 0.0, SHORT_VISUAL_TICKS, 0, 0, count,
+				weight, visualMagnitude
+		));
+	}
+
+	public static FormVisualS2C chain(long visualId, @Nullable Identifier effect, @Nullable Identifier mutation,
+			Vec3 from, Vec3 to, int count) {
+		return chain(visualId, effect, mutation, from, to, count, 0, 0.0);
+	}
+
+	public static FormVisualS2C chain(long visualId, @Nullable Identifier effect, @Nullable Identifier mutation,
+			Vec3 from, Vec3 to, int count, int weight, double visualMagnitude) {
+		Vec3 safeFrom = from == null ? Vec3.ZERO : from;
+		Vec3 offset = to == null ? Vec3.ZERO : to.subtract(safeFrom);
+		return built(new FormVisualS2C(
+				visualId, FormVisualS2C.Action.START, "chain", path(effect), path(mutation),
+				safeFrom.x, safeFrom.y, safeFrom.z,
+				offset.x, offset.y, offset.z,
+				0.0, 0.0, 0.0, SHORT_VISUAL_TICKS, 0, 0, count,
+				weight, visualMagnitude
 		));
 	}
 
@@ -83,7 +118,7 @@ public final class FormVisualEvents {
 				visualId, FormVisualS2C.Action.START, "cone", path(effect), path(mutation),
 				safeOrigin.x, safeOrigin.y, safeOrigin.z,
 				dir.x, dir.y, dir.z,
-				range, halfAngleDegrees, SHORT_VISUAL_TICKS, 0, 0, count
+				range, halfAngleDegrees, 0.0, SHORT_VISUAL_TICKS, 0, 0, count
 		));
 	}
 
@@ -98,13 +133,14 @@ public final class FormVisualEvents {
 	}
 
 	public static FormVisualS2C skyfallStart(long visualId, @Nullable Identifier effect, @Nullable Identifier mutation,
-			Vec3 center, double radius, int durationTicks, int delayTicks, int intervalTicks, int count) {
+			Vec3 center, double radius, double spacing, int durationTicks, int delayTicks, int intervalTicks,
+			int count) {
 		Vec3 safeCenter = center == null ? Vec3.ZERO : center;
 		return built(new FormVisualS2C(
 				visualId, FormVisualS2C.Action.START, "skyfall", path(effect), path(mutation),
 				safeCenter.x, safeCenter.y, safeCenter.z,
 				0.0, 0.0, 0.0,
-				radius, 0.0, durationTicks, delayTicks, intervalTicks, count
+				radius, 0.0, spacing, durationTicks, delayTicks, intervalTicks, count
 		));
 	}
 
@@ -121,7 +157,7 @@ public final class FormVisualEvents {
 				visualId, FormVisualS2C.Action.START, form, path(effect), path(mutation),
 				safeCenter.x, safeCenter.y, safeCenter.z,
 				0.0, 0.0, 0.0,
-				radius, 0.0, durationTicks, armDelayTicks, intervalTicks, count
+				radius, 0.0, 0.0, durationTicks, armDelayTicks, intervalTicks, count
 		));
 	}
 
@@ -132,7 +168,7 @@ public final class FormVisualEvents {
 				visualId, FormVisualS2C.Action.PULSE, form, path(effect), path(mutation),
 				safeCenter.x, safeCenter.y, safeCenter.z,
 				0.0, 0.0, 0.0,
-				radius, 0.0, 0, 0, intervalTicks, 0
+				radius, 0.0, 0.0, 0, 0, intervalTicks, 0
 		));
 	}
 
@@ -154,7 +190,7 @@ public final class FormVisualEvents {
 				visualId, FormVisualS2C.Action.END, form, path(effect), path(mutation),
 				safeCenter.x, safeCenter.y, safeCenter.z,
 				0.0, 0.0, 0.0,
-				radius, 0.0, 0, 0, 0, 0
+				radius, 0.0, 0.0, 0, 0, 0, 0
 		));
 	}
 
@@ -165,7 +201,7 @@ public final class FormVisualEvents {
 				visualId, FormVisualS2C.Action.IMPACT, form, path(effect), path(mutation),
 				safePoint.x, safePoint.y, safePoint.z,
 				0.0, 0.0, 0.0,
-				radius, 0.0, 0, 0, 0, count
+				radius, 0.0, 0.0, 0, 0, 0, count
 		));
 	}
 
@@ -181,10 +217,16 @@ public final class FormVisualEvents {
 	// ---------- Broadcast helpers ----------
 
 	/**
-	 * Sends a prebuilt payload only to players within 64 blocks of the point.
+	 * Sends a prebuilt payload only to players within the extent-scaled broadcast
+	 * range ({@code max(64, extent + 16)} blocks) of the point.
 	 * Returns the number of packets attempted (for diagnostics/tests).
 	 */
 	public static int sendNearby(ServerLevel level, @Nullable Vec3 point, @Nullable FormVisualS2C payload) {
+		return sendNearby(level, point, payload, 0.0);
+	}
+
+	public static int sendNearby(ServerLevel level, @Nullable Vec3 point, @Nullable FormVisualS2C payload,
+			double extent) {
 		if (level == null || point == null || payload == null) {
 			return 0;
 		}
@@ -194,7 +236,7 @@ public final class FormVisualEvents {
 				if (player == null || player.isRemoved()) {
 					continue;
 				}
-				if (!withinBroadcastRange(point, player.position())) {
+				if (!withinBroadcastRange(point, player.position(), extent)) {
 					continue;
 				}
 				try {
@@ -218,19 +260,29 @@ public final class FormVisualEvents {
 	 * range of the point, so empty-server stress runs allocate nothing.
 	 */
 	public static int sendNearby(ServerLevel level, @Nullable Vec3 point, Supplier<FormVisualS2C> factory) {
-		if (level == null || point == null || factory == null || !hasNearbyPlayer(level, point)) {
+		return sendNearby(level, point, factory, 0.0);
+	}
+
+	public static int sendNearby(ServerLevel level, @Nullable Vec3 point, Supplier<FormVisualS2C> factory,
+			double extent) {
+		if (level == null || point == null || factory == null || !hasNearbyPlayer(level, point, extent)) {
 			return 0;
 		}
-		return sendNearby(level, point, factory.get());
+		return sendNearby(level, point, factory.get(), extent);
 	}
 
 	/** Beam events are relevant to players near either the origin or the hit endpoint. */
 	public static int sendBeam(ServerLevel level, @Nullable Vec3 origin, @Nullable Vec3 endpoint,
 			Supplier<FormVisualS2C> factory) {
+		return sendBeam(level, origin, endpoint, factory, 0.0);
+	}
+
+	public static int sendBeam(ServerLevel level, @Nullable Vec3 origin, @Nullable Vec3 endpoint,
+			Supplier<FormVisualS2C> factory, double extent) {
 		if (level == null || origin == null || factory == null) {
 			return 0;
 		}
-		if (!hasNearbyPlayer(level, origin) && !hasNearbyPlayer(level, endpoint)) {
+		if (!hasNearbyPlayer(level, origin, extent) && !hasNearbyPlayer(level, endpoint, extent)) {
 			return 0;
 		}
 		try {
@@ -244,8 +296,8 @@ public final class FormVisualEvents {
 					continue;
 				}
 				Vec3 position = player.position();
-				if (!withinBroadcastRange(origin, position)
-						&& (endpoint == null || !withinBroadcastRange(endpoint, position))) {
+				if (!withinBroadcastRange(origin, position, extent)
+						&& (endpoint == null || !withinBroadcastRange(endpoint, position, extent))) {
 					continue;
 				}
 				try {
@@ -264,13 +316,70 @@ public final class FormVisualEvents {
 		}
 	}
 
+	/** Chain events are relevant to players within the vector's extent-scaled broadcast distance of either end. */
+	public static int sendChain(ServerLevel level, @Nullable Vec3 from, @Nullable Vec3 to,
+			Supplier<FormVisualS2C> factory) {
+		if (from == null && to == null) {
+			return 0;
+		}
+		Vec3 safeFrom = from == null ? Vec3.ZERO : from;
+		Vec3 safeTo = to == null ? Vec3.ZERO : to;
+		return sendChain(level, from, to, factory, safeTo.subtract(safeFrom).length());
+	}
+
+	public static int sendChain(ServerLevel level, @Nullable Vec3 from, @Nullable Vec3 to,
+			Supplier<FormVisualS2C> factory, double extent) {
+		if (level == null || factory == null || (from == null && to == null)) {
+			return 0;
+		}
+		Vec3 safeFrom = from == null ? Vec3.ZERO : from;
+		Vec3 safeTo = to == null ? Vec3.ZERO : to;
+		if (!hasNearbyPlayer(level, safeFrom, extent) && !hasNearbyPlayer(level, safeTo, extent)) {
+			return 0;
+		}
+		try {
+			FormVisualS2C payload = factory.get();
+			if (payload == null) {
+				return 0;
+			}
+			int sent = 0;
+			for (ServerPlayer player : level.players()) {
+				if (player == null || player.isRemoved()) {
+					continue;
+				}
+				Vec3 position = player.position();
+				if (!withinBroadcastRange(safeFrom, position, extent)
+						&& !withinBroadcastRange(safeTo, position, extent)) {
+					continue;
+				}
+				try {
+					ServerPlayNetworking.send(player, payload);
+					SENT_PACKETS.incrementAndGet();
+					sent++;
+				} catch (RuntimeException exception) {
+					VoiceSorcery.LOGGER.debug("Could not send form visual to {}: {}",
+							player.getUUID(), exception.getMessage());
+				}
+			}
+			return sent;
+		} catch (RuntimeException exception) {
+			VoiceSorcery.LOGGER.debug("Could not build/send chain form visual: {}", exception.getMessage());
+			return 0;
+		}
+	}
+
 	public static boolean hasNearbyPlayer(ServerLevel level, @Nullable Vec3 point) {
+		return hasNearbyPlayer(level, point, 0.0);
+	}
+
+	public static boolean hasNearbyPlayer(ServerLevel level, @Nullable Vec3 point, double extent) {
 		if (level == null || point == null) {
 			return false;
 		}
 		try {
 			for (ServerPlayer player : level.players()) {
-				if (player != null && !player.isRemoved() && withinBroadcastRange(point, player.position())) {
+				if (player != null && !player.isRemoved()
+						&& withinBroadcastRange(point, player.position(), extent)) {
 					return true;
 				}
 			}

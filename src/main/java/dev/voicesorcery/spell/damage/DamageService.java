@@ -97,6 +97,11 @@ public final class DamageService {
 				source.is(DamageTypeTags.BYPASSES_ARMOR),
 				target.hasEffect(MobEffects.RESISTANCE),
 				source.is(DamageTypeTags.BYPASSES_RESISTANCE) || source.is(DamageTypeTags.BYPASSES_EFFECTS));
+		if (context.hits() != null && context.hits().bypassesDamageCooldown()) {
+			// Scheduled Skyfall impacts are independent deliveries; an earlier
+			// impact's vanilla hurt cooldown must not suppress a later landing.
+			target.invulnerableTime = 0;
+		}
 		boolean landed = target.hurtServer(level, source, (float) amount);
 		if (!landed) {
 			// Invulnerability-frame rejects are not immunity or resistance; never

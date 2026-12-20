@@ -6,8 +6,13 @@ import dev.voicesorcery.client.input.Keybinds;
 import dev.voicesorcery.client.render.CastHudRenderer;
 import dev.voicesorcery.client.render.ParticleTrails;
 import dev.voicesorcery.client.render.ProjectileRenderer;
+import dev.voicesorcery.client.render.vfx.ActiveSpellVfxClient;
+import dev.voicesorcery.client.render.vfx.EffectVfxReloadListener;
+import dev.voicesorcery.client.render.vfx.EffectVfxRegistry;
 import dev.voicesorcery.client.render.vfx.FormVisualClient;
 import dev.voicesorcery.client.render.vfx.FormVisualRenderer;
+import dev.voicesorcery.client.render.vfx.SpellBloomRenderer;
+import dev.voicesorcery.client.render.vfx.SpellRenderPipelines;
 import dev.voicesorcery.client.ui.ArcaneTableScreen;
 import dev.voicesorcery.client.ui.RecordIncantationScreen;
 import dev.voicesorcery.client.voice.ClientConfig;
@@ -34,11 +39,13 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.world.WorldRenderEvents;
+import net.fabricmc.fabric.api.resource.v1.ResourceLoader;
 import net.fabricmc.loader.api.FabricLoader;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.packs.PackType;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -58,6 +65,10 @@ public class VoiceSorceryClient implements ClientModInitializer {
 		ClientConfig clientConfig = ClientConfig.at(configDir);
 		inputController = new CastInputController(client, clientConfig);
 		FormVisualClient.init(clientConfig);
+		SpellRenderPipelines.init();
+		EffectVfxRegistry.reloadFromClasspath();
+		ResourceLoader.get(PackType.CLIENT_RESOURCES).registerReloader(
+				VoiceSorcery.id("effect_vfx"), new EffectVfxReloadListener());
 
 		EntityRendererRegistry.register(ModEntities.FLICK_PROJECTILE, ProjectileRenderer::new);
 		HudElementRegistry.addLast(VoiceSorcery.id("cast_hud"),
@@ -69,7 +80,10 @@ public class VoiceSorceryClient implements ClientModInitializer {
 			}
 			FormVisualClient.tick(controllerClient);
 		});
+		WorldRenderEvents.END_EXTRACTION.register(ActiveSpellVfxClient::extract);
+		WorldRenderEvents.AFTER_ENTITIES.register(ActiveSpellVfxClient::render);
 		WorldRenderEvents.AFTER_ENTITIES.register(FormVisualRenderer::render);
+		WorldRenderEvents.END_MAIN.register(SpellBloomRenderer::renderEndMain);
 
 		ClientPlayNetworking.registerGlobalReceiver(CastSyncS2C.TYPE, (payload, context) -> {
 			context.client().execute(() -> {
@@ -167,13 +181,14 @@ public class VoiceSorceryClient implements ClientModInitializer {
 			ProgressClientState.clear();
 			VoiceClientState.clear();
 			TableClientState.clear();
-			FormVisualClient.clear();
+			FormVisualClient.onDisconnect();
 		});
 		ClientLifecycleEvents.CLIENT_STOPPING.register(gameClient -> {
 			if (inputController != null) {
 				inputController.shutdown();
 			}
-			FormVisualClient.clear();
+			FormVisualClient.onClientStop();
+			SpellBloomRenderer.close();
 		});
 	}
 }

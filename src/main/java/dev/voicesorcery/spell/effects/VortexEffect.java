@@ -65,7 +65,8 @@ public final class VortexEffect implements SpellEffect {
 		target.hurtMarked = true;
 		boolean crushed = false;
 		boolean staggered = false;
-		if (crush && target.isAlive() && VortexMath.qualifiesForCrush(pull.distance(), spells)) {
+		if (crush && target.isAlive() && VortexMath.qualifiesForCrush(pull.distance(), spells)
+				&& context.hits().tryClaimCrush(target.getUUID())) {
 			double damage = Math.max(0.0, spells.vortexCrushDamage)
 					* context.power().damage() * scaling.damageScale();
 			if (damage > 0.0 && Double.isFinite(damage)) {

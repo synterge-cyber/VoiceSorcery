@@ -66,6 +66,7 @@ public final class FormVisualManager {
 		private final double dz;
 		private final double radius;
 		private final double halfAngle;
+		private final double spacing;
 		private final int durationTicks;
 		private final int delayTicks;
 		private final int intervalTicks;
@@ -90,6 +91,7 @@ public final class FormVisualManager {
 			this.dz = payload.dz();
 			this.radius = effectiveRadius(payload, form);
 			this.halfAngle = effectiveHalfAngle(payload, form);
+			this.spacing = payload.spacing();
 			this.durationTicks = durationTicks;
 			this.delayTicks = delayTicks;
 			this.intervalTicks = intervalTicks;
@@ -153,6 +155,10 @@ public final class FormVisualManager {
 
 		public double halfAngleDegrees() {
 			return halfAngle;
+		}
+
+		public double spacing() {
+			return spacing;
 		}
 
 		public int durationTicks() {

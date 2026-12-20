@@ -48,6 +48,9 @@ class FormVisualEmissionTest {
 		assertEquals(0.0, payload.radius());
 		assertEquals(FormVisualEvents.SHORT_VISUAL_TICKS, payload.durationTicks());
 		assertEquals(3, payload.count());
+		assertEquals(0, payload.weight());
+		assertEquals(0.0, payload.visualMagnitude());
+		assertEquals(10.0, payload.visualReach());
 
 		FormVisualS2C clamped = FormVisualEvents.beam(
 				13L, WordRegistry.SHOCK, null,
@@ -57,6 +60,65 @@ class FormVisualEmissionTest {
 		assertTrue(Math.abs(clamped.dz()) <= FormVisualS2C.MAX_VECTOR);
 		assertEquals(FormVisualS2C.MAX_COUNT, clamped.count());
 		assertEquals("", clamped.mutation());
+	}
+
+	@Test
+	void resolvedBeamBuilderCarriesWeightAndVisualMagnitudeWithDefensiveClamps() {
+		FormVisualS2C resolved = FormVisualEvents.beam(
+				14L, WordRegistry.RIME, MutationRegistry.DEEP_CHILL,
+				new Vec3(0.0, 64.0, 0.0), new Vec3(0.0, 64.0, 20.0), 2, 7, 33.5);
+		assertEquals(7, resolved.weight());
+		assertEquals(33.5, resolved.visualMagnitude());
+		assertEquals(33.5, resolved.magnitude());
+		assertEquals(20.0, resolved.visualReach());
+
+		FormVisualS2C clamped = FormVisualEvents.beam(
+				15L, WordRegistry.SHOCK, null,
+				Vec3.ZERO, new Vec3(1.0, 0.0, 0.0), 1, 9999, -25.0);
+		assertEquals(FormVisualS2C.MAX_WEIGHT, clamped.weight());
+		assertEquals(0.0, clamped.visualMagnitude());
+
+		FormVisualS2C hugeMagnitude = FormVisualEvents.beam(
+				16L, WordRegistry.SHOCK, null,
+				Vec3.ZERO, new Vec3(1.0, 0.0, 0.0), 1, 4, 1.0E9);
+		assertEquals(FormVisualS2C.MAX_VISUAL_MAGNITUDE, hugeMagnitude.visualMagnitude());
+	}
+
+	@Test
+	void chainBuilderCarriesEndpointsBoundedWeightAndMagnitude() {
+		Vec3 from = new Vec3(1.0, 65.0, 2.0);
+		Vec3 to = new Vec3(4.0, 65.0, 6.0);
+		FormVisualS2C payload = FormVisualEvents.chain(
+				21L, WordRegistry.EMBER, MutationRegistry.CINDER, from, to, 1, 6, 14.25);
+		assertEquals(21L, payload.visualId());
+		assertEquals(FormVisualS2C.Action.START, payload.action());
+		assertEquals("chain", payload.form());
+		assertEquals("ember", payload.effect());
+		assertEquals("cinder", payload.mutation());
+		assertEquals(1.0, payload.x());
+		assertEquals(65.0, payload.y());
+		assertEquals(2.0, payload.z());
+		assertEquals(3.0, payload.dx(), 1.0E-9);
+		assertEquals(0.0, payload.dy(), 1.0E-9);
+		assertEquals(4.0, payload.dz(), 1.0E-9);
+		assertEquals(FormVisualEvents.SHORT_VISUAL_TICKS, payload.durationTicks());
+		assertEquals(1, payload.count());
+		assertEquals(6, payload.weight());
+		assertEquals(14.25, payload.visualMagnitude());
+		assertEquals(5.0, payload.visualReach(), 1.0E-9);
+
+		FormVisualS2C legacyCountOnly = FormVisualEvents.chain(
+				22L, WordRegistry.GALE, null, from, to, 3);
+		assertEquals(0, legacyCountOnly.weight());
+		assertEquals(0.0, legacyCountOnly.visualMagnitude());
+		assertEquals("", legacyCountOnly.mutation());
+
+		FormVisualS2C clamped = FormVisualEvents.chain(
+				23L, WordRegistry.GALE, null, null, null, 999, -3, 1.0E9);
+		assertEquals(Vec3.ZERO.x(), clamped.x());
+		assertEquals(FormVisualS2C.MAX_COUNT, clamped.count());
+		assertEquals(0, clamped.weight());
+		assertEquals(FormVisualS2C.MAX_VISUAL_MAGNITUDE, clamped.visualMagnitude());
 	}
 
 	@Test
@@ -128,10 +190,11 @@ class FormVisualEmissionTest {
 		Vec3 center = new Vec3(10.0, 70.0, 10.0);
 		FormVisualS2C start = FormVisualEvents.skyfallStart(
 				90L, WordRegistry.QUAKE, MutationRegistry.AFTERSHOCK,
-				center, 6.0, 45, 0, 15, 4);
+				center, 6.0, 3.0, 45, 0, 15, 4);
 		assertEquals("skyfall", start.form());
 		assertEquals(FormVisualS2C.Action.START, start.action());
 		assertEquals(6.0, start.radius());
+		assertEquals(3.0, start.spacing());
 		assertEquals(45, start.durationTicks());
 		assertEquals(15, start.intervalTicks());
 		assertEquals(4, start.count());
@@ -144,10 +207,11 @@ class FormVisualEmissionTest {
 
 		FormVisualS2C clamped = FormVisualEvents.skyfallStart(
 				91L, null, null, new Vec3(1.0E9, -1.0E9, 1.0E9),
-				999.0, 999999, 999999, 999999, 999999);
+				999.0, 999.0, 999999, 999999, 999999, 999999);
 		assertEquals(FormVisualS2C.MAX_COORDINATE, clamped.x());
 		assertEquals(-FormVisualS2C.MAX_COORDINATE, clamped.y());
 		assertEquals(FormVisualS2C.MAX_RADIUS, clamped.radius());
+		assertEquals(FormVisualS2C.MAX_SPACING, clamped.spacing());
 		assertEquals(FormVisualS2C.MAX_DURATION_TICKS, clamped.durationTicks());
 		assertEquals(FormVisualS2C.MAX_DELAY_TICKS, clamped.delayTicks());
 		assertEquals(FormVisualS2C.MAX_INTERVAL_TICKS, clamped.intervalTicks());
@@ -155,18 +219,38 @@ class FormVisualEmissionTest {
 	}
 
 	@Test
-	void broadcastRangeIsExactly64BlocksAndNullSafe() {
+	void broadcastRangeScalesWithExtentAndIsNullSafe() {
+		assertEquals(64.0, FormVisualEvents.broadcastDistance(0.0));
+		assertEquals(64.0, FormVisualEvents.broadcastDistance(-10.0));
+		assertEquals(64.0, FormVisualEvents.broadcastDistance(48.0));
+		assertEquals(64.01, FormVisualEvents.broadcastDistance(48.01), 1.0E-9);
+		assertEquals(116.0, FormVisualEvents.broadcastDistance(100.0));
+
 		Vec3 origin = new Vec3(0.0, 64.0, 0.0);
 		assertTrue(FormVisualEvents.withinBroadcastRange(origin, origin));
 		assertTrue(FormVisualEvents.withinBroadcastRange(origin, new Vec3(64.0, 64.0, 0.0)));
 		assertFalse(FormVisualEvents.withinBroadcastRange(origin, new Vec3(64.01, 64.0, 0.0)));
 		assertFalse(FormVisualEvents.withinBroadcastRange(null, origin));
 		assertFalse(FormVisualEvents.withinBroadcastRange(origin, null));
+		assertTrue(FormVisualEvents.withinBroadcastRange(origin, new Vec3(116.0, 64.0, 0.0), 100.0));
+		assertFalse(FormVisualEvents.withinBroadcastRange(origin, new Vec3(116.01, 64.0, 0.0), 100.0));
+		assertFalse(FormVisualEvents.withinBroadcastRange(null, origin, 100.0));
+		assertFalse(FormVisualEvents.withinBroadcastRange(origin, null, 100.0));
+
 		assertEquals(0, FormVisualEvents.sendNearby(null, origin, FormVisualEvents.anchorEnd(
 				1L, "zone", WordRegistry.EMBER, null, origin, 3.0)));
+		assertEquals(0, FormVisualEvents.sendNearby(null, origin, FormVisualEvents.anchorEnd(
+				1L, "zone", WordRegistry.EMBER, null, origin, 3.0), 100.0));
 		assertEquals(0, FormVisualEvents.sendBeam(null, origin, origin, () -> FormVisualEvents.beam(
 				1L, WordRegistry.EMBER, null, origin, origin, 0)));
+		assertEquals(0, FormVisualEvents.sendBeam(null, origin, origin, () -> FormVisualEvents.beam(
+				1L, WordRegistry.EMBER, null, origin, origin, 0), 100.0));
+		assertEquals(0, FormVisualEvents.sendChain(null, origin, origin, () -> FormVisualEvents.chain(
+				1L, WordRegistry.EMBER, null, origin, origin, 0)));
+		assertEquals(0, FormVisualEvents.sendChain(null, origin, origin, () -> FormVisualEvents.chain(
+				1L, WordRegistry.EMBER, null, origin, origin, 0), 100.0));
 		assertFalse(FormVisualEvents.hasNearbyPlayer(null, origin));
+		assertFalse(FormVisualEvents.hasNearbyPlayer(null, origin, 100.0));
 	}
 
 	@Test
@@ -175,7 +259,8 @@ class FormVisualEmissionTest {
 		FormVisualEvents.beam(1L, WordRegistry.EMBER, null, Vec3.ZERO, new Vec3(0, 0, 5), 1);
 		id();
 		FormVisualEvents.cone(2L, WordRegistry.GALE, null, Vec3.ZERO, new Vec3(0, 0, 1), 4, 30, 0);
-		assertEquals(2L, FormVisualEvents.builtEventCount());
+		FormVisualEvents.chain(3L, WordRegistry.SHOCK, null, Vec3.ZERO, new Vec3(0, 0, 2), 1, 4, 8.0);
+		assertEquals(3L, FormVisualEvents.builtEventCount());
 		assertEquals(0L, FormVisualEvents.sentPacketCount());
 	}
 

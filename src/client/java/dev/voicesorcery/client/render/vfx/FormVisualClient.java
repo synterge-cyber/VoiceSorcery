@@ -74,11 +74,29 @@ public final class FormVisualClient {
 			viewerY = viewer.y;
 			viewerZ = viewer.z;
 		}
-		MANAGER.accept(payload, localTick, detail, viewerX, viewerY, viewerZ);
+		route(MANAGER, ActiveSpellVfxClient.manager(), payload, localTick, detail,
+				viewerX, viewerY, viewerZ);
 		if (payload.action() == FormVisualS2C.Action.IMPACT && detail != ClientConfig.VfxDetail.OFF
 				&& client != null && client.level != null && client.player != null) {
 			playImpactHook(client.level, client.player.position(), payload, detail);
 		}
+	}
+
+	/**
+	 * Single-dispatch router: migrated forms (beam/chain) go exclusively to the
+	 * new manager; all other forms remain on the legacy manager. Never mirrors a
+	 * migrated event into the legacy path, even when the new path ignores it
+	 * under {@code OFF}.
+	 */
+	static boolean route(FormVisualManager legacy, ActiveSpellVfxManager active, FormVisualS2C payload,
+			long tick, ClientConfig.VfxDetail detail, double viewerX, double viewerY, double viewerZ) {
+		if (payload == null) {
+			return false;
+		}
+		if (ActiveSpellVfxManager.ownsForm(payload.form())) {
+			return active != null && active.accept(payload, tick, detail, viewerX, viewerY, viewerZ);
+		}
+		return legacy != null && legacy.accept(payload, tick, detail, viewerX, viewerY, viewerZ);
 	}
 
 	private static void playImpactHook(ClientLevel level, Vec3 listener, FormVisualS2C payload,
@@ -112,7 +130,9 @@ public final class FormVisualClient {
 		}
 		ClientLevel level = client.level;
 		if (level == null) {
-			if (lastLevel != null || MANAGER.activeCount() > 0 || MANAGER.oneShotCount() > 0) {
+			if (lastLevel != null || MANAGER.activeCount() > 0 || MANAGER.oneShotCount() > 0
+					|| ActiveSpellVfxClient.manager().activeCount() > 0
+					|| ActiveSpellVfxClient.manager().oneShotCount() > 0) {
 				clear();
 			}
 			return;
@@ -123,8 +143,10 @@ public final class FormVisualClient {
 			lastLevel = level;
 			lastDimension = dimension;
 		}
+		ActiveSpellVfxClient.onWorldOrDimensionChange(level, dimension);
 		localTick++;
 		ClientConfig.VfxDetail detail = currentDetail();
+		ActiveSpellVfxClient.tick(client, localTick, detail);
 		List<ParticleSpawn> spawns = MANAGER.tick(localTick, detail);
 		if (detail == ClientConfig.VfxDetail.OFF || spawns.isEmpty()) {
 			return;
@@ -166,8 +188,21 @@ public final class FormVisualClient {
 
 	public static void clear() {
 		MANAGER.clear();
+		ActiveSpellVfxClient.clear();
 		localTick = 0L;
 		lastLevel = null;
 		lastDimension = null;
+	}
+
+	/** Disconnect cleanup for both legacy and migrated VFX managers. */
+	public static void onDisconnect() {
+		clear();
+		ActiveSpellVfxClient.onDisconnect();
+	}
+
+	/** Client stop cleanup for both legacy and migrated VFX managers. */
+	public static void onClientStop() {
+		clear();
+		ActiveSpellVfxClient.onClientStop();
 	}
 }

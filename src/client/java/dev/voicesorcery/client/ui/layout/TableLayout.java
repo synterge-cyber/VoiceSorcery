@@ -127,6 +127,16 @@ public final class TableLayout {
 	 * never overlaps the footer.
 	 */
 	public static Shell shell(int screenWidth, int screenHeight, boolean hasNotice, boolean blocked) {
+		return shell(screenWidth, screenHeight, hasNotice, blocked, 2);
+	}
+
+	/**
+	 * Full-screen shell bounds with an explicit purpose-strip line count (1 or 2).
+	 * Wide layouts use one line so the strip stays compact; narrow layouts reserve
+	 * room for two wrapped lines without overlapping content.
+	 */
+	public static Shell shell(int screenWidth, int screenHeight, boolean hasNotice, boolean blocked,
+			int purposeLines) {
 		int sw = Math.max(0, screenWidth);
 		int sh = Math.max(0, screenHeight);
 
@@ -137,7 +147,10 @@ public final class TableLayout {
 		int tabHeight = Math.min(TableStyle.TAB_BAR_HEIGHT, footerY);
 		Rect tabBar = new Rect(0, 0, sw, tabHeight);
 
-		int purposeHeight = Math.min(TableStyle.PURPOSE_HEIGHT, Math.max(0, footerY - tabBar.bottom()));
+		int desiredPurpose = Math.max(1, Math.min(2, purposeLines)) <= 1
+				? TableStyle.LINE_HEIGHT + 2
+				: TableStyle.PURPOSE_HEIGHT;
+		int purposeHeight = Math.min(desiredPurpose, Math.max(0, footerY - tabBar.bottom()));
 		Rect purpose = new Rect(0, tabBar.bottom(), sw, purposeHeight);
 
 		int desiredHeader = blocked || sw < TableStyle.FORGE_SPLIT_BREAKPOINT

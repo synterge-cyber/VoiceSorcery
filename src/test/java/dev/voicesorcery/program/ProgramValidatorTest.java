@@ -201,6 +201,9 @@ class ProgramValidatorTest {
 		assertError(SpellProgramBuilder.program().entryEmitter(Kind.BEAM).timing(Timing.repeat(3, 5))
 				.effect(WordRegistry.EMBER).build(), new ProgramValidator.ValidationContext(taskCap),
 				ProgramError.TASK_BUDGET_EXCEEDED);
+		assertError(SpellProgramBuilder.program().entryEmitter(Kind.SKYFALL).shape(ShapeKind.SPHERE)
+				.effect(WordRegistry.VORTEX).build(), new ProgramValidator.ValidationContext(taskCap),
+				ProgramError.TASK_BUDGET_EXCEEDED);
 
 		SpellProgram toll = SpellProgramBuilder.program().entryEmitter(Kind.BEAM)
 				.effect(WordRegistry.EMBER).cost(Cost.healthToll(8.0)).build();

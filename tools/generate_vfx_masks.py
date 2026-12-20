@@ -5,6 +5,11 @@ Generates the 17 grayscale 128x128 masks described in docs/vfx_spec.md
 (Mask Contract), verifies periodicity / borders / PNG format, and writes a
 labeled 2x2 tiled preview grid to tools/out/vfx_mask_preview.png.
 
+Also writes alpha-bearing RGBA copies under masks/alpha/ for shaderpacks that
+ignore vertex alpha: RGB is white and alpha is the mask luminance. Those
+copies let vanilla entity translucency fade by texture alpha instead of
+turning dark mask values into opaque black geometry.
+
 Offline and deterministic: fixed seeds, no network, no external art.
 Exits non-zero if any validation check fails.
 """
@@ -22,6 +27,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parent.parent
 MASK_DIR = ROOT / "src/main/resources/assets/voicesorcery/textures/spells/masks"
+ALPHA_MASK_DIR = MASK_DIR / "alpha"
 PREVIEW_PATH = ROOT / "tools/out/vfx_mask_preview.png"
 
 N = 128
@@ -537,6 +543,32 @@ def check_mask(name: str, fn, kind: str, errors: list[str], png_bytes: bytes) ->
     return info
 
 
+def check_alpha_mask(name: str, arr: np.ndarray, errors: list[str], png_bytes: bytes) -> None:
+    """Validates the RGBA white-RGB / mask-alpha copy used by Iris fallbacks."""
+    try:
+        w, h, bit_depth, color_type = png_ihdr(png_bytes)
+        if (w, h) != (N, N):
+            errors.append(f"{name} (alpha copy): wrong dimensions {w}x{h}")
+        if bit_depth != 8 or color_type != 6:
+            errors.append(
+                f"{name} (alpha copy): not 8-bit RGBA PNG "
+                f"(depth={bit_depth}, color={color_type})"
+            )
+        with Image.open(io.BytesIO(png_bytes)) as img:
+            if img.mode != "RGBA":
+                errors.append(f"{name} (alpha copy): decoded mode {img.mode}, expected RGBA")
+            rgba = np.asarray(img, dtype=np.uint8)
+            if rgba.shape != (N, N, 4):
+                errors.append(f"{name} (alpha copy): decoded shape {rgba.shape}")
+            else:
+                if not np.all(rgba[:, :, :3] == 255):
+                    errors.append(f"{name} (alpha copy): RGB channels must be white")
+                if not np.array_equal(rgba[:, :, 3], arr):
+                    errors.append(f"{name} (alpha copy): alpha channel must match mask luminance")
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"{name} (alpha copy): PNG validation failed: {exc}")
+
+
 def write_preview(arrays: list[tuple[str, np.ndarray]]) -> None:
     tile = N * 2
     pad = 14
@@ -586,6 +618,7 @@ def write_preview(arrays: list[tuple[str, np.ndarray]]) -> None:
 def main() -> int:
     errors: list[str] = []
     MASK_DIR.mkdir(parents=True, exist_ok=True)
+    ALPHA_MASK_DIR.mkdir(parents=True, exist_ok=True)
 
     arrays: list[tuple[str, np.ndarray]] = []
     infos: list[dict] = []
@@ -601,7 +634,16 @@ def main() -> int:
         infos.append(info)
         arrays.append((name, arr))
 
-    # Verify exact expected file set on disk
+        rgba = np.empty((N, N, 4), dtype=np.uint8)
+        rgba[:, :, :3] = 255
+        rgba[:, :, 3] = arr
+        alpha_buf = io.BytesIO()
+        Image.fromarray(rgba, mode="RGBA").save(alpha_buf, format="PNG", optimize=False)
+        alpha_bytes = alpha_buf.getvalue()
+        (ALPHA_MASK_DIR / name).write_bytes(alpha_bytes)
+        check_alpha_mask(name, arr, errors, alpha_bytes)
+
+    # Verify exact expected file sets on disk for both grayscale and alpha copies.
     expected = {name for name, _, _ in MASKS}
     actual = {p.name for p in MASK_DIR.glob("*.png")}
     extra = actual - expected
@@ -610,6 +652,13 @@ def main() -> int:
         errors.append(f"unexpected extra PNG files in mask dir: {sorted(extra)}")
     if missing:
         errors.append(f"missing mask PNG files: {sorted(missing)}")
+    actual_alpha = {p.name for p in ALPHA_MASK_DIR.glob("*.png")}
+    extra_alpha = actual_alpha - expected
+    missing_alpha = expected - actual_alpha
+    if extra_alpha:
+        errors.append(f"unexpected extra PNG files in alpha mask dir: {sorted(extra_alpha)}")
+    if missing_alpha:
+        errors.append(f"missing alpha mask PNG files: {sorted(missing_alpha)}")
 
     write_preview(arrays)
 
@@ -619,7 +668,10 @@ def main() -> int:
             print(f"  - {e}", file=sys.stderr)
         return 1
 
-    print(f"Generated {len(infos)} masks in {MASK_DIR.relative_to(ROOT)}")
+    print(
+        f"Generated {len(infos)} masks in {MASK_DIR.relative_to(ROOT)} "
+        f"and alpha copies in {ALPHA_MASK_DIR.relative_to(ROOT)}"
+    )
     for info in infos:
         wrap = info.get("wrap_err", info.get("wrap_x_err", info.get("border_max", 0.0)))
         kind = info["kind"]

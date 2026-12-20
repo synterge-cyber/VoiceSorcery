@@ -12,6 +12,7 @@ import java.util.function.Predicate;
 
 import dev.voicesorcery.config.ServerConfig;
 import dev.voicesorcery.spell.EffectApplier;
+import dev.voicesorcery.spell.FormVisualEvents;
 import dev.voicesorcery.spell.SpellContext;
 import dev.voicesorcery.spell.SpellFeedback;
 import dev.voicesorcery.spell.SpellTargeting;
@@ -169,7 +170,16 @@ public final class ChainModifier {
 				continue;
 			}
 			appliedHops++;
-			SpellFeedback.send(level, EffectApplier.bodyCenter(chosen), "modifier_chain", context.effectId());
+			Vec3 jumpTo = EffectApplier.bodyCenter(chosen);
+			SpellFeedback.send(level, jumpTo, "modifier_chain", context.effectId());
+			long visualId = FormVisualEvents.nextVisualId();
+			int visualWeight = context.resolvedWeight();
+			double visualMagnitude = context.resolvedVisualMagnitude();
+			double jumpExtent = previousCenter.distanceTo(jumpTo);
+			Vec3 jumpFrom = previousCenter;
+			FormVisualEvents.sendChain(level, jumpFrom, jumpTo, () -> FormVisualEvents.chain(
+					visualId, context.effectId(), context.blueprint().mutation(), jumpFrom, jumpTo, 1,
+					visualWeight, visualMagnitude), jumpExtent);
 			previous = chosen;
 		}
 		return appliedHops;

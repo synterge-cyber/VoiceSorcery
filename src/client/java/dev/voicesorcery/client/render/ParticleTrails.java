@@ -102,7 +102,8 @@ public final class ParticleTrails {
 				playAt(level, ModSounds.GALE_BURST, center, 0.85f, 0.7f);
 			}
 			case "modifier_chain" -> {
-				ring(level, ParticleTypes.ELECTRIC_SPARK, center, 6, 0.2, 0.08);
+				// Visual arc is rendered by ActiveSpellVfxClient/ChainGeometryBuilder;
+				// keep the existing localized impact audio unchanged.
 				playAt(level, ModSounds.SHOCK_IMPACT, center, 0.6f, 1.35f);
 			}
 			case "modifier_detonate" -> {

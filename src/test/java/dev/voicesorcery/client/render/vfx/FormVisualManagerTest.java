@@ -21,13 +21,13 @@ class FormVisualManagerTest {
 			double dx, double dy, double dz, double radius, double halfAngle, int duration, int delay,
 			int interval, int count) {
 		return new FormVisualS2C(id, FormVisualS2C.Action.START, form, effect, "",
-				x, y, z, dx, dy, dz, radius, halfAngle, duration, delay, interval, count);
+				x, y, z, dx, dy, dz, radius, halfAngle, 0.0, duration, delay, interval, count);
 	}
 
 	private static FormVisualS2C action(long id, FormVisualS2C.Action action, String form, String effect,
 			double x, double y, double z, double radius, int count) {
 		return new FormVisualS2C(id, action, form, effect, "",
-				x, y, z, 0.0, 0.0, 0.0, radius, 0.0, 0, 0, 0, count);
+				x, y, z, 0.0, 0.0, 0.0, radius, 0.0, 0.0, 0, 0, 0, count);
 	}
 
 	@Test

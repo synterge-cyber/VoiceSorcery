@@ -69,6 +69,7 @@ import dev.voicesorcery.progression.TrialService;
 import dev.voicesorcery.registry.ModAttachments;
 import dev.voicesorcery.registry.ModBlocks;
 import dev.voicesorcery.registry.ModItems;
+import dev.voicesorcery.spell.CastHits;
 import dev.voicesorcery.spell.CastMode;
 import dev.voicesorcery.spell.CastService;
 import dev.voicesorcery.spell.CastSource;
@@ -1129,9 +1130,37 @@ public final class Phase11SelfTest {
 				target.getAttribute(Attributes.KNOCKBACK_RESISTANCE).setBaseValue(0.0);
 			}
 			resetZombie(target, new Vec3(100.5, 150.0, 96.0), 100.0f);
+
+			// Skyfall volley impacts each bypass vanilla hurt cooldown so sequential
+			// landings all apply; ordinary hits still respect the cooldown window.
+			Blueprint ember = Blueprint.forged(WordRegistry.FLICK, WordRegistry.EMBER);
+			boolean normalFirst = EffectApplier.applyTo(context(ember, WandTier.ADEPT), target, true);
+			float afterNormalFirst = target.getHealth();
+			int cooldownAfterFirst = target.invulnerableTime;
+			boolean normalSecond = EffectApplier.applyTo(context(ember, WandTier.ADEPT), target, true);
+			check("skyfall-volley-normal-hit-still-uses-hurt-cooldown",
+					normalFirst && cooldownAfterFirst > 10 && target.getHealth() == afterNormalFirst,
+					"second=" + normalSecond + " health=" + target.getHealth()
+							+ " invulnerable=" + target.invulnerableTime);
+
+			resetZombie(target, new Vec3(100.5, 150.0, 96.0), 100.0f);
+			boolean volleyFirst = EffectApplier.applyTo(
+					context(ember, WandTier.ADEPT, CastHits.volleyImpact()), target, true);
+			float afterVolleyFirst = target.getHealth();
+			boolean volleySecond = EffectApplier.applyTo(
+					context(ember, WandTier.ADEPT, CastHits.volleyImpact()), target, true);
+			check("skyfall-volley-impact-bypasses-hurt-cooldown",
+					volleyFirst && volleySecond && target.getHealth() < afterVolleyFirst - 0.5f
+							&& target.getHealth() < 100.0f - 1.0f,
+					"health=" + target.getHealth() + " afterFirst=" + afterVolleyFirst);
+			resetZombie(target, new Vec3(100.5, 150.0, 96.0), 100.0f);
 		}
 
 		SpellContext context(Blueprint blueprint, WandTier tier) {
+			return context(blueprint, tier, new CastHits());
+		}
+
+		SpellContext context(Blueprint blueprint, WandTier tier, CastHits hits) {
 			ServerConfig config = VoiceSorcery.serverConfig();
 			BalanceDefaults balance = config.toBalanceDefaults();
 			Blueprint canonical = blueprint.canonical();
@@ -1141,7 +1170,7 @@ public final class Phase11SelfTest {
 			}
 			look = look.normalize();
 			return new SpellContext(level, caster, canonical, balance, config, caster.getEyePosition(), look,
-					SpellPower.of(canonical, tier, balance));
+					SpellPower.of(canonical, tier, balance), null, null, hits);
 		}
 
 		// ---------- New forms and reference composition runtime starts ----------

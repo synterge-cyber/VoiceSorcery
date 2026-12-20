@@ -23,6 +23,7 @@ import dev.voicesorcery.blueprint.SpellSignature;
 import dev.voicesorcery.config.ServerConfig;
 import dev.voicesorcery.program.compile.CompileContext;
 import dev.voicesorcery.program.compile.LegacyBlueprintMigrator;
+import dev.voicesorcery.program.compile.ProgramPreview;
 import dev.voicesorcery.program.compile.SpellCompiler;
 import dev.voicesorcery.program.model.EmitterKind;
 import dev.voicesorcery.program.model.EmitterNode;
@@ -135,6 +136,24 @@ class NewFormMigrationTest {
 		assertEquals(config.spells.skyfallBaseCount + config.spells.skyfallSizeCountBonus,
 				skyfallEmitter.count());
 		assertEquals(config.spells.skyfallBaseRadius + 1.0, skyfallEmitter.radius(), 1.0E-9);
+
+		// Simple Forge default Size 0 Skyfall is a real volley, with Size dials adding impacts.
+		int[] expectedCounts = { 3, 4, 5 };
+		for (int sizeLevel = 0; sizeLevel < expectedCounts.length; sizeLevel++) {
+			SpellProgram migrated = LegacyBlueprintMigrator.migrate(
+					Blueprint.forged(WordRegistry.SKYFALL, WordRegistry.RIME).withSizeLevel(sizeLevel),
+					balance, config);
+			EmitterNode migratedEmitter = migrated.nodes().stream()
+					.filter(EmitterNode.class::isInstance).map(EmitterNode.class::cast)
+					.filter(e -> e.kind() == EmitterKind.SKYFALL).findFirst().orElseThrow();
+			assertEquals(expectedCounts[sizeLevel], migratedEmitter.count(),
+					"default Simple Forge Skyfall volley count at size " + sizeLevel);
+			var compiled = SpellCompiler.compile(migrated,
+					new CompileContext(balance, config, null)).orThrow();
+			assertEquals(expectedCounts[sizeLevel] - 1,
+					ProgramPreview.compute(compiled, config, WandTier.ADEPT).scheduledTaskEstimate(),
+					"scheduled volley tasks at size " + sizeLevel);
+		}
 	}
 
 	@Test

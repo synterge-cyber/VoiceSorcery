@@ -6,6 +6,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.voicesorcery.client.render.vfx.FormVisualManager.ActiveVisual;
 import dev.voicesorcery.client.render.vfx.FormVisualManager.OneShot;
 import dev.voicesorcery.client.voice.ClientConfig;
+import dev.voicesorcery.spell.geometry.SkyfallGeometry;
 import dev.voicesorcery.vfx.EffectVisualProfile;
 import dev.voicesorcery.vfx.EffectVisualProfile.AccentParticle;
 import dev.voicesorcery.vfx.EffectVisualProfile.EmblemMotif;
@@ -255,9 +256,9 @@ public final class FormVisualRenderer {
 				continue;
 			}
 			float progress = clamp01((now - (impactTick - fallTicks)) / (float) fallTicks);
-			double angle = count <= 1 ? 0.0 : (Math.PI * 2.0 * i / count);
-			double ix = Math.cos(angle) * visual.radius() * 0.5;
-			double iz = Math.sin(angle) * visual.radius() * 0.5;
+			Vec3 offset = SkyfallGeometry.impactOffset(i, count, visual.spacing());
+			double ix = offset.x;
+			double iz = offset.z;
 			Vec3 impactLocal = new Vec3(ix, 0.06, iz);
 			Vec3 top = new Vec3(ix, omenHeight, iz);
 			Vec3 head = top.add(impactLocal.subtract(top).scale(progress));

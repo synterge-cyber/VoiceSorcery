@@ -103,7 +103,7 @@ public record ResolvedOperation(
 			sb.append(", count ").append(count);
 		}
 		if (spacing > 0.0 && emitter == EmitterKind.SKYFALL) {
-			sb.append(", spacing ").append(format(spacing)).append(" ticks");
+			sb.append(", spacing ").append(format(spacing)).append(" blocks");
 		}
 		if (durationTicks > 0) {
 			sb.append(", duration ").append(durationTicks).append(" ticks");

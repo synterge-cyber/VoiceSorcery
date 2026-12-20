@@ -38,6 +38,7 @@ import dev.voicesorcery.program.model.TriggerKind;
 import dev.voicesorcery.program.model.TriggerNode;
 import dev.voicesorcery.progression.MutationRegistry;
 import dev.voicesorcery.progression.ProficiencyProfile;
+import dev.voicesorcery.spell.geometry.SkyfallGeometry;
 import dev.voicesorcery.word.WordRegistry;
 
 import net.minecraft.resources.Identifier;
@@ -183,7 +184,8 @@ public final class ProgramValidator {
 				if (emitter.kind() == null) {
 					add(errors, ProgramError.UNKNOWN_NODE_KIND, "emitter kind null", emitter.id());
 				} else if (emitter.kind() == EmitterKind.SKYFALL) {
-					taskEstimate += Math.max(0, emitter.count() - 1);
+					taskEstimate += SkyfallGeometry.scheduledTaskCount(emitter.count(),
+							skyfallFeedsVortex(program, byId, emitter.id()));
 				}
 			} else if (node instanceof EffectNode) {
 				effectCount++;
@@ -904,6 +906,39 @@ public final class ProgramValidator {
 			case TELEPORT -> WordRegistry.BLINK;
 			case SIGIL -> WordRegistry.SIGIL;
 		};
+	}
+
+	private static boolean skyfallFeedsVortex(SpellProgram program, Map<String, ProgramNode> byId,
+			@Nullable String emitterId) {
+		if (emitterId == null) {
+			return false;
+		}
+		Map<String, List<ProgramEdge>> outgoing = new HashMap<>();
+		for (ProgramEdge edge : program.edges()) {
+			if (edge == null || edge.from() == null || edge.to() == null) {
+				continue;
+			}
+			if (edge.port() == ProgramPort.TRIGGER || edge.port() == ProgramPort.COST) {
+				continue;
+			}
+			outgoing.computeIfAbsent(edge.from(), key -> new ArrayList<>()).add(edge);
+		}
+		List<String> queue = new ArrayList<>();
+		Set<String> visited = new HashSet<>();
+		queue.add(emitterId);
+		visited.add(emitterId);
+		for (int index = 0; index < queue.size(); index++) {
+			for (ProgramEdge edge : outgoing.getOrDefault(queue.get(index), List.of())) {
+				ProgramNode child = byId.get(edge.to());
+				if (child instanceof EffectNode effect && WordRegistry.VORTEX.equals(effect.effect())) {
+					return true;
+				}
+				if (visited.add(edge.to())) {
+					queue.add(edge.to());
+				}
+			}
+		}
+		return false;
 	}
 
 	private static int estimateNodeWeight(ProgramNode node, BalanceDefaults balance) {

@@ -13,7 +13,7 @@ import dev.voicesorcery.network.FormVisualS2C;
 class MagnitudeVfxTest {
 	private static FormVisualS2C detonateImpact(double x, double z, double radius) {
 		return new FormVisualS2C(7L, FormVisualS2C.Action.IMPACT, "detonate", "ember", "",
-				x, 64.0, z, 0, 0, 0, radius, 0, 0, 0, 0, 0);
+				x, 64.0, z, 0, 0, 0, radius, 0, 0, 0, 0, 0, 0);
 	}
 
 	@Test
