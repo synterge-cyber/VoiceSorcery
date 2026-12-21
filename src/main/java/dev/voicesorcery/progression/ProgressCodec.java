@@ -389,7 +389,7 @@ public final class ProgressCodec {
 				}
 			}
 			boolean migratedFirstAttunement = firstAttunementComplete;
-			if (loadedSchema < PlayerProgress.CURRENT_SCHEMA_VERSION && cantripEnrolled) {
+			if (loadedSchema == 0 && cantripEnrolled) {
 				migratedFirstAttunement = true;
 			}
 			progress.copyFromData(

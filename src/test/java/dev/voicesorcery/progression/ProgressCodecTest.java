@@ -202,6 +202,30 @@ class ProgressCodecTest {
 	}
 
 	@Test
+	void schemaOneSavePreservesExplicitFalseFirstAttunement() {
+		Blueprint fireDart = Blueprint.forged(WordRegistry.FLICK, WordRegistry.EMBER, List.of(), 1, 0);
+		CompoundTag schemaOne = new CompoundTag();
+		schemaOne.putInt("schema_version", 1);
+		schemaOne.putBoolean("cantrip_enrolled", true);
+		schemaOne.putBoolean("first_attunement_complete", false);
+		net.minecraft.nbt.ListTag pages = new net.minecraft.nbt.ListTag();
+		CompoundTag page = new CompoundTag();
+		page.putString("id", PAGE_A.toString());
+		page.putString("name", "Legacy Dart");
+		page.putString("blueprint", BlueprintCodec.encode(fireDart));
+		pages.add(page);
+		schemaOne.put("pages", pages);
+
+		PlayerProgress decoded = decode(schemaOne);
+		assertFalse(decoded.isBlocked());
+		assertTrue(decoded.cantripEnrolled());
+		assertFalse(decoded.firstAttunementComplete());
+		assertEquals(2, decoded.schemaVersion());
+		assertTrue(decoded.castStats().isEmpty());
+		assertNotNull(decoded.page(PAGE_A));
+	}
+
+	@Test
 	void castStatsIgnoreOrphanKeysAndNegativeValues() {
 		Blueprint fireDart = Blueprint.forged(WordRegistry.FLICK, WordRegistry.EMBER, List.of(), 1, 0);
 		CompoundTag root = new CompoundTag();
