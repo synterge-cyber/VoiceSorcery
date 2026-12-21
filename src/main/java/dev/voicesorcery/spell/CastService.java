@@ -696,7 +696,7 @@ public final class CastService {
 		long now = server.overworld().getGameTime();
 		instances.tick(server, now);
 		scheduler.tick(now);
-		wards.tick(now);
+		wards.tick(server, now);
 		statuses.tick(server, now);
 		pendingPulses.tick(server, now);
 		ServerConfig config = VoiceSorcery.serverConfig();

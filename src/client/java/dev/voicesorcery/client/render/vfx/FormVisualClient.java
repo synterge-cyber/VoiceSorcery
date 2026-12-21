@@ -83,10 +83,11 @@ public final class FormVisualClient {
 	}
 
 	/**
-	 * Single-dispatch router: migrated forms (beam/chain/flick/cone/split/pierce/
-	 * zone/blink/detonate) go exclusively to the new manager; still-unmigrated
-	 * Batch C forms remain on the legacy manager. Never mirrors a migrated event
-	 * into the legacy path, even when the new path ignores it under {@code OFF}.
+	 * Single-dispatch router: all 9 forms plus chain/detonate event forms
+	 * (beam/chain/flick/cone/split/pierce/zone/blink/detonate/sigil/ward/
+	 * skyfall/aura) go exclusively to the new manager. Never mirrors a migrated
+	 * event into the legacy path, even when the new path ignores it under
+	 * {@code OFF}.
 	 */
 	static boolean route(FormVisualManager legacy, ActiveSpellVfxManager active, FormVisualS2C payload,
 			long tick, ClientConfig.VfxDetail detail, double viewerX, double viewerY, double viewerZ) {
@@ -101,6 +102,13 @@ public final class FormVisualClient {
 
 	private static void playImpactHook(ClientLevel level, Vec3 listener, FormVisualS2C payload,
 			ClientConfig.VfxDetail detail) {
+		if (payload.form() != null && (payload.form().trim().equalsIgnoreCase("ward")
+				|| payload.form().trim().equalsIgnoreCase("aura"))) {
+			// Ward block audio is preserved through the SpellFeedback "ward_block"
+			// cue; Aura had no prior impact sound. Skip the generic FormVisual
+			// impact sound to avoid adding/doubling audio.
+			return;
+		}
 		Vec3 point = new Vec3(payload.x(), payload.y(), payload.z());
 		if (listener.distanceToSqr(point) > MAX_PARTICLE_DISTANCE * MAX_PARTICLE_DISTANCE) {
 			return;

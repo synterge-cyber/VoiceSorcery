@@ -18,6 +18,7 @@ import dev.voicesorcery.balance.SpellPower;
 import dev.voicesorcery.balance.WandTier;
 import dev.voicesorcery.blueprint.Blueprint;
 import dev.voicesorcery.config.ServerConfig;
+import dev.voicesorcery.network.FormVisualS2C;
 import dev.voicesorcery.program.SpellDocument;
 import dev.voicesorcery.program.compile.CompiledOp;
 import dev.voicesorcery.program.compile.CompiledSpell;
@@ -483,27 +484,48 @@ public final class CastInstanceService {
 		if (anchor == null || lastServer == null) {
 			return;
 		}
-		if (anchor.kind() != EmitterKind.ZONE && anchor.kind() != EmitterKind.SIGIL) {
+		if (anchor.kind() != EmitterKind.ZONE && anchor.kind() != EmitterKind.SIGIL
+				&& anchor.kind() != EmitterKind.AURA) {
 			return;
 		}
 		try {
-			Vec3 center = anchor.fixedCenter();
 			ServerLevel level = lastServer.getLevel(anchor.dimension());
-			if (center == null || level == null) {
+			if (level == null) {
 				return;
 			}
-			String form = anchorForm(anchor.kind());
+			Vec3 center;
+			if (anchor.kind() == EmitterKind.AURA) {
+				ServerPlayer owner = lastServer.getPlayerList().getPlayer(anchor.ownerId());
+				if (owner == null || owner.isRemoved()) {
+					return;
+				}
+				center = anchorCenter(anchor, owner);
+			} else {
+				center = anchor.fixedCenter();
+			}
+			if (center == null) {
+				return;
+			}
 			double extent = anchor.visualRadius();
-			FormVisualEvents.sendNearby(level, center, () -> FormVisualEvents.anchorEnd(
-					anchor.anchorId(), form, anchor.visualEffect(), anchor.visualMutation(), center,
-					anchor.visualRadius(), anchor.visualWeight(), anchor.visualMagnitude()), extent);
+			Vec3 emitCenter = center;
+			if (anchor.kind() == EmitterKind.AURA) {
+				FormVisualEvents.sendNearby(level, emitCenter, () -> FormVisualEvents.auraEnd(
+						anchor.anchorId(), anchor.visualEffect(), anchor.visualMutation(), emitCenter,
+						anchor.visualRadius(), anchor.visualWeight(), anchor.visualMagnitude()), extent);
+			} else {
+				String form = anchorForm(anchor.kind());
+				FormVisualEvents.sendNearby(level, emitCenter, () -> FormVisualEvents.anchorEnd(
+						anchor.anchorId(), form, anchor.visualEffect(), anchor.visualMutation(), emitCenter,
+						anchor.visualRadius(), anchor.visualWeight(), anchor.visualMagnitude()), extent);
+			}
 		} catch (RuntimeException exception) {
 			VoiceSorcery.LOGGER.debug("Could not emit anchor end visual: {}", exception.getMessage());
 		}
 	}
 
 	private static String anchorForm(EmitterKind kind) {
-		return kind == EmitterKind.SIGIL ? "sigil" : kind == EmitterKind.ZONE ? "zone" : "";
+		return kind == EmitterKind.SIGIL ? "sigil" : kind == EmitterKind.ZONE ? "zone"
+				: kind == EmitterKind.AURA ? "aura" : "";
 	}
 
 	private boolean schedule(CastInstance instance, long dueTick, ScheduledProgramTask.ProgramTask task) {
@@ -679,8 +701,10 @@ public final class CastInstanceService {
 			Vec3 endpoint = resolveProgramBeamEndpoint(level, ctx.caster(), center, direction, maxLength);
 			double extent = center.distanceTo(endpoint);
 			long visualId = FormVisualEvents.nextVisualId();
+			int casterEntityId = ctx.caster() == null ? -1 : ctx.caster().getId();
 			FormVisualEvents.sendBeam(level, center, endpoint, () -> FormVisualEvents.beam(
-					visualId, effectId, mutationId, center, endpoint, 0, weight, magnitude), extent);
+					visualId, effectId, mutationId, center, endpoint, 0, weight, magnitude,
+					casterEntityId), extent);
 			double impactRadius = resolvedOp == null ? 0.0
 					: resolvedOp.burst().enabled() ? resolvedOp.burst().radius() : resolvedOp.radius();
 			long impactId = FormVisualEvents.nextVisualId();
@@ -859,38 +883,58 @@ public final class CastInstanceService {
 		EffectNode visualEffectNode = findVisualEffect(null, actions);
 		Identifier visualEffect = visualEffectNode == null ? null : visualEffectNode.effect();
 		Identifier visualMutation = visualEffectNode == null ? null : visualEffectNode.mutation();
-		double visualRadius = Math.max(0.5, emitter.radius() > 0.0 ? emitter.radius()
-				: shape.radius() > 0.0 ? shape.radius() : 2.0);
+		ResolvedCastPlan plan = ctx.instance().resolvedPlan();
+		ResolvedOperation resolvedOp = plan == null ? null : plan.operation(emitterOp.nodeId());
+		if (visualEffect == null && resolvedOp != null) {
+			visualEffect = resolvedOp.effect();
+			visualMutation = resolvedOp.mutation();
+		}
+		double resolvedRadius = resolvedOp != null && resolvedOp.radius() > 0.0
+				? resolvedOp.radius() : 0.0;
+		double visualRadius = Math.max(0.1, Math.min(FormVisualS2C.MAX_RADIUS,
+				resolvedRadius > 0.0 ? resolvedRadius
+						: emitter.radius() > 0.0 ? emitter.radius()
+						: shape.radius() > 0.0 ? shape.radius() : 2.0));
+		int visualWeight = plan == null || plan.cost() == null ? 0 : plan.cost().weight();
+		double visualMagnitude = resolvedOp != null ? resolvedOp.visualMagnitude()
+				: plan != null ? plan.visualMagnitude() : 0.0;
 		int visualDuration = vortexField
 				? Math.max(10, SkyfallGeometry.vortexFieldDurationTicks(count) + 10)
 				: Math.max(10, (count - 1) * spacingTicks + 10);
 		ServerLevel visualLevel = ctx.level();
+		double emitVisualRadius = visualRadius;
+		int emitVisualWeight = visualWeight;
+		double emitVisualMagnitude = visualMagnitude;
+		Identifier emitEffect = visualEffect;
+		Identifier emitMutation = visualMutation;
 		FormVisualEvents.sendNearby(visualLevel, aim, () -> FormVisualEvents.skyfallStart(
-				visualId, visualEffect, visualMutation, aim, visualRadius, spacingBlocks,
-				visualDuration, 0, spacingTicks, count));
+				visualId, emitEffect, emitMutation, aim, emitVisualRadius, spacingBlocks,
+				visualDuration, 0, spacingTicks, count, emitVisualWeight, emitVisualMagnitude),
+				emitVisualRadius);
 		Set<UUID> vortexCrushClaims = new HashSet<>();
 		Runnable vortexPulseVisual = vortexField
 				? () -> FormVisualEvents.sendNearby(visualLevel, aim, () -> FormVisualEvents.anchorPulse(
-						visualId, "skyfall", visualEffect, visualMutation, aim, visualRadius, spacingTicks))
+						visualId, "skyfall", emitEffect, emitMutation, aim, emitVisualRadius,
+						spacingTicks, emitVisualWeight, emitVisualMagnitude), emitVisualRadius)
 				: null;
 		for (int i = 0; i < count; i++) {
 			Vec3 impact = SkyfallGeometry.impactPoint(aim, i, count, spacingBlocks);
 			long due = now + (long) i * spacingTicks;
-			ResolvedCastPlan plan = ctx.instance().resolvedPlan();
-			ResolvedOperation resolvedOp = plan == null ? null : plan.operation(emitterOp.nodeId());
 			double burstRadius = resolvedOp != null && resolvedOp.burst().enabled()
 					? resolvedOp.burst().radius() : 0.0;
 			if (i == 0) {
 				executeSkyfallImpact(ctx, impactActions, actions, shape, impact, targetCap, burstRadius);
 				FormVisualEvents.sendNearby(visualLevel, impact, () -> FormVisualEvents.skyfallImpact(
-						visualId, visualEffect, visualMutation, impact, visualRadius, count));
+						visualId, emitEffect, emitMutation, impact, emitVisualRadius, count,
+						emitVisualWeight, emitVisualMagnitude), emitVisualRadius);
 			} else {
 				Vec3 landingPoint = impact;
 				if (!scheduleSkyfallForContext(ctx, due, shape, impact, targetCap, impactActions, actions,
 						burstRadius, () ->
 						FormVisualEvents.sendNearby(visualLevel, landingPoint,
-								() -> FormVisualEvents.skyfallImpact(visualId, visualEffect, visualMutation,
-										landingPoint, visualRadius, count)))) {
+								() -> FormVisualEvents.skyfallImpact(visualId, emitEffect,
+										emitMutation, landingPoint, emitVisualRadius, count,
+										emitVisualWeight, emitVisualMagnitude), emitVisualRadius))) {
 					break;
 				}
 			}
@@ -1677,6 +1721,19 @@ public final class CastInstanceService {
 					visualId, form, startEffect, startMutation, fixedCenter, startRadius,
 					visualDuration, armDelay, pulseInterval, 0, startWeight, startMagnitude),
 					startRadius);
+		} else if (kind == EmitterKind.AURA) {
+			Vec3 auraCenter = anchorCenter(anchor, ctx.caster());
+			int visualDuration = (int) Math.max(1L, Math.min(Integer.MAX_VALUE, anchor.expiryTick() - now));
+			int pulseInterval = anchor.intervalTicks();
+			long visualId = anchor.anchorId();
+			Identifier startEffect = visualEffect;
+			Identifier startMutation = visualMutation;
+			double startRadius = visualRadius;
+			int startWeight = visualWeight;
+			double startMagnitude = visualMagnitude;
+			FormVisualEvents.sendNearby(level, auraCenter, () -> FormVisualEvents.auraStart(
+					visualId, startEffect, startMutation, auraCenter, startRadius,
+					visualDuration, pulseInterval, startWeight, startMagnitude), startRadius);
 		}
 		updateMaxima();
 	}
@@ -1778,14 +1835,22 @@ public final class CastInstanceService {
 		int targetCap = anchor.sourceOp() instanceof CompiledOp.EmitterOp emitter ? emitter.node().maxTargets() : 8;
 		ProgramRuntimeContext ctx = new ProgramRuntimeContext(level, owner, instance, config,
 				config.toBalanceDefaults(), center, direction, instance.power(), new CastHits(), 0, null, anchor);
-		if (anchor.kind() == EmitterKind.ZONE || anchor.kind() == EmitterKind.SIGIL) {
-			String form = anchorForm(anchor.kind());
+		if (anchor.kind() == EmitterKind.ZONE || anchor.kind() == EmitterKind.SIGIL
+				|| anchor.kind() == EmitterKind.AURA) {
 			Vec3 pulseCenter = center;
 			double pulseRadius = anchor.visualRadius();
-			FormVisualEvents.sendNearby(level, pulseCenter, () -> FormVisualEvents.anchorPulse(
-					anchor.anchorId(), form, anchor.visualEffect(), anchor.visualMutation(),
-					pulseCenter, pulseRadius, anchor.intervalTicks(),
-					anchor.visualWeight(), anchor.visualMagnitude()), pulseRadius);
+			if (anchor.kind() == EmitterKind.AURA) {
+				FormVisualEvents.sendNearby(level, pulseCenter, () -> FormVisualEvents.auraPulse(
+						anchor.anchorId(), anchor.visualEffect(), anchor.visualMutation(),
+						pulseCenter, pulseRadius, anchor.intervalTicks(),
+						anchor.visualWeight(), anchor.visualMagnitude()), pulseRadius);
+			} else {
+				String form = anchorForm(anchor.kind());
+				FormVisualEvents.sendNearby(level, pulseCenter, () -> FormVisualEvents.anchorPulse(
+						anchor.anchorId(), form, anchor.visualEffect(), anchor.visualMutation(),
+						pulseCenter, pulseRadius, anchor.intervalTicks(),
+						anchor.visualWeight(), anchor.visualMagnitude()), pulseRadius);
+			}
 		}
 		// Non-trigger pulse actions
 		for (CompiledOp action : anchor.actionOps()) {
@@ -1980,16 +2045,26 @@ public final class CastInstanceService {
 			}
 		}
 		if (anchor != null) {
-			if (anchor.kind() == EmitterKind.ZONE || anchor.kind() == EmitterKind.SIGIL) {
+			if (anchor.kind() == EmitterKind.ZONE || anchor.kind() == EmitterKind.SIGIL
+					|| anchor.kind() == EmitterKind.AURA) {
 				ServerLevel visualLevel = baseCtx.level();
 				if (visualLevel != null) {
-					String form = anchorForm(anchor.kind());
-					Vec3 impactPoint = effectiveCenter;
+					Vec3 impactPoint = anchor.kind() == EmitterKind.AURA
+							? anchorCenter(anchor, baseCtx.caster()) : effectiveCenter;
 					double impactRadius = anchor.visualRadius();
-					FormVisualEvents.sendNearby(visualLevel, impactPoint, () -> FormVisualEvents.anchorImpact(
-							anchor.anchorId(), form, anchor.visualEffect(), anchor.visualMutation(),
-							impactPoint, impactRadius, anchor.visualWeight(), anchor.visualMagnitude()),
-							impactRadius);
+					if (anchor.kind() == EmitterKind.AURA) {
+						FormVisualEvents.sendNearby(visualLevel, impactPoint, () ->
+								FormVisualEvents.auraImpact(anchor.anchorId(), anchor.visualEffect(),
+										anchor.visualMutation(), impactPoint, impactRadius, 0,
+										anchor.visualWeight(), anchor.visualMagnitude()), impactRadius);
+					} else {
+						String form = anchorForm(anchor.kind());
+						FormVisualEvents.sendNearby(visualLevel, impactPoint, () ->
+								FormVisualEvents.anchorImpact(anchor.anchorId(), form,
+										anchor.visualEffect(), anchor.visualMutation(),
+										impactPoint, impactRadius, anchor.visualWeight(),
+										anchor.visualMagnitude()), impactRadius);
+					}
 				}
 			}
 			instance.setActiveTriggers(activeTriggersForInstance(instance.castId()));

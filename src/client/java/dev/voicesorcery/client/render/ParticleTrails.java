@@ -12,11 +12,11 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Client-only spell feedback audio cues plus legacy particle bursts for forms
- * not yet migrated to ActiveSpellVfxManager. Migrated Batch A/B cues (Flick,
- * Cone, Beam, Split, Pierce, Chain, Zone, Blink, Detonate and shared impact)
- * keep their localized audio here with no duplicate legacy particles; no
- * gameplay state is derived from visuals.
+ * Client-only spell feedback audio cues plus simple legacy damage feedback
+ * particles. All spell form/impact/ward/shock-chain visuals are rendered by
+ * ActiveSpellVfxManager; their localized audio stays here with no duplicate
+ * legacy particles. damage_immune/damage_resisted retain their simple ring
+ * feedback untouched. No gameplay state is derived from visuals.
  */
 public final class ParticleTrails {
 	private ParticleTrails() {
@@ -45,18 +45,11 @@ public final class ParticleTrails {
 				playAt(level, impactSound(effect), center, 0.8f, 1.0f);
 			}
 			case "ward" -> {
-				ring(level, ParticleTypes.END_ROD, center.add(0.0, 0.9, 0.0), 8, 0.75, 0.02);
-				ring(level, ParticleTypes.ENCHANT, center.add(0.0, 0.9, 0.0), 6, 0.6, 0.05);
+				// Ward model/particles are rendered by ActiveSpellVfxManager.
 				playAt(level, ModSounds.WARD_SHIMMER, center, 0.8f, 1.0f);
 			}
 			case "ward_block" -> {
-				for (int i = 0; i < 8; i++) {
-					double angle = (Math.PI * 2.0 * i) / 8.0;
-					level.addParticle(ParticleTypes.CRIT,
-							center.x + Math.cos(angle) * 0.7, center.y + 1.0 + Math.sin(angle) * 0.5,
-							center.z + Math.sin(angle) * 0.7,
-							Math.cos(angle) * 0.12, 0.08, Math.sin(angle) * 0.12);
-				}
+				// Ward trigger recoil animation + ripple are rendered by ActiveSpellVfxManager.
 				playAt(level, ModSounds.WARD_BLOCK, center, 0.9f, 1.0f);
 			}
 			case "blink" -> {
@@ -64,7 +57,7 @@ public final class ParticleTrails {
 				playAt(level, ModSounds.BLINK_ARRIVAL, center, 0.8f, 1.0f);
 			}
 			case "shock_chain" -> {
-				ring(level, ParticleTypes.ELECTRIC_SPARK, center, 6, 0.22, 0.06);
+				// Chain lightning arc is rendered by ActiveSpellVfxManager (Chain form).
 				playAt(level, ModSounds.SHOCK_IMPACT, center, 0.6f, 1.35f);
 			}
 			case "beam_cast" -> {

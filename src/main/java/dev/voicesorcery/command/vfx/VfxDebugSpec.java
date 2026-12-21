@@ -19,8 +19,14 @@ public record VfxDebugSpec(
 		@Nullable String modifier,
 		double radius,
 		double range,
-		int weight
+		int weight,
+		boolean triggerPreview
 ) {
+	/** Compatibility constructor for callers that do not request trigger preview. */
+	public VfxDebugSpec(String form, String effect, @Nullable String modifier,
+			double radius, double range, int weight) {
+		this(form, effect, modifier, radius, range, weight, false);
+	}
 	public static final double DEFAULT_RADIUS = 2.0;
 	public static final double DEFAULT_RANGE = 12.0;
 	public static final int DEFAULT_WEIGHT = 2;
@@ -52,6 +58,7 @@ public record VfxDebugSpec(
 			return ParseResult.failure("Missing VFX effect");
 		}
 		String modifier = null;
+		boolean triggerPreview = false;
 		double radius = DEFAULT_RADIUS;
 		double range = DEFAULT_RANGE;
 		double weightValue = DEFAULT_WEIGHT;
@@ -90,10 +97,15 @@ public record VfxDebugSpec(
 							}
 						}
 					} else {
+						String tokenId = VfxDebugRegistry.normalizeId(token);
+						if ("trigger".equals(tokenId) || "pulse".equals(tokenId)) {
+							triggerPreview = true;
+							continue;
+						}
 						if (modifier != null) {
 							return ParseResult.failure("Unexpected VFX argument: " + token);
 						}
-						modifier = VfxDebugRegistry.normalizeId(token);
+						modifier = tokenId;
 						if (modifier.isEmpty()) {
 							return ParseResult.failure("Invalid VFX modifier: " + token);
 						}
@@ -103,7 +115,8 @@ public record VfxDebugSpec(
 		}
 		int weight = (int) Math.round(Math.max(0.0, weightValue));
 		weight = Math.max(0, Math.min(FormVisualS2C.MAX_WEIGHT, weight));
-		return ParseResult.success(new VfxDebugSpec(normalizedForm, normalizedEffect, modifier, radius, range, weight));
+		return ParseResult.success(new VfxDebugSpec(normalizedForm, normalizedEffect, modifier,
+				radius, range, weight, triggerPreview));
 	}
 
 	private static double clampFinite(double value, double min, double max) {

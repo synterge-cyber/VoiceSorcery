@@ -86,6 +86,21 @@ processResources {
 	filesMatching("fabric.mod.json") {
 		expand "version": version
 	}
+
+	// GeckoLib 5.4.7 loads baked assets from geckolib/models/** and
+	// geckolib/animations/** while the Phase 3 model contract keeps the
+	// canonical source files under geo/spells/ and animations/spells/.
+	// Mirror the migrated models into GeckoLib's runtime resource paths.
+	from("src/main/resources/assets/voicesorcery/geo/spells") {
+		include "sigil_rings.geo.json", "skyfall_meteor.geo.json",
+				"ward_plate.geo.json", "aura_shards.geo.json"
+		into "assets/voicesorcery/geckolib/models/spells"
+	}
+	from("src/main/resources/assets/voicesorcery/animations/spells") {
+		include "sigil_rings.animation.json", "skyfall_meteor.animation.json",
+				"ward_plate.animation.json", "aura_shards.animation.json"
+		into "assets/voicesorcery/geckolib/animations/spells"
+	}
 }
 
 tasks.withType(JavaCompile).configureEach {

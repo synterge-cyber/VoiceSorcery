@@ -43,7 +43,8 @@ public record FormVisualS2C(
 		int intervalTicks,
 		int count,
 		int weight,
-		double visualMagnitude
+		double visualMagnitude,
+		int casterEntityId
 ) implements CustomPacketPayload {
 	public static final Type<FormVisualS2C> TYPE = new Type<>(VoiceSorcery.id("form_visual"));
 	public static final StreamCodec<RegistryFriendlyByteBuf, FormVisualS2C> STREAM_CODEC =
@@ -106,6 +107,34 @@ public record FormVisualS2C(
 		count = clampInt(count, 0, MAX_COUNT);
 		weight = clampInt(weight, 0, MAX_WEIGHT);
 		visualMagnitude = clampFinite(visualMagnitude, 0.0, MAX_VISUAL_MAGNITUDE);
+		casterEntityId = Math.max(-1, casterEntityId);
+	}
+
+	/** Backward-compatible constructor without caster identity (casterEntityId = -1). */
+	public FormVisualS2C(
+			long visualId,
+			Action action,
+			String form,
+			String effect,
+			String mutation,
+			double x,
+			double y,
+			double z,
+			double dx,
+			double dy,
+			double dz,
+			double radius,
+			double halfAngle,
+			double spacing,
+			int durationTicks,
+			int delayTicks,
+			int intervalTicks,
+			int count,
+			int weight,
+			double visualMagnitude
+	) {
+		this(visualId, action, form, effect, mutation, x, y, z, dx, dy, dz, radius, halfAngle,
+				spacing, durationTicks, delayTicks, intervalTicks, count, weight, visualMagnitude, -1);
 	}
 
 	/** Backward-compatible constructor for form builders without weight/magnitude data. */
@@ -130,7 +159,7 @@ public record FormVisualS2C(
 			int count
 	) {
 		this(visualId, action, form, effect, mutation, x, y, z, dx, dy, dz, radius, halfAngle, spacing,
-				durationTicks, delayTicks, intervalTicks, count, 0, 0.0);
+				durationTicks, delayTicks, intervalTicks, count, 0, 0.0, -1);
 	}
 
 	/** Resolved visual extent used by clients for scale/falloff; cosmetic only. */
@@ -201,6 +230,7 @@ public record FormVisualS2C(
 		buffer.writeVarInt(count);
 		buffer.writeVarInt(weight);
 		buffer.writeDouble(visualMagnitude);
+		buffer.writeVarInt(casterEntityId);
 	}
 
 	private static FormVisualS2C read(RegistryFriendlyByteBuf buffer) {
@@ -224,7 +254,8 @@ public record FormVisualS2C(
 				buffer.readVarInt(),
 				buffer.readVarInt(),
 				buffer.readVarInt(),
-				buffer.readDouble()
+				buffer.readDouble(),
+				buffer.readVarInt()
 		);
 	}
 

@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 import dev.voicesorcery.client.voice.ClientConfig;
 import dev.voicesorcery.network.FormVisualS2C;
@@ -33,6 +34,10 @@ public final class ActiveSpellVfxManager {
 	public static final String FORM_ZONE = "zone";
 	public static final String FORM_BLINK = "blink";
 	public static final String FORM_DETONATE = "detonate";
+	public static final String FORM_SIGIL = "sigil";
+	public static final String FORM_WARD = "ward";
+	public static final String FORM_SKYFALL = "skyfall";
+	public static final String FORM_AURA = "aura";
 	public static final int MAX_ACTIVE_VISUALS = 64;
 	public static final int MAX_ONE_SHOTS = 48;
 	public static final int MAX_DURATION_TICKS = 6000;
@@ -49,8 +54,22 @@ public final class ActiveSpellVfxManager {
 	public static final int BLINK_MIN_DURATION_TICKS = 14;
 	public static final int BLINK_MAX_DURATION_TICKS = 16;
 	public static final int DETONATE_DEFAULT_DURATION_TICKS = 16;
+	public static final int SIGIL_DEFAULT_DURATION_TICKS = 200;
+	public static final int SIGIL_DEFAULT_INTERVAL_TICKS = 20;
+	public static final int WARD_DEFAULT_DURATION_TICKS = 100;
+	public static final int SKYFALL_DEFAULT_DURATION_TICKS = 40;
+	public static final int SKYFALL_DEFAULT_INTERVAL_TICKS = 10;
+	public static final int AURA_DEFAULT_DURATION_TICKS = 100;
+	public static final int AURA_DEFAULT_INTERVAL_TICKS = 20;
+	public static final int GECKO_PULSE_DURATION_TICKS = 12;
 	public static final double DETONATE_DEFAULT_RADIUS = 6.0;
 	public static final double BLINK_DEFAULT_EXTENT = 1.25;
+	public static final double SIGIL_DEFAULT_EXTENT = 2.5;
+	public static final double WARD_DEFAULT_EXTENT = 2.0;
+	public static final double SKYFALL_DEFAULT_EXTENT = 2.0;
+	public static final double AURA_DEFAULT_EXTENT = 3.0;
+	/** Ticks a Ward keeps its block-recoil aim toward the attacker before returning to caster look. */
+	public static final int WARD_RECOIL_AIM_TICKS = 10;
 	public static final int ONE_SHOT_DURATION_TICKS = 8;
 	public static final double BASE_CULL_DISTANCE = 64.0;
 	public static final double CULL_EXTENT_MARGIN = 16.0;
@@ -58,6 +77,29 @@ public final class ActiveSpellVfxManager {
 	public static final int MAX_PARTICLES_PER_TICK_REDUCED = 32;
 	public static final int MAX_PARTICLES_PER_VISUAL_FULL = 8;
 	public static final int MAX_PARTICLES_PER_VISUAL_REDUCED = 3;
+
+	/** Per-frame interpolated caster pose used for smooth Ward follow (pure-Java data). */
+	public record WardAnchor(double x, double y, double z, double dx, double dy, double dz) {
+		public boolean hasDirection() {
+			double lengthSq = dx * dx + dy * dy + dz * dz;
+			return Double.isFinite(lengthSq) && lengthSq > 1.0E-8;
+		}
+
+		public boolean hasPosition() {
+			return Double.isFinite(x) && Double.isFinite(y) && Double.isFinite(z);
+		}
+	}
+
+	/** Client-side camera/caster query kept behind a pure-Java boundary for tests. */
+	public interface WardViewResolver {
+		@Nullable WardAnchor sampleAnchor(int casterEntityId);
+		boolean isSelfFirstPerson(int casterEntityId);
+
+		/** True when the local view is the local player's first-person camera. */
+		default boolean isFirstPersonCamera() {
+			return false;
+		}
+	}
 
 	/** Immutable active beam/chain visual. */
 	public record ActiveVisual(
@@ -84,7 +126,13 @@ public final class ActiveSpellVfxManager {
 			long startedAtTick,
 			double reach,
 			double cullDistance,
-			long endedAtTick
+			long endedAtTick,
+			int delayTicks,
+			int intervalTicks,
+			long triggerAtTick,
+			double spacing,
+			int casterEntityId,
+			long wardAimUntilTick
 	) {
 		public ActiveVisual {
 			form = form == null ? "" : form.trim().toLowerCase(Locale.ROOT);
@@ -102,6 +150,12 @@ public final class ActiveSpellVfxManager {
 			reach = Math.max(0.0, reach);
 			cullDistance = Math.max(BASE_CULL_DISTANCE, cullDistance);
 			endedAtTick = endedAtTick < 0L ? -1L : endedAtTick;
+			delayTicks = Math.max(0, Math.min(durationTicks, delayTicks));
+			intervalTicks = Math.max(0, intervalTicks);
+			triggerAtTick = triggerAtTick < 0L ? -1L : triggerAtTick;
+			spacing = Double.isFinite(spacing) ? Math.max(0.0, spacing) : 0.0;
+			casterEntityId = Math.max(-1, casterEntityId);
+			wardAimUntilTick = wardAimUntilTick < 0L ? -1L : wardAimUntilTick;
 		}
 
 		public boolean isBeam() {
@@ -140,6 +194,26 @@ public final class ActiveSpellVfxManager {
 			return FORM_DETONATE.equals(form);
 		}
 
+		public boolean isSigil() {
+			return FORM_SIGIL.equals(form);
+		}
+
+		public boolean isWard() {
+			return FORM_WARD.equals(form);
+		}
+
+		public boolean isSkyfall() {
+			return FORM_SKYFALL.equals(form);
+		}
+
+		public boolean isAura() {
+			return FORM_AURA.equals(form);
+		}
+
+		public boolean isGeckoForm() {
+			return isSigil() || isWard() || isSkyfall() || isAura();
+		}
+
 		public boolean isEnding(long nowTick) {
 			return endedAtTick >= 0L && nowTick >= endedAtTick;
 		}
@@ -151,7 +225,66 @@ public final class ActiveSpellVfxManager {
 			return new ActiveVisual(visualId, sequence, form, effect, mutation, profile,
 					x, y, z, dx, dy, dz, length, radius, halfAngle, count, weight, magnitude,
 					weightScale, durationTicks, startedAtTick, reach, cullDistance,
-					Math.max(0L, tick));
+					Math.max(0L, tick), delayTicks, intervalTicks, triggerAtTick, spacing,
+					casterEntityId, wardAimUntilTick);
+		}
+
+		/**
+		 * Records a PULSE/IMPACT trigger for a GeckoLib hybrid visual. Non-zero
+		 * payload direction also refreshes the outward facing direction (used by
+		 * Ward impact recoil toward the attacker).
+		 */
+		public ActiveVisual withTrigger(long tick, double newDx, double newDy, double newDz) {
+			return withTriggerAndPosition(tick, x, y, z, false, newDx, newDy, newDz, wardAimUntilTick);
+		}
+
+		/**
+		 * Ward/Aura PULSE/IMPACT events carry the caster's current position (and
+		 * Ward outward direction). Sigil/Skyfall events keep their fixed anchor center.
+		 */
+		public ActiveVisual withWardState(long tick, double newX, double newY, double newZ,
+				double newDx, double newDy, double newDz) {
+			return withTriggerAndPosition(tick, newX, newY, newZ, true, newDx, newDy, newDz, -1L);
+		}
+
+		/** Ward IMPACT keeps the attacker-facing aim for a short block-recoil window. */
+		public ActiveVisual withWardImpactState(long tick, double newX, double newY, double newZ,
+				double newDx, double newDy, double newDz) {
+			return withTriggerAndPosition(tick, newX, newY, newZ, true, newDx, newDy, newDz,
+					tick + WARD_RECOIL_AIM_TICKS);
+		}
+
+		public ActiveVisual withAuraState(long tick, double newX, double newY, double newZ) {
+			return withTriggerAndPosition(tick, newX, newY, newZ, true, dx, dy, dz, wardAimUntilTick);
+		}
+
+		private ActiveVisual withTriggerAndPosition(long tick, double newX, double newY, double newZ,
+				boolean move, double newDx, double newDy, double newDz, long newWardAimUntilTick) {
+			double dxOut = dx;
+			double dyOut = dy;
+			double dzOut = dz;
+			double lengthSq = newDx * newDx + newDy * newDy + newDz * newDz;
+			if (Double.isFinite(lengthSq) && lengthSq > 1.0E-8) {
+				double inv = 1.0 / Math.sqrt(lengthSq);
+				dxOut = newDx * inv;
+				dyOut = newDy * inv;
+				dzOut = newDz * inv;
+			}
+			double xOut = move && Double.isFinite(newX) ? newX : x;
+			double yOut = move && Double.isFinite(newY) ? newY : y;
+			double zOut = move && Double.isFinite(newZ) ? newZ : z;
+			return new ActiveVisual(visualId, sequence, form, effect, mutation, profile,
+					xOut, yOut, zOut, dxOut, dyOut, dzOut, length, radius, halfAngle, count, weight,
+					magnitude, weightScale, durationTicks, startedAtTick, reach, cullDistance,
+					endedAtTick, delayTicks, intervalTicks, Math.max(0L, tick), spacing,
+					casterEntityId, newWardAimUntilTick);
+		}
+
+		public float triggerAgeTicks(long nowTick, float partialTick) {
+			if (triggerAtTick < 0L) {
+				return -1.0f;
+			}
+			return Math.max(0.0f, (nowTick - triggerAtTick) + partialTick);
 		}
 
 		public long ageTicks(long nowTick) {
@@ -188,6 +321,9 @@ public final class ActiveSpellVfxManager {
 		private final double x;
 		private final double y;
 		private final double z;
+		private final double dx;
+		private final double dy;
+		private final double dz;
 		private final double radius;
 		private final int count;
 		private final int weight;
@@ -198,12 +334,14 @@ public final class ActiveSpellVfxManager {
 		private final double reach;
 		private final double cullDistance;
 		private final boolean zonePulse;
+		private final boolean pulseEvent;
 		private boolean particlesEmitted;
 
 		OneShot(long sequence, long visualId, String form, String effect, String mutation,
-				EffectVfxProfile profile, double x, double y, double z, double radius, int count,
+				EffectVfxProfile profile, double x, double y, double z,
+				double dx, double dy, double dz, double radius, int count,
 				int weight, float weightScale, double magnitude, int durationTicks, long startedAtTick,
-				double reach, double cullDistance, boolean zonePulse) {
+				double reach, double cullDistance, boolean zonePulse, boolean pulseEvent) {
 			this.visualId = visualId;
 			this.sequence = sequence;
 			this.form = form;
@@ -213,6 +351,17 @@ public final class ActiveSpellVfxManager {
 			this.x = x;
 			this.y = y;
 			this.z = z;
+			double vectorSq = dx * dx + dy * dy + dz * dz;
+			if (Double.isFinite(vectorSq) && vectorSq > 1.0E-8) {
+				double inv = 1.0 / Math.sqrt(vectorSq);
+				this.dx = dx * inv;
+				this.dy = dy * inv;
+				this.dz = dz * inv;
+			} else {
+				this.dx = 0.0;
+				this.dy = 0.0;
+				this.dz = 0.0;
+			}
 			this.radius = Math.max(0.0, radius);
 			this.count = Math.max(0, count);
 			this.weight = Math.max(0, weight);
@@ -223,10 +372,15 @@ public final class ActiveSpellVfxManager {
 			this.reach = Math.max(0.0, reach);
 			this.cullDistance = Math.max(BASE_CULL_DISTANCE, cullDistance);
 			this.zonePulse = zonePulse;
+			this.pulseEvent = pulseEvent;
 		}
 
 		public boolean isZonePulse() {
 			return zonePulse;
+		}
+
+		public boolean isPulseEvent() {
+			return pulseEvent;
 		}
 
 		public long visualId() {
@@ -263,6 +417,18 @@ public final class ActiveSpellVfxManager {
 
 		public double z() {
 			return z;
+		}
+
+		public double dx() {
+			return dx;
+		}
+
+		public double dy() {
+			return dy;
+		}
+
+		public double dz() {
+			return dz;
 		}
 
 		public double radius() {
@@ -415,7 +581,9 @@ public final class ActiveSpellVfxManager {
 				|| FORM_FLICK.equals(form) || FORM_CONE.equals(form)
 				|| FORM_SPLIT.equals(form) || FORM_PIERCE.equals(form)
 				|| FORM_ZONE.equals(form) || FORM_BLINK.equals(form)
-				|| FORM_DETONATE.equals(form);
+				|| FORM_DETONATE.equals(form) || FORM_SIGIL.equals(form)
+				|| FORM_WARD.equals(form) || FORM_SKYFALL.equals(form)
+				|| FORM_AURA.equals(form);
 	}
 
 	public static double cullDistanceFor(double reach) {
@@ -440,14 +608,28 @@ public final class ActiveSpellVfxManager {
 	 */
 	public static boolean shouldRunBloom(@Nullable ClientConfig.VfxDetail detail,
 			boolean irisShaderPackActive, @Nullable SpellRenderState.Snapshot snapshot) {
+		return shouldRunBloom(detail, irisShaderPackActive, snapshot, false);
+	}
+
+	/**
+	 * Bloom policy with explicit glowing voxel/flipbook particle participation.
+	 * Full detail in vanilla runs the offscreen halo when at least one glowing
+	 * draw item was extracted OR the R2 particle system holds bloom-eligible
+	 * CORE/MID cubes or additive flipbook sprites.
+	 */
+	public static boolean shouldRunBloom(@Nullable ClientConfig.VfxDetail detail,
+			boolean irisShaderPackActive, @Nullable SpellRenderState.Snapshot snapshot,
+			boolean hasGlowParticles) {
 		if (detail == null || detail == ClientConfig.VfxDetail.OFF || irisShaderPackActive) {
 			return false;
 		}
-		if (snapshot == null || snapshot.isEmpty()
-				|| snapshot.detail() == ClientConfig.VfxDetail.OFF) {
+		if (snapshot == null || snapshot.detail() == ClientConfig.VfxDetail.OFF) {
 			return false;
 		}
-		return detail == ClientConfig.VfxDetail.FULL;
+		if (detail != ClientConfig.VfxDetail.FULL) {
+			return false;
+		}
+		return !snapshot.isEmpty() || hasGlowParticles;
 	}
 
 	public boolean accept(FormVisualS2C payload, long nowTick, ClientConfig.VfxDetail detail) {
@@ -484,6 +666,18 @@ public final class ActiveSpellVfxManager {
 				if (FORM_ZONE.equals(form)) {
 					duration = rawDuration > 0 ? rawDuration : ZONE_DEFAULT_DURATION_TICKS;
 					duration = Math.max(1, Math.min(MAX_DURATION_TICKS, duration));
+				} else if (FORM_SIGIL.equals(form)) {
+					duration = rawDuration > 0 ? rawDuration : SIGIL_DEFAULT_DURATION_TICKS;
+					duration = Math.max(1, Math.min(MAX_DURATION_TICKS, duration));
+				} else if (FORM_WARD.equals(form)) {
+					duration = rawDuration > 0 ? rawDuration : WARD_DEFAULT_DURATION_TICKS;
+					duration = Math.max(1, Math.min(MAX_DURATION_TICKS, duration));
+				} else if (FORM_SKYFALL.equals(form)) {
+					duration = rawDuration > 0 ? rawDuration : SKYFALL_DEFAULT_DURATION_TICKS;
+					duration = Math.max(1, Math.min(MAX_DURATION_TICKS, duration));
+				} else if (FORM_AURA.equals(form)) {
+					duration = rawDuration > 0 ? rawDuration : AURA_DEFAULT_DURATION_TICKS;
+					duration = Math.max(1, Math.min(MAX_DURATION_TICKS, duration));
 				} else if (FORM_BLINK.equals(form)) {
 					duration = rawDuration > 0
 							? Math.max(BLINK_MIN_DURATION_TICKS,
@@ -505,6 +699,21 @@ public final class ActiveSpellVfxManager {
 					// legacy 6-tick SHORT_VISUAL_TICKS floor so Snap-In/Peak/Dissolve finish.
 					duration = rawDuration > defaultDuration ? rawDuration : defaultDuration;
 					duration = Math.max(1, Math.min(MAX_DURATION_TICKS, duration));
+				}
+				int delayTicks = (FORM_SIGIL.equals(form) || FORM_SKYFALL.equals(form))
+						? Math.max(0, Math.min(duration, payload.delayTicks())) : 0;
+				int intervalTicks = 0;
+				if (FORM_SIGIL.equals(form)) {
+					intervalTicks = payload.intervalTicks() > 0
+							? payload.intervalTicks() : SIGIL_DEFAULT_INTERVAL_TICKS;
+				} else if (FORM_WARD.equals(form)) {
+					intervalTicks = payload.intervalTicks();
+				} else if (FORM_SKYFALL.equals(form)) {
+					intervalTicks = payload.intervalTicks() > 0
+							? payload.intervalTicks() : SKYFALL_DEFAULT_INTERVAL_TICKS;
+				} else if (FORM_AURA.equals(form)) {
+					intervalTicks = payload.intervalTicks() > 0
+							? payload.intervalTicks() : AURA_DEFAULT_INTERVAL_TICKS;
 				}
 				double length;
 				double halfAngle = payload.halfAngle();
@@ -530,13 +739,33 @@ public final class ActiveSpellVfxManager {
 						profile, payload.x(), payload.y(), payload.z(), dx, dy, dz, length,
 						payload.radius(), halfAngle, payload.count(),
 						payload.weight(), payload.magnitude(), payload.weightScale(),
-						duration, nowTick, reach, cullDistance, -1L);
+						duration, nowTick, reach, cullDistance, -1L,
+						delayTicks, intervalTicks, -1L, payload.spacing(),
+						payload.casterEntityId(), -1L);
 				active.remove(payload.visualId());
 				active.put(payload.visualId(), visual);
 				evictOverflowVisuals(viewerX, viewerY, viewerZ);
 			}
 			case PULSE, IMPACT -> {
 				ActiveVisual existing = active.get(payload.visualId());
+				if (existing != null && existing.isGeckoForm()) {
+					// GeckoLib hybrid forms play their trigger clip on PULSE/IMPACT
+					// and update their outward facing direction when supplied.
+					ActiveVisual updated;
+					if (existing.isWard()) {
+						updated = action == FormVisualS2C.Action.IMPACT
+									? existing.withWardImpactState(nowTick, payload.x(), payload.y(), payload.z(),
+											payload.dx(), payload.dy(), payload.dz())
+									: existing.withWardState(nowTick, payload.x(), payload.y(), payload.z(),
+											payload.dx(), payload.dy(), payload.dz());
+					} else if (existing.isAura()) {
+						updated = existing.withAuraState(nowTick, payload.x(), payload.y(), payload.z());
+					} else {
+						updated = existing.withTrigger(nowTick, payload.dx(), payload.dy(), payload.dz());
+					}
+					active.put(payload.visualId(), updated);
+					existing = updated;
+				}
 				EffectVfxProfile profile = existing != null
 						? existing.profile()
 						: EffectVfxRegistry.resolvePath(payload.effect());
@@ -553,6 +782,10 @@ public final class ActiveSpellVfxManager {
 					case FORM_ZONE -> existing != null ? existing.radius() : 2.0;
 					case FORM_BLINK -> BLINK_DEFAULT_EXTENT * weightScale;
 					case FORM_DETONATE -> DETONATE_DEFAULT_RADIUS;
+					case FORM_SIGIL -> existing != null ? existing.radius() : SIGIL_DEFAULT_EXTENT;
+					case FORM_WARD -> existing != null ? existing.radius() : WARD_DEFAULT_EXTENT;
+					case FORM_SKYFALL -> existing != null ? existing.radius() : SKYFALL_DEFAULT_EXTENT;
+					case FORM_AURA -> existing != null ? existing.radius() : AURA_DEFAULT_EXTENT;
 					default -> 0.35 * weightScale;
 				};
 				double radius = payload.radius() > 0.0 ? payload.radius() : defaultRadius;
@@ -560,19 +793,39 @@ public final class ActiveSpellVfxManager {
 				double cullDistance = cullDistanceFor(reach);
 				boolean zonePulse = action == FormVisualS2C.Action.PULSE && FORM_ZONE.equals(form);
 				int shotDuration = FORM_DETONATE.equals(form) ? DETONATE_DEFAULT_DURATION_TICKS
-						: (zonePulse ? ZONE_PULSE_DURATION_TICKS : ONE_SHOT_DURATION_TICKS);
+						: (zonePulse ? ZONE_PULSE_DURATION_TICKS
+						: ((FORM_SIGIL.equals(form) || FORM_WARD.equals(form)
+								|| FORM_SKYFALL.equals(form) || FORM_AURA.equals(form))
+								? GECKO_PULSE_DURATION_TICKS : ONE_SHOT_DURATION_TICKS));
 				if (FORM_DETONATE.equals(form) && payload.durationTicks() > 0) {
 					shotDuration = Math.max(1, Math.min(MAX_DURATION_TICKS, payload.durationTicks()));
 				}
 				int shotWeight = existing != null ? existing.weight() : payload.weight();
+				double shotX = payload.x();
+				double shotY = payload.y();
+				double shotZ = payload.z();
+				if (existing != null && existing.isGeckoForm() && shotX == 0.0 && shotY == 0.0 && shotZ == 0.0) {
+					shotX = existing.x();
+					shotY = existing.y();
+					shotZ = existing.z();
+				}
+				double shotDx = payload.dx();
+				double shotDy = payload.dy();
+				double shotDz = payload.dz();
+				if (existing != null && existing.isGeckoForm()
+						&& (shotDx * shotDx + shotDy * shotDy + shotDz * shotDz) < 1.0E-8) {
+					shotDx = existing.dx();
+					shotDy = existing.dy();
+					shotDz = existing.dz();
+				}
 				addOneShot(new OneShot(nextSequence++, payload.visualId(), form, effect, mutation,
-						profile, payload.x(), payload.y(), payload.z(), radius, payload.count(),
+						profile, shotX, shotY, shotZ, shotDx, shotDy, shotDz, radius, payload.count(),
 						shotWeight, weightScale, magnitude, shotDuration, nowTick, reach,
-						cullDistance, zonePulse));
+						cullDistance, zonePulse, action == FormVisualS2C.Action.PULSE));
 			}
 			case END -> {
 				ActiveVisual existing = active.get(payload.visualId());
-				if (existing != null && existing.isZone()) {
+				if (existing != null && (existing.isZone() || existing.isGeckoForm())) {
 					active.put(payload.visualId(), existing.withEndedAt(nowTick));
 				} else {
 					active.remove(payload.visualId());
@@ -619,11 +872,17 @@ public final class ActiveSpellVfxManager {
 	 * Viewer coordinates apply the extent-aware cull distance to particles.
 	 */
 	public List<ParticleSpawn> tick(long nowTick, ClientConfig.VfxDetail detail) {
-		return tick(nowTick, detail, Double.NaN, Double.NaN, Double.NaN);
+		return tick(nowTick, detail, Double.NaN, Double.NaN, Double.NaN, null);
 	}
 
 	public List<ParticleSpawn> tick(long nowTick, ClientConfig.VfxDetail detail,
 			double viewerX, double viewerY, double viewerZ) {
+		return tick(nowTick, detail, viewerX, viewerY, viewerZ, null);
+	}
+
+	public List<ParticleSpawn> tick(long nowTick, ClientConfig.VfxDetail detail,
+			double viewerX, double viewerY, double viewerZ,
+			@Nullable WardViewResolver viewResolver) {
 		currentTick = Math.max(currentTick, nowTick);
 		for (Iterator<Map.Entry<Long, ActiveVisual>> iterator = active.entrySet().iterator(); iterator.hasNext(); ) {
 			if (iterator.next().getValue().expired(currentTick)) {
@@ -644,11 +903,22 @@ public final class ActiveSpellVfxManager {
 				continue;
 			}
 			shot.particlesEmitted = true;
+			if (FORM_BEAM.equals(shot.form())) {
+				// Beam owns its silhouette through crisp 3D voxel cubes and
+				// flipbook pops; never spam vanilla FLAME/LAVA accents.
+				continue;
+			}
 			if (particles.size() >= budget) {
 				continue;
 			}
 			if (hasViewer && distanceSqPoint(shot.x(), shot.y(), shot.z(), viewerX, viewerY, viewerZ)
 					> shot.cullDistance() * shot.cullDistance()) {
+				continue;
+			}
+			if (FORM_WARD.equals(shot.form())
+					&& isSelfFirstPersonWard(active.get(shot.visualId()), viewResolver)) {
+				// First-person caster sees the compact edge-cue flash instead of a
+				// world-space burst/ripple centered in front of the camera.
 				continue;
 			}
 			int base = detail == ClientConfig.VfxDetail.FULL ? 8 : 3;
@@ -667,25 +937,44 @@ public final class ActiveSpellVfxManager {
 			if (visual.expired(currentTick)) {
 				continue;
 			}
+			if (visual.isBeam()) {
+				// Disable legacy vanilla accent particles (e.g. FLAME/LAVA) on
+				// Beam entirely so the R3 voxel swarm owns the silhouette.
+				continue;
+			}
 			if (hasViewer && distanceSqToSegment(visual, viewerX, viewerY, viewerZ)
 					> visual.cullDistance() * visual.cullDistance()) {
 				continue;
 			}
 			int cadence = detail == ClientConfig.VfxDetail.FULL ? 1
-					: (visual.isZone() || visual.isBlink() ? 1 : 3);
+					: (visual.isZone() || visual.isBlink() || visual.isSigil()
+							|| visual.isWard() || visual.isSkyfall() || visual.isAura() ? 1 : 3);
 			if (Math.floorMod(currentTick + visual.visualId(), cadence) != 0L) {
 				continue;
 			}
+			boolean selfFirstPersonWard = isSelfFirstPersonWard(visual, viewResolver);
 			double density = clamp(visual.profile().particleDensityMultiplier(), 0.1, 3.0);
 			int base = detail == ClientConfig.VfxDetail.FULL ? 3 : 2;
 			int want = (int) Math.round(base * density);
 			int cap = detail == ClientConfig.VfxDetail.FULL
 					? MAX_PARTICLES_PER_VISUAL_FULL : MAX_PARTICLES_PER_VISUAL_REDUCED;
 			want = Math.max(1, Math.min(cap, want));
+			if (selfFirstPersonWard) {
+				want = Math.min(want, detail == ClientConfig.VfxDetail.FULL ? 2 : 1);
+			}
 			for (int i = 0; i < want && particles.size() < budget; i++) {
 				long seed = visual.visualId() * 131L + visual.sequence() * 17L
 						+ visual.startedAtTick() * 7L + currentTick * 29L + i * 13L + 0x9E3779B97F4A7C15L;
-				particles.add(activeParticle(visual, i, want, seed, detail, currentTick));
+				if (selfFirstPersonWard) {
+					double a = noise(seed);
+					double b = noise(seed + 5L);
+					double c = noise(seed + 11L);
+					double d = noise(seed + 23L);
+					particles.add(wardSelfFirstPersonParticle(visual, i, want, detail, a, b, c, d,
+							visual.profile().ambientParticle(), visual.profile().impactParticle()));
+				} else {
+					particles.add(activeParticle(visual, i, want, seed, detail, currentTick));
+				}
 			}
 		}
 		tickParticleBudget = particles.size();
@@ -698,12 +987,20 @@ public final class ActiveSpellVfxManager {
 	 */
 	public SpellRenderState.Snapshot extract(long nowTick, float partialTick,
 			ClientConfig.VfxDetail detail, double cameraX, double cameraY, double cameraZ, long gameTime) {
+		return extract(nowTick, partialTick, detail, cameraX, cameraY, cameraZ, gameTime, null);
+	}
+
+	public SpellRenderState.Snapshot extract(long nowTick, float partialTick,
+			ClientConfig.VfxDetail detail, double cameraX, double cameraY, double cameraZ, long gameTime,
+			@Nullable WardViewResolver viewResolver) {
 		if (detail == null || detail == ClientConfig.VfxDetail.OFF) {
 			return SpellRenderState.Snapshot.empty(detail, gameTime);
 		}
 		boolean hasCamera = isFiniteViewer(cameraX, cameraY, cameraZ);
 		float partial = Math.max(0.0f, Math.min(1.0f, Float.isFinite(partialTick) ? partialTick : 0.0f));
 		List<SpellRenderState.Item> items = new ArrayList<>();
+		Set<Long> selfFirstPersonWardIds = new java.util.HashSet<>();
+		Set<Long> selfFirstPersonBeamIds = new java.util.HashSet<>();
 		for (ActiveVisual visual : active.values()) {
 			if (visual.expired(nowTick)) {
 				continue;
@@ -735,15 +1032,53 @@ public final class ActiveSpellVfxManager {
 				case FORM_ZONE -> SpellRenderState.Kind.ZONE;
 				case FORM_BLINK -> SpellRenderState.Kind.BLINK;
 				case FORM_DETONATE -> SpellRenderState.Kind.DETONATE;
+				case FORM_SIGIL -> SpellRenderState.Kind.SIGIL;
+				case FORM_WARD -> SpellRenderState.Kind.WARD;
+				case FORM_SKYFALL -> SpellRenderState.Kind.SKYFALL;
+				case FORM_AURA -> SpellRenderState.Kind.AURA;
 				default -> SpellRenderState.Kind.IMPACT;
 			};
+			double renderX = visual.x();
+			double renderY = visual.y();
+			double renderZ = visual.z();
+			double renderDx = visual.dx();
+			double renderDy = visual.dy();
+			double renderDz = visual.dz();
+			if (isSelfFirstPersonBeam(visual, viewResolver, cameraX, cameraY, cameraZ)) {
+				selfFirstPersonBeamIds.add(visual.visualId());
+			}
+			if (visual.isWard() && viewResolver != null) {
+				if (viewResolver.isSelfFirstPerson(visual.casterEntityId())) {
+					selfFirstPersonWardIds.add(visual.visualId());
+				}
+				WardAnchor anchor = viewResolver.sampleAnchor(visual.casterEntityId());
+				if (anchor != null && anchor.hasPosition()) {
+					renderX = anchor.x();
+					renderY = anchor.y();
+					renderZ = anchor.z();
+					boolean recoilAim = visual.wardAimUntilTick() >= 0L
+							&& nowTick <= visual.wardAimUntilTick();
+					if (!recoilAim && anchor.hasDirection()) {
+						double len = Math.sqrt(anchor.dx() * anchor.dx()
+								+ anchor.dy() * anchor.dy() + anchor.dz() * anchor.dz());
+						if (Double.isFinite(len) && len > 1.0E-8) {
+							renderDx = anchor.dx() / len;
+							renderDy = anchor.dy() / len;
+							renderDz = anchor.dz() / len;
+						}
+					}
+				}
+			}
+			float triggerAgeTicks = visual.triggerAgeTicks(nowTick, partial);
 			items.add(new SpellRenderState.Item(
 					visual.visualId(), visual.sequence(), kind, visual.form(), visual.effect(),
-					visual.mutation(), visual.profile(), visual.x(), visual.y(), visual.z(),
-					visual.dx(), visual.dy(), visual.dz(), visual.length(), visual.halfAngle(),
+					visual.mutation(), visual.profile(), renderX, renderY, renderZ,
+					renderDx, renderDy, renderDz, visual.length(), visual.halfAngle(),
 					visual.weight(), visual.magnitude(), visual.weightScale(), visual.radius(),
 					visual.count(), ageTicks, visual.durationTicks(), progress,
-					ageTicks / 20.0f, ending));
+					ageTicks / 20.0f, ending, visual.delayTicks(), visual.intervalTicks(),
+					triggerAgeTicks < 0.0f ? -1.0f : triggerAgeTicks / 20.0f,
+					visual.spacing(), false));
 		}
 		for (OneShot shot : oneShots) {
 			if (shot.expired(nowTick)) {
@@ -760,14 +1095,21 @@ public final class ActiveSpellVfxManager {
 					? SpellRenderState.Kind.DETONATE
 					: (shot.isZonePulse() && FORM_ZONE.equals(shot.form())
 							? SpellRenderState.Kind.ZONE_PULSE : SpellRenderState.Kind.IMPACT);
-			items.add(new SpellRenderState.Item(
+				if (FORM_WARD.equals(shot.form())) {
+					ActiveVisual ward = active.get(shot.visualId());
+					if (isSelfFirstPersonWard(ward, viewResolver)) {
+						selfFirstPersonWardIds.add(shot.visualId());
+					}
+				}
+				items.add(new SpellRenderState.Item(
 					shot.visualId(), shot.sequence(), kind, shot.form(),
 					shot.effect(), shot.mutation(), shot.profile(), shot.x(), shot.y(), shot.z(),
-					0.0, 0.0, 0.0, 0.0, 0.0, shot.weight(), shot.magnitude(), shot.weightScale(),
-					shot.radius(), shot.count(), ageTicks, shot.durationTicks(), progress,
-					ageTicks / 20.0f, false));
+					shot.dx(), shot.dy(), shot.dz(), 0.0, 0.0, shot.weight(), shot.magnitude(),
+					shot.weightScale(), shot.radius(), shot.count(), ageTicks, shot.durationTicks(),
+					progress, ageTicks / 20.0f, false, 0, 0, -1.0f, 0.0, shot.isPulseEvent()));
 		}
-		return new SpellRenderState.Snapshot(items, cameraX, cameraY, cameraZ, detail, gameTime);
+		return new SpellRenderState.Snapshot(items, cameraX, cameraY, cameraZ, detail, gameTime,
+				selfFirstPersonWardIds, selfFirstPersonBeamIds);
 	}
 
 	private static ParticleSpawn activeParticle(ActiveVisual visual, int index, int count, long seed,
@@ -802,6 +1144,18 @@ public final class ActiveSpellVfxManager {
 		if (visual.isPierce()) {
 			return pierceActiveParticle(visual, index, count, seed, detail, a, b, c, d,
 					ambient, impact, basis);
+		}
+		if (visual.isSigil()) {
+			return sigilActiveParticle(visual, index, count, detail, a, b, c, d, ambient, impact);
+		}
+		if (visual.isWard()) {
+			return wardActiveParticle(visual, index, count, detail, a, b, c, d, ambient, impact, basis);
+		}
+		if (visual.isSkyfall()) {
+			return skyfallActiveParticle(visual, index, count, detail, a, b, c, d, ambient, impact);
+		}
+		if (visual.isAura()) {
+			return auraActiveParticle(visual, index, count, detail, a, b, c, d, ambient, impact);
 		}
 		double length = visual.length();
 		double fx = basis[0];
@@ -1097,6 +1451,200 @@ public final class ActiveSpellVfxManager {
 		Identifier id = (index & 1) == 0
 				? (impact != null ? impact : ambient)
 				: (ambient != null ? ambient : impact);
+		return new ParticleSpawn(x, y, z, vx, vy, vz, id);
+	}
+
+	/** Samples a Sigil's full grounded extent uniformly by area plus a rim accent. */
+	private static ParticleSpawn sigilActiveParticle(ActiveVisual visual, int index, int count,
+			ClientConfig.VfxDetail detail, double a, double b, double c, double d,
+			Identifier ambient, Identifier impact) {
+		double extent = visual.radius() > 0.05 ? visual.radius() : SIGIL_DEFAULT_EXTENT;
+		double angle = a * Math.PI * 2.0;
+		boolean rim = count > 1 && index == count - 1;
+		double radialFraction;
+		if (rim) {
+			radialFraction = 0.90 + 0.09 * b;
+		} else if (count <= 1) {
+			radialFraction = 0.70;
+		} else {
+			double u = (index + b) / Math.max(1, count - 1);
+			radialFraction = Math.sqrt(clamp(u, 0.02, 1.0));
+		}
+		double radial = extent * clamp(radialFraction, 0.0, 1.0);
+		double cos = Math.cos(angle);
+		double sin = Math.sin(angle);
+		double speed = detail == ClientConfig.VfxDetail.FULL ? 0.045 : 0.028;
+		double outward = (rim ? 0.55 : 0.30) * speed;
+		double x = visual.x() + cos * radial;
+		double z = visual.z() + sin * radial;
+		double y = visual.y() + 0.07 + 0.22 * c;
+		double vx = cos * outward * (0.7 + 0.5 * c);
+		double vy = 0.02 + 0.035 * d;
+		double vz = sin * outward * (0.7 + 0.5 * d);
+		Identifier id = rim && impact != null ? impact : (ambient != null ? ambient : impact);
+		return new ParticleSpawn(x, y, z, vx, vy, vz, id);
+	}
+
+	private static boolean isSelfFirstPersonWard(@Nullable ActiveVisual visual,
+			@Nullable WardViewResolver viewResolver) {
+		return visual != null && viewResolver != null && visual.isWard()
+				&& viewResolver.isSelfFirstPerson(visual.casterEntityId());
+	}
+
+	/**
+	 * Resolves first-person ownership of a Beam from the caster entity id, never
+	 * from the beam's aim direction. The geometric fallback only exists for
+	 * legacy/debug payloads that carry no caster identity ({@code casterEntityId < 0}).
+	 */
+	private static boolean isSelfFirstPersonBeam(@Nullable ActiveVisual visual,
+			@Nullable WardViewResolver viewResolver, double cameraX, double cameraY, double cameraZ) {
+		if (visual == null || viewResolver == null || !visual.isBeam()) {
+			return false;
+		}
+		if (viewResolver.isSelfFirstPerson(visual.casterEntityId())) {
+			return true;
+		}
+		if (visual.casterEntityId() >= 0 || !viewResolver.isFirstPersonCamera()) {
+			return false;
+		}
+		double dx = visual.x() - cameraX;
+		double dy = visual.y() - cameraY;
+		double dz = visual.z() - cameraZ;
+		return Double.isFinite(dx) && Double.isFinite(dy) && Double.isFinite(dz)
+				&& dx * dx + dy * dy + dz * dz <= 1.5 * 1.5;
+	}
+
+	/**
+	 * Compact first-person ambient motes for the caster's own Ward: sampled low
+	 * around the body/lower view edge instead of across the shield plane in front
+	 * of the camera.
+	 */
+	private static ParticleSpawn wardSelfFirstPersonParticle(ActiveVisual visual, int index, int count,
+			ClientConfig.VfxDetail detail, double a, double b, double c, double d,
+			Identifier ambient, Identifier impact) {
+		double angle = a * Math.PI * 2.0;
+		float scale = (float) clamp(visual.weightScale(), 0.75f, 1.35f);
+		double radial = (0.32 + 0.30 * b) * scale;
+		double cos = Math.cos(angle);
+		double sin = Math.sin(angle);
+		double speed = detail == ClientConfig.VfxDetail.FULL ? 0.02 : 0.014;
+		double x = visual.x() + cos * radial;
+		double z = visual.z() + sin * radial;
+		double y = visual.y() + 0.15 + 0.35 * c;
+		Identifier id = (index & 1) == 0
+				? (ambient != null ? ambient : impact)
+				: (impact != null ? impact : ambient);
+		return new ParticleSpawn(x, y, z,
+				cos * radial * 0.08 * speed * 10.0,
+				speed + 0.01 * d,
+				sin * radial * 0.08 * speed * 10.0,
+				id);
+	}
+
+	/** Samples a Ward's full resolved extent in the oriented shield plane. */
+	private static ParticleSpawn wardActiveParticle(ActiveVisual visual, int index, int count,
+			ClientConfig.VfxDetail detail, double a, double b, double c, double d,
+			Identifier ambient, Identifier impact, double[] basis) {
+		double extent = visual.radius() > 0.05 ? visual.radius() : WARD_DEFAULT_EXTENT;
+		double angle = a * Math.PI * 2.0;
+		boolean rim = count > 1 && index == count - 1;
+		double radialFraction;
+		if (rim) {
+			radialFraction = 0.90 + 0.09 * b;
+		} else if (count <= 1) {
+			radialFraction = 0.72;
+		} else {
+			double u = (index + b) / Math.max(1, count - 1);
+			radialFraction = Math.sqrt(clamp(u, 0.02, 1.0));
+		}
+		double radial = extent * clamp(radialFraction, 0.0, 1.0);
+		double cos = Math.cos(angle);
+		double sin = Math.sin(angle);
+		double rx = basis[3];
+		double ry = basis[4];
+		double rz = basis[5];
+		double ux = basis[6];
+		double uy = basis[7];
+		double uz = basis[8];
+		double fx = basis[0];
+		double fy = basis[1];
+		double fz = basis[2];
+		double centerY = visual.y() + 1.0;
+		double shoulder = 0.55 + 0.25 * (c - 0.5) * visual.weightScale();
+		double offR = cos * radial;
+		double offU = sin * radial;
+		double x = visual.x() + rx * offR + ux * offU + fx * shoulder;
+		double y = centerY + ry * offR + uy * offU + fy * shoulder;
+		double z = visual.z() + rz * offR + uz * offU + fz * shoulder;
+		double speed = detail == ClientConfig.VfxDetail.FULL ? 0.04 : 0.025;
+		double invRadial = radial > 1.0E-6 ? 1.0 / radial : 0.0;
+		double radialSpeed = (rim ? 0.65 : 0.32) * speed;
+		double vx = (rx * offR + ux * offU) * invRadial * radialSpeed + fx * speed * 0.25;
+		double vy = (ry * offR + uy * offU) * invRadial * radialSpeed + fy * speed * 0.25 + 0.01;
+		double vz = (rz * offR + uz * offU) * invRadial * radialSpeed + fz * speed * 0.25;
+		Identifier id = rim && impact != null ? impact : (ambient != null ? ambient : impact);
+		return new ParticleSpawn(x, y, z, vx, vy, vz, id);
+	}
+
+	/** Samples a Skyfall footprint across the full resolved impact radius plus rim accent. */
+	private static ParticleSpawn skyfallActiveParticle(ActiveVisual visual, int index, int count,
+			ClientConfig.VfxDetail detail, double a, double b, double c, double d,
+			Identifier ambient, Identifier impact) {
+		double extent = visual.radius() > 0.05 ? visual.radius() : SKYFALL_DEFAULT_EXTENT;
+		double angle = a * Math.PI * 2.0;
+		boolean rim = count > 1 && index == count - 1;
+		double radialFraction;
+		if (rim) {
+			radialFraction = 0.90 + 0.09 * b;
+		} else if (count <= 1) {
+			radialFraction = 0.72;
+		} else {
+			double u = (index + b) / Math.max(1, count - 1);
+			radialFraction = Math.sqrt(clamp(u, 0.02, 1.0));
+		}
+		double radial = extent * clamp(radialFraction, 0.0, 1.0);
+		double cos = Math.cos(angle);
+		double sin = Math.sin(angle);
+		double speed = detail == ClientConfig.VfxDetail.FULL ? 0.055 : 0.035;
+		double outward = (rim ? 0.62 : 0.32) * speed;
+		double x = visual.x() + cos * radial;
+		double z = visual.z() + sin * radial;
+		double y = visual.y() + 0.08 + 0.30 * c;
+		double vx = cos * outward * (0.7 + 0.5 * c);
+		double vy = 0.035 + 0.05 * d;
+		double vz = sin * outward * (0.7 + 0.5 * d);
+		Identifier id = rim && impact != null ? impact : (ambient != null ? ambient : impact);
+		return new ParticleSpawn(x, y, z, vx, vy, vz, id);
+	}
+
+	/** Samples an Aura volume across the full resolved extent uniformly by area plus rim. */
+	private static ParticleSpawn auraActiveParticle(ActiveVisual visual, int index, int count,
+			ClientConfig.VfxDetail detail, double a, double b, double c, double d,
+			Identifier ambient, Identifier impact) {
+		double extent = visual.radius() > 0.05 ? visual.radius() : AURA_DEFAULT_EXTENT;
+		double angle = a * Math.PI * 2.0;
+		boolean rim = count > 1 && index == count - 1;
+		double radialFraction;
+		if (rim) {
+			radialFraction = 0.90 + 0.09 * b;
+		} else if (count <= 1) {
+			radialFraction = 0.70;
+		} else {
+			double u = (index + b) / Math.max(1, count - 1);
+			radialFraction = Math.sqrt(clamp(u, 0.02, 1.0));
+		}
+		double radial = extent * clamp(radialFraction, 0.0, 1.0);
+		double cos = Math.cos(angle);
+		double sin = Math.sin(angle);
+		double speed = detail == ClientConfig.VfxDetail.FULL ? 0.045 : 0.028;
+		double inward = (rim ? -0.35 : -0.18) * speed;
+		double x = visual.x() + cos * radial;
+		double z = visual.z() + sin * radial;
+		double y = visual.y() + (c - 0.5) * 0.75;
+		double vx = cos * inward * (0.7 + 0.5 * c);
+		double vy = 0.025 + 0.035 * d;
+		double vz = sin * inward * (0.7 + 0.5 * d);
+		Identifier id = rim && impact != null ? impact : (ambient != null ? ambient : impact);
 		return new ParticleSpawn(x, y, z, vx, vy, vz, id);
 	}
 

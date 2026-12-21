@@ -40,7 +40,7 @@ import org.slf4j.LoggerFactory;
  * Reusable, self-contained 1.21.11 Blaze3D offscreen bloom for VoiceSorcery
  * Beam/Chain spell VFX (zero external mod dependencies).
  *
- * <p>Pipeline:
+ * <p>Pipeline (dual-radius halo):
  * <ol>
  *   <li>Capture additive glowing spell meshes into a full-resolution
  *       {@code bloomScene} target (cleared to transparent). Main depth is
@@ -49,23 +49,35 @@ import org.slf4j.LoggerFactory;
  *       rendered through {@code RenderSystem.outputColorTextureOverride} /
  *       {@code outputDepthTextureOverride} so it is depth-tested against the
  *       real world depth buffer (spells never bloom through solid blocks).</li>
- *   <li>{@code SPELL_BLOOM_BLUR_H}: {@code bloomScene} -> half-res
- *       {@code bloomPing}.</li>
- *   <li>{@code SPELL_BLOOM_BLUR_V}: {@code bloomPing} -> half-res
- *       {@code bloomPong}.</li>
- *   <li>{@code SPELL_BLOOM_COMPOSITE}: additive blend of {@code bloomPong}
- *       onto the main render target's color texture.</li>
+ *   <li>Tight half-res pass: {@code SPELL_BLOOM_BLUR_H} ({@code scene} ->
+ *       half-res {@code bloomPing}), then {@code SPELL_BLOOM_BLUR_V}
+ *       ({@code bloomPing} -> half-res {@code bloomPong}), spread 1.75.</li>
+ *   <li>Wide quarter-res pass: {@code SPELL_BLOOM_BLUR_H} with spread 2.2
+ *       ({@code bloomPong} -> quarter-res {@code bloomQuarterPing}), then
+ *       {@code SPELL_BLOOM_BLUR_V} with spread 2.2 ({@code bloomQuarterPing} ->
+ *       quarter-res {@code bloomQuarterPong}).</li>
+ *   <li>{@code SPELL_BLOOM_COMPOSITE} additive blend of the tight half-res
+ *       {@code bloomPong} onto the main color texture at 0.65 gain, then the
+ *       wide quarter-res {@code bloomQuarterPong} at 0.55 gain.</li>
  * </ol>
  *
- * <p>All three post passes are zero-UBO 1.21.11 {@link RenderPipeline}s using
+ * <p>All post passes are zero-UBO 1.21.11 {@link RenderPipeline}s using
  * {@link DefaultVertexFormat#POSITION_TEX} fullscreen quads, no depth
- * test/write, only {@code Sampler0}, and a clamp-to-edge linear sampler. They
- * execute at {@code WorldRenderEvents.END_MAIN} (after translucent terrain,
- * before particles/clouds/weather) and are completely bypassed for VFX OFF,
- * Iris shaderpacks, reduced detail, or an empty render snapshot.
+ * test/write, only {@code Sampler0}, and a clamp-to-edge linear sampler.
+ * Per-pass spread/gain values are compiled through pipeline shader defines so
+ * no extra shader sources are needed. They execute at
+ * {@code WorldRenderEvents.END_MAIN} (after translucent terrain, before
+ * particles/clouds/weather) and are completely bypassed for VFX OFF, Iris
+ * shaderpacks, reduced detail, or an empty render snapshot.
  */
 public final class SpellBloomRenderer {
 	private static final Logger LOGGER = LoggerFactory.getLogger("voicesorcery-vfx");
+	/** Tight half-res composite gain (shader default 0.78 is overridden per pass). */
+	static final float TIGHT_HALF_GAIN = 0.65f;
+	/** Wide quarter-res composite gain. */
+	static final float WIDE_QUARTER_GAIN = 0.55f;
+	/** Wide quarter-res blur spread. */
+	static final float WIDE_BLUR_SPREAD = 2.2f;
 	private static final int CAPTURE_BUFFER_BYTES = 256 * 1024;
 	private static final int FULLSCREEN_VERTEX_COUNT = 4;
 	private static final int FULLSCREEN_INDEX_COUNT = 6;
@@ -74,18 +86,31 @@ public final class SpellBloomRenderer {
 	private static @Nullable TextureTarget bloomScene;
 	private static @Nullable TextureTarget bloomPing;
 	private static @Nullable TextureTarget bloomPong;
+	private static @Nullable TextureTarget bloomQuarterPing;
+	private static @Nullable TextureTarget bloomQuarterPong;
 	private static int targetWidth;
 	private static int targetHeight;
 	private static volatile boolean disabled;
 	private static boolean failureWarned;
+	private static boolean captureLogged;
 
 	private SpellBloomRenderer() {
 	}
 
 	/**
-	 * Runs at {@code WorldRenderEvents.END_MAIN}: captures the additive spell
-	 * layers into the offscreen scene with main-target depth and composites the
-	 * two-pass blurred halo onto the main color target.
+	 * Late post-cloud entry point: captures the additive spell layers into the
+	 * offscreen scene with main-target depth and composites the dual-radius
+	 * blurred halo onto the main color target after clouds/weather so the glow
+	 * is not dimmed by the cloud pass.
+	 */
+	public static void renderLatePass() {
+		renderEndMain(null);
+	}
+
+	/**
+	 * Captures the additive spell layers into the offscreen scene with
+	 * main-target depth and composites the two-pass blurred halo onto the main
+	 * color target.
 	 */
 	public static void renderEndMain(@Nullable WorldRenderContext context) {
 		if (disabled) {
@@ -98,8 +123,10 @@ public final class SpellBloomRenderer {
 			}
 			VfxDetail detail = FormVisualClient.currentDetail();
 			SpellRenderState.Snapshot snapshot = ActiveSpellVfxClient.lastSnapshot();
+			boolean hasBloomParticles = ActiveSpellVfxClient.particleSystem().hasBloomParticles();
 			if (!ActiveSpellVfxManager.shouldRunBloom(detail,
-					SpellRenderPipelines.isIrisShaderPackActive(), snapshot)) {
+					SpellRenderPipelines.isIrisShaderPackActive(), snapshot,
+					hasBloomParticles)) {
 				return;
 			}
 			if (!SpellRenderPipelines.bloomPipelinesReady()) {
@@ -117,14 +144,52 @@ public final class SpellBloomRenderer {
 			TextureTarget scene = bloomScene;
 			TextureTarget ping = bloomPing;
 			TextureTarget pong = bloomPong;
-			if (scene == null || ping == null || pong == null) {
+			TextureTarget quarterPing = bloomQuarterPing;
+			TextureTarget quarterPong = bloomQuarterPong;
+			if (scene == null || ping == null || pong == null
+					|| quarterPing == null || quarterPong == null) {
 				return;
 			}
 			RenderPipeline blurH = SpellRenderPipelines.bloomBlurHPipeline();
 			RenderPipeline blurV = SpellRenderPipelines.bloomBlurVPipeline();
 			RenderPipeline composite = SpellRenderPipelines.bloomCompositePipeline();
-			if (blurH == null || blurV == null || composite == null) {
+			RenderPipeline wideBlurH = SpellRenderPipelines.bloomWideBlurHPipeline();
+			RenderPipeline wideBlurV = SpellRenderPipelines.bloomWideBlurVPipeline();
+			RenderPipeline wideComposite = SpellRenderPipelines.bloomWideCompositePipeline();
+			if (blurH == null || blurV == null || composite == null
+					|| wideBlurH == null || wideBlurV == null || wideComposite == null) {
 				return;
+			}
+
+			// Reuse the exact AFTER_ENTITIES frame camera pose so capture aligns
+			// pixel-for-pixel with the drawn beam. END_MAIN's context/modelview
+			// matrix can differ after terrain/translucent passes; also record
+			// whether they match on the first capture for diagnostics.
+			PoseStack captureMatrices = new PoseStack();
+			PoseStack.Pose savedCameraPose = ActiveSpellVfxClient.frameCameraPose();
+			boolean endMainContextMatches = false;
+			boolean endMainModelViewMatches = false;
+			if (savedCameraPose != null) {
+				captureMatrices.last().set(savedCameraPose);
+				if (context != null && context.matrices() != null) {
+					endMainContextMatches = savedCameraPose.pose()
+							.equals(context.matrices().last().pose(), 1.0E-4f);
+				}
+				endMainModelViewMatches = RenderSystem.getModelViewMatrix()
+						.equals(savedCameraPose.pose(), 1.0E-4f);
+			} else if (context != null && context.matrices() != null) {
+				captureMatrices.last().set(context.matrices().last());
+			}
+			if (!captureLogged) {
+				captureLogged = true;
+				LOGGER.info("VoiceSorcery spell bloom capture: {}x{}, items={}, "
+								+ "hasBloomParticles={}, customPipelineReady={}, "
+								+ "afterEntitiesCameraPose={}, endMainContextMatches={}, "
+								+ "endMainModelViewMatches={}",
+						main.width, main.height, snapshot.items().size(),
+						hasBloomParticles, SpellRenderPipelines.customPipelineReady(),
+						savedCameraPose != null, endMainContextMatches,
+						endMainModelViewMatches);
 			}
 
 			GpuDevice device = RenderSystem.getDevice();
@@ -144,7 +209,7 @@ public final class SpellBloomRenderer {
 				try (CaptureBufferSource capture = new CaptureBufferSource()) {
 					// Geometry builders expect a camera-relative local pose stack;
 					// each item pushes/translates/pops its own origin.
-					ActiveSpellVfxClient.renderBloomCapture(snapshot, new PoseStack(), capture);
+					ActiveSpellVfxClient.renderBloomCapture(snapshot, captureMatrices, capture);
 					capture.endBatch();
 				}
 			} finally {
@@ -154,16 +219,28 @@ public final class SpellBloomRenderer {
 
 			GpuSampler linearClamp = RenderSystem.getSamplerCache()
 					.getClampToEdge(FilterMode.LINEAR);
-
-			// Pass 1: horizontal blur, full-res scene -> half-res ping.
+			// Pass 1: tight horizontal blur, full-res scene -> half-res ping.
 			drawFullscreen(encoder, "voicesorcery_bloom_blur_h", ping.getColorTextureView(),
 					blurH, scene.getColorTextureView(), linearClamp);
-			// Pass 2: vertical blur, half-res ping -> half-res pong.
+			// Pass 2: tight vertical blur, half-res ping -> half-res pong.
 			drawFullscreen(encoder, "voicesorcery_bloom_blur_v", pong.getColorTextureView(),
 					blurV, ping.getColorTextureView(), linearClamp);
-			// Pass 3: additive composite, half-res pong -> main color target.
+			// Pass 3: wide horizontal blur, half-res pong -> quarter-res ping
+			// (spread 2.2 compiled into the wide pipeline).
+			drawFullscreen(encoder, "voicesorcery_bloom_wide_blur_h",
+					quarterPing.getColorTextureView(), wideBlurH,
+					pong.getColorTextureView(), linearClamp);
+			// Pass 4: wide vertical blur, quarter-res ping -> quarter-res pong.
+			drawFullscreen(encoder, "voicesorcery_bloom_wide_blur_v",
+					quarterPong.getColorTextureView(), wideBlurV,
+					quarterPing.getColorTextureView(), linearClamp);
+			// Pass 5: additive tight composite, half-res pong -> main at 0.65 gain.
 			drawFullscreen(encoder, "voicesorcery_bloom_composite", main.getColorTextureView(),
 					composite, pong.getColorTextureView(), linearClamp);
+			// Pass 6: additive wide composite, quarter-res pong -> main at 0.55 gain.
+			drawFullscreen(encoder, "voicesorcery_bloom_wide_composite",
+					main.getColorTextureView(), wideComposite,
+					quarterPong.getColorTextureView(), linearClamp);
 		} catch (Throwable failure) {
 			failOnce(failure);
 		}
@@ -172,17 +249,28 @@ public final class SpellBloomRenderer {
 	private static void ensureTargets(int width, int height) {
 		int halfWidth = Math.max(1, width / 2);
 		int halfHeight = Math.max(1, height / 2);
+		int quarterWidth = Math.max(1, width / 4);
+		int quarterHeight = Math.max(1, height / 4);
 		if (bloomScene != null && bloomPing != null && bloomPong != null
+				&& bloomQuarterPing != null && bloomQuarterPong != null
 				&& targetWidth == width && targetHeight == height
 				&& bloomScene.width == width && bloomScene.height == height
 				&& bloomPing.width == halfWidth && bloomPing.height == halfHeight
-				&& bloomPong.width == halfWidth && bloomPong.height == halfHeight) {
+				&& bloomPong.width == halfWidth && bloomPong.height == halfHeight
+				&& bloomQuarterPing.width == quarterWidth
+				&& bloomQuarterPing.height == quarterHeight
+				&& bloomQuarterPong.width == quarterWidth
+				&& bloomQuarterPong.height == quarterHeight) {
 			return;
 		}
 		releaseTargets();
 		bloomScene = new TextureTarget("voicesorcery_bloom_scene", width, height, true);
 		bloomPing = new TextureTarget("voicesorcery_bloom_ping", halfWidth, halfHeight, false);
 		bloomPong = new TextureTarget("voicesorcery_bloom_pong", halfWidth, halfHeight, false);
+		bloomQuarterPing = new TextureTarget("voicesorcery_bloom_quarter_ping",
+				quarterWidth, quarterHeight, false);
+		bloomQuarterPong = new TextureTarget("voicesorcery_bloom_quarter_pong",
+				quarterWidth, quarterHeight, false);
 		targetWidth = width;
 		targetHeight = height;
 	}
@@ -210,7 +298,8 @@ public final class SpellBloomRenderer {
 	 * called from another thread.
 	 */
 	public static void close() {
-		if (bloomScene == null && bloomPing == null && bloomPong == null) {
+		if (bloomScene == null && bloomPing == null && bloomPong == null
+				&& bloomQuarterPing == null && bloomQuarterPong == null) {
 			return;
 		}
 		try {
@@ -231,14 +320,20 @@ public final class SpellBloomRenderer {
 		TextureTarget scene = bloomScene;
 		TextureTarget ping = bloomPing;
 		TextureTarget pong = bloomPong;
+		TextureTarget quarterPing = bloomQuarterPing;
+		TextureTarget quarterPong = bloomQuarterPong;
 		bloomScene = null;
 		bloomPing = null;
 		bloomPong = null;
+		bloomQuarterPing = null;
+		bloomQuarterPong = null;
 		targetWidth = 0;
 		targetHeight = 0;
 		destroy(scene);
 		destroy(ping);
 		destroy(pong);
+		destroy(quarterPing);
+		destroy(quarterPong);
 	}
 
 	private static void releaseTargetsQuietly() {

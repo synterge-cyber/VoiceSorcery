@@ -16,6 +16,7 @@ import dev.voicesorcery.progression.MutationRegistry;
 import dev.voicesorcery.progression.TrialService;
 import dev.voicesorcery.registry.ModDamageTypes;
 import dev.voicesorcery.spell.EffectApplier;
+import dev.voicesorcery.spell.FormVisualEvents;
 import dev.voicesorcery.spell.SpellContext;
 import dev.voicesorcery.spell.SpellFeedback;
 import dev.voicesorcery.spell.SpellTargeting;
@@ -207,7 +208,16 @@ public final class ShockEffect implements SpellEffect {
 			double damage = chainHopDamage(spells, context.power(), chosenScaling.get(), hop);
 			DamageService.apply(context, chosen, ModDamageTypes.SHOCK, damage);
 			TrialService.recordEffectApplied(context, chosen);
-			SpellFeedback.send(level, selectedCandidate.center(), "shock_chain", WordRegistry.SHOCK);
+			Vec3 jumpTo = selectedCandidate.center();
+			SpellFeedback.send(level, jumpTo, "shock_chain", WordRegistry.SHOCK);
+			Vec3 jumpFrom = origin;
+			long visualId = FormVisualEvents.nextVisualId();
+			int visualWeight = context.resolvedWeight();
+			double visualMagnitude = context.resolvedVisualMagnitude();
+			double jumpExtent = jumpFrom.distanceTo(jumpTo);
+			FormVisualEvents.sendChain(level, jumpFrom, jumpTo, () -> FormVisualEvents.chain(
+					visualId, WordRegistry.SHOCK, context.blueprint().mutation(), jumpFrom, jumpTo, 1,
+					visualWeight, visualMagnitude), jumpExtent);
 			excluded.add(selectedCandidate.id());
 			previous = chosen;
 		}

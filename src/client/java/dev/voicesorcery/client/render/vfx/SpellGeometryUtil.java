@@ -17,10 +17,11 @@ import net.minecraft.client.renderer.texture.OverlayTexture;
  * {@code UV1.y = glowMode} stored as a raw 16-bit integer, never normalized:
  * {@code 0} standard energy mesh, {@code 1} textured additive glow, {@code 2}
  * procedural soft radial glow, {@code 3} Fresnel sleeve, {@code 4} helix
- * ribbon, {@code 5} 3D hoop, {@code 6} solid core / orb. The vertex shader
- * converts this directly with {@code float(UV1.y)} so raw modes such as
- * {@code 3}, {@code 4}, {@code 5}, and {@code 6} reach the fragment shader
- * unclamped. UV2 always carries {@link LightTexture#FULL_BRIGHT}. In Iris
+ * ribbon, {@code 5} 3D hoop, {@code 6} solid core / orb, {@code 7} pixel-energy
+ * plane, {@code 8} flipbook sheet, {@code 9} ribbon, {@code 10} ring band,
+ * {@code 11} additive glow core. The vertex shader converts this directly
+ * with {@code float(UV1.y)} so raw modes reach the fragment shader unclamped.
+ * UV2 always carries {@link LightTexture#FULL_BRIGHT}. In Iris
  * fallback mode vertices carry direct RGBA color sampled from the active Effect
  * ramp (or a glow tint) for vanilla emissive rendering, with no directional
  * shading or dark lightmap.
@@ -38,12 +39,16 @@ final class SpellGeometryUtil {
 	static final int SURFACE_HOOP = 5;
 	/** Unmasked solid core / orb (bright coreColor additive, near-black translucent). */
 	static final int SURFACE_CORE = 6;
+	/** High-contrast 32x32 snapped dual-mask pixel-energy plane (Phase R1). */
+	static final int SURFACE_PIXEL_ENERGY = 7;
+	/** Eight-frame 4x2 flipbook atlas surface (Phase R1). */
+	static final int SURFACE_FLIPBOOK = 8;
 	/** Feathered camera-facing ribbon / tapered wake / lance streak. */
-	static final int SURFACE_RIBBON = 7;
+	static final int SURFACE_RIBBON = 9;
 	/** Feathered 3D ring band (shockwave / breakthrough / cone lip). */
-	static final int SURFACE_RING = 8;
+	static final int SURFACE_RING = 10;
 	/** Additive-only unmasked glow core / flare / spark (never dark on shells). */
-	static final int SURFACE_GLOW_CORE = 9;
+	static final int SURFACE_GLOW_CORE = 11;
 
 	private SpellGeometryUtil() {
 	}
@@ -100,11 +105,11 @@ final class SpellGeometryUtil {
 				if (profile != null && profile.additive()) {
 					argb = EffectRampLutManager.rampArgb(profile, 1.0f, fallbackAlpha);
 				} else {
-					// Non-additive dark core: deep edgeColor / near-black.
+					// Non-additive dark core: deep edgeColor mixed toward #080410.
 					argb = EffectRampLutManager.rampArgb(profile, 0.0f, fallbackAlpha);
-					int dark = 0x050305;
+					int dark = 0x080410;
 					int rgb = argb & 0xFFFFFF;
-					int mixed = blendRgb(rgb, dark, 0.55f);
+					int mixed = blendRgb(rgb, dark, 0.72f);
 					argb = (Math.round(fallbackAlpha * 255.0f) << 24) | mixed;
 				}
 			} else if (surfaceMode == SURFACE_SLEEVE) {
@@ -117,6 +122,14 @@ final class SpellGeometryUtil {
 				argb = EffectRampLutManager.rampArgb(profile, 0.55f, fallbackAlpha);
 			} else if (surfaceMode == SURFACE_RING) {
 				argb = EffectRampLutManager.rampArgb(profile, 0.68f, fallbackAlpha);
+			} else if (surfaceMode == SURFACE_PIXEL_ENERGY) {
+				// Fallback/Iris pixel planes bind the pre-tinted thresholded
+				// RGBA mask copy (mid/core streak colors + alpha ~0.85), so
+				// vertex RGB stays white and only carries plane alpha/fade.
+				argb = (Math.round(fallbackAlpha * 255.0f) << 24) | 0xFFFFFF;
+			} else if (surfaceMode == SURFACE_FLIPBOOK) {
+				argb = EffectRampLutManager.rampArgb(profile,
+						SpellRenderPipelines.quantizeBand(clamp01(rampU)), fallbackAlpha);
 			} else if (coreMix > 0.5f) {
 				fallbackAlpha = a;
 				argb = EffectRampLutManager.rampArgb(profile, 1.0f, fallbackAlpha);

@@ -33,6 +33,10 @@ public final class VfxDebugRegistry {
 	public static final String FORM_ZONE = "zone";
 	public static final String FORM_BLINK = "blink";
 	public static final String FORM_DETONATE = "detonate";
+	public static final String FORM_SIGIL = "sigil";
+	public static final String FORM_SKYFALL = "skyfall";
+	public static final String FORM_WARD = "ward";
+	public static final String FORM_AURA = "aura";
 	public static final String MODIFIER_CHAIN = "chain";
 	public static final String MODIFIER_SPLIT = "split";
 	public static final String MODIFIER_PIERCE = "pierce";
@@ -43,6 +47,16 @@ public final class VfxDebugRegistry {
 	public static final int SPLIT_PREVIEW_DURATION_TICKS = 14;
 	public static final int ZONE_PREVIEW_DURATION_TICKS = 100;
 	public static final int ZONE_PREVIEW_INTERVAL_TICKS = 20;
+	public static final int SIGIL_PREVIEW_DURATION_TICKS = 200;
+	public static final int SIGIL_PREVIEW_ARM_TICKS = 10;
+	public static final int SIGIL_PREVIEW_INTERVAL_TICKS = 20;
+	public static final int SKYFALL_PREVIEW_COUNT = 4;
+	public static final int SKYFALL_PREVIEW_DELAY_TICKS = 8;
+	public static final int SKYFALL_PREVIEW_INTERVAL_TICKS = 10;
+	public static final int WARD_PREVIEW_DURATION_TICKS = 100;
+	public static final int AURA_PREVIEW_DURATION_TICKS = 100;
+	public static final int AURA_PREVIEW_INTERVAL_TICKS = 20;
+	public static final double AURA_PREVIEW_Y_OFFSET = -0.8;
 	public static final double DEFAULT_CONE_HALF_ANGLE_DEGREES = 30.0;
 	public static final double DEFAULT_SPLIT_SPREAD_DEGREES = 25.0;
 	private static final double[] PIERCE_PREVIEW_FRACTIONS = { 0.42, 0.66, 0.88 };
@@ -59,6 +73,10 @@ public final class VfxDebugRegistry {
 		registerForm(FORM_ZONE, new ZoneHandler());
 		registerForm(FORM_BLINK, new BlinkHandler());
 		registerForm(FORM_DETONATE, new DetonateHandler());
+		registerForm(FORM_SIGIL, new SigilHandler());
+		registerForm(FORM_SKYFALL, new SkyfallHandler());
+		registerForm(FORM_WARD, new WardHandler());
+		registerForm(FORM_AURA, new AuraHandler());
 		registerModifier(MODIFIER_CHAIN, new ChainModifierHandler());
 		registerModifier(MODIFIER_SPLIT, new SplitModifierHandler());
 		registerModifier(MODIFIER_PIERCE, new PierceModifierHandler());
@@ -89,15 +107,21 @@ public final class VfxDebugRegistry {
 			Vec3 lookDirection,
 			@Nullable ChainTargetLocator chainTargets,
 			@Nullable BlinkArrivalResolver blinkArrival,
-			@Nullable Vec3 blinkDeparture
+			@Nullable Vec3 blinkDeparture,
+			int casterEntityId
 	) {
 		public DebugContext(Vec3 origin, Vec3 lookDirection, @Nullable ChainTargetLocator chainTargets) {
-			this(origin, lookDirection, chainTargets, null, null);
+			this(origin, lookDirection, chainTargets, null, null, -1);
 		}
 
 		public DebugContext(Vec3 origin, Vec3 lookDirection, @Nullable ChainTargetLocator chainTargets,
 				@Nullable BlinkArrivalResolver blinkArrival) {
-			this(origin, lookDirection, chainTargets, blinkArrival, null);
+			this(origin, lookDirection, chainTargets, blinkArrival, null, -1);
+		}
+
+		public DebugContext(Vec3 origin, Vec3 lookDirection, @Nullable ChainTargetLocator chainTargets,
+				@Nullable BlinkArrivalResolver blinkArrival, @Nullable Vec3 blinkDeparture) {
+			this(origin, lookDirection, chainTargets, blinkArrival, blinkDeparture, -1);
 		}
 
 		public DebugContext {
@@ -106,6 +130,7 @@ public final class VfxDebugRegistry {
 			if (chainTargets == null) {
 				chainTargets = (endpoint, radius, maxTargets) -> List.of();
 			}
+			casterEntityId = Math.max(-1, casterEntityId);
 		}
 	}
 
@@ -239,7 +264,7 @@ public final class VfxDebugRegistry {
 			long visualId = FormVisualEvents.nextVisualId();
 			FormVisualS2C payload = FormVisualEvents.beam(
 					visualId, effectId(spec), null, origin, endpoint, 1,
-					spec.weight(), spec.visualMagnitude());
+					spec.weight(), spec.visualMagnitude(), context.casterEntityId());
 			return List.of(new DebugEmission(payload, origin, endpoint, spec.range()));
 		}
 	}
@@ -410,6 +435,147 @@ public final class VfxDebugRegistry {
 		}
 	}
 
+	private static final class SigilHandler implements FormHandler {
+		@Override
+		public boolean supportsModifier(String modifier) {
+			String id = normalizeId(modifier);
+			return MODIFIER_CHAIN.equals(id) || MODIFIER_DETONATE.equals(id);
+		}
+
+		@Override
+		public List<DebugEmission> emit(VfxDebugSpec spec, DebugContext context) {
+			Vec3 origin = context.origin();
+			Vec3 direction = context.lookDirection();
+			double ahead = Math.max(1.5, Math.min(4.0, spec.range()));
+			Vec3 point = origin.add(direction.scale(ahead));
+			long visualId = FormVisualEvents.nextVisualId();
+			FormVisualS2C payload = FormVisualEvents.anchorStart(
+					visualId, FORM_SIGIL, effectId(spec), null, point, spec.radius(),
+					SIGIL_PREVIEW_DURATION_TICKS, SIGIL_PREVIEW_ARM_TICKS,
+					SIGIL_PREVIEW_INTERVAL_TICKS, 0, spec.weight(), spec.visualMagnitude());
+			return List.of(new DebugEmission(payload, point, point, Math.max(spec.radius(), 1.0)));
+		}
+	}
+
+	private static final class SkyfallHandler implements FormHandler {
+		@Override
+		public boolean supportsModifier(String modifier) {
+			String id = normalizeId(modifier);
+			return MODIFIER_CHAIN.equals(id) || MODIFIER_DETONATE.equals(id);
+		}
+
+		@Override
+		public List<DebugEmission> emit(VfxDebugSpec spec, DebugContext context) {
+			Vec3 origin = context.origin();
+			Vec3 direction = context.lookDirection();
+			double ahead = Math.max(1.5, Math.min(8.0, spec.range()));
+			Vec3 point = origin.add(direction.scale(ahead));
+			int count = SKYFALL_PREVIEW_COUNT;
+			double spacing = Math.max(1.5, Math.min(8.0, spec.radius() * 0.35));
+			int interval = SKYFALL_PREVIEW_INTERVAL_TICKS;
+			int duration = SKYFALL_PREVIEW_DELAY_TICKS + (count - 1) * interval + 24;
+			long visualId = FormVisualEvents.nextVisualId();
+			FormVisualS2C payload = FormVisualEvents.skyfallStart(
+					visualId, effectId(spec), null, point, spec.radius(), spacing,
+					duration, SKYFALL_PREVIEW_DELAY_TICKS, interval, count,
+					spec.weight(), spec.visualMagnitude());
+			return List.of(new DebugEmission(payload, point, point,
+					Math.max(spec.radius(), Math.max(1.0, spacing))));
+		}
+	}
+
+	private static final class WardHandler implements FormHandler {
+		@Override
+		public boolean supportsModifier(String modifier) {
+			String id = normalizeId(modifier);
+			return MODIFIER_CHAIN.equals(id) || MODIFIER_DETONATE.equals(id);
+		}
+
+		@Override
+		public List<DebugEmission> emit(VfxDebugSpec spec, DebugContext context) {
+			Vec3 origin = context.origin();
+			Vec3 direction = context.lookDirection();
+			double ahead = Math.max(1.5, Math.min(4.0, spec.range()));
+			Vec3 point = origin.add(direction.scale(ahead));
+			long visualId = FormVisualEvents.nextVisualId();
+			FormVisualS2C payload = FormVisualEvents.wardStart(
+					visualId, effectId(spec), null, point, direction, spec.radius(),
+					WARD_PREVIEW_DURATION_TICKS, spec.weight(), spec.visualMagnitude());
+			return List.of(new DebugEmission(payload, point, point, Math.max(spec.radius(), 1.0)));
+		}
+	}
+
+	private static final class AuraHandler implements FormHandler {
+		@Override
+		public boolean supportsModifier(String modifier) {
+			String id = normalizeId(modifier);
+			return MODIFIER_CHAIN.equals(id) || MODIFIER_DETONATE.equals(id);
+		}
+
+		@Override
+		public List<DebugEmission> emit(VfxDebugSpec spec, DebugContext context) {
+			Vec3 point = context.origin().add(0.0, AURA_PREVIEW_Y_OFFSET, 0.0);
+			long visualId = FormVisualEvents.nextVisualId();
+			FormVisualS2C payload = FormVisualEvents.auraStart(
+					visualId, effectId(spec), null, point, spec.radius(),
+					AURA_PREVIEW_DURATION_TICKS, AURA_PREVIEW_INTERVAL_TICKS,
+					spec.weight(), spec.visualMagnitude());
+			return List.of(new DebugEmission(payload, point, point, Math.max(spec.radius(), 1.0)));
+		}
+	}
+
+	/** Hybrid GeckoLib forms support the optional {@code trigger}/{@code pulse} preview flag. */
+	public static boolean supportsTriggerPreview(@Nullable String form) {
+		String id = normalizeId(form);
+		return FORM_SIGIL.equals(id) || FORM_SKYFALL.equals(id)
+				|| FORM_WARD.equals(id) || FORM_AURA.equals(id);
+	}
+
+	/**
+	 * Appends a single trigger/pulse payload for each hybrid-form START emission
+	 * so all three GeckoLib clips (spawn -> idle -> trigger) can be previewed.
+	 */
+	public static List<DebugEmission> appendTriggerPreview(List<DebugEmission> base) {
+		if (base == null || base.isEmpty()) {
+			return List.of();
+		}
+		List<DebugEmission> out = new ArrayList<>(base);
+		for (DebugEmission emission : base) {
+			if (emission == null || emission.payload() == null) {
+				continue;
+			}
+			FormVisualS2C payload = emission.payload();
+			if (payload.action() != FormVisualS2C.Action.START) {
+				continue;
+			}
+			String form = normalizeId(payload.form());
+			if (!supportsTriggerPreview(form)) {
+				continue;
+			}
+			Vec3 point = new Vec3(payload.x(), payload.y(), payload.z());
+			Identifier effect = payload.effect().isEmpty() ? null : VoiceSorcery.id(payload.effect());
+			Identifier mutation = payload.mutation().isEmpty() ? null : VoiceSorcery.id(payload.mutation());
+			FormVisualS2C trigger = switch (form) {
+				case FORM_SIGIL -> FormVisualEvents.anchorImpact(payload.visualId(), FORM_SIGIL,
+						effect, mutation, point, payload.radius(), payload.weight(),
+						payload.visualMagnitude());
+				case FORM_SKYFALL -> FormVisualEvents.skyfallImpact(payload.visualId(), effect, mutation,
+						point, payload.radius(), Math.max(1, payload.count()), payload.weight(),
+						payload.visualMagnitude());
+				case FORM_WARD -> FormVisualEvents.wardImpact(payload.visualId(), effect, mutation,
+						point, new Vec3(payload.dx(), payload.dy(), payload.dz()), payload.radius(),
+						0, payload.weight(), payload.visualMagnitude());
+				case FORM_AURA -> FormVisualEvents.auraImpact(payload.visualId(), effect, mutation,
+						point, payload.radius(), 0, payload.weight(), payload.visualMagnitude());
+				default -> null;
+			};
+			if (trigger != null) {
+				out.add(new DebugEmission(trigger, point, emission.to(), emission.extent()));
+			}
+		}
+		return out;
+	}
+
 	private static final class SplitModifierHandler implements ModifierHandler {
 		@Override
 		public boolean supportsForm(String form) {
@@ -506,7 +672,9 @@ public final class VfxDebugRegistry {
 		public boolean supportsForm(String form) {
 			String id = normalizeId(form);
 			return FORM_BEAM.equals(id) || FORM_FLICK.equals(id)
-					|| FORM_BLINK.equals(id) || FORM_ZONE.equals(id);
+					|| FORM_BLINK.equals(id) || FORM_ZONE.equals(id)
+					|| FORM_SIGIL.equals(id) || FORM_SKYFALL.equals(id)
+					|| FORM_WARD.equals(id) || FORM_AURA.equals(id);
 		}
 
 		@Override
@@ -522,7 +690,9 @@ public final class VfxDebugRegistry {
 				}
 				String form = normalizeId(emission.payload().form());
 				if (FORM_BEAM.equals(form) || FORM_FLICK.equals(form)
-						|| FORM_BLINK.equals(form) || FORM_ZONE.equals(form)) {
+						|| FORM_BLINK.equals(form) || FORM_ZONE.equals(form)
+						|| FORM_SIGIL.equals(form) || FORM_SKYFALL.equals(form)
+						|| FORM_WARD.equals(form) || FORM_AURA.equals(form)) {
 					anchor = emission.to() != null ? emission.to() : emission.from();
 					break;
 				}
@@ -546,7 +716,9 @@ public final class VfxDebugRegistry {
 		public boolean supportsForm(String form) {
 			String id = normalizeId(form);
 			return FORM_BEAM.equals(id) || FORM_FLICK.equals(id) || FORM_CONE.equals(id)
-					|| FORM_ZONE.equals(id) || FORM_BLINK.equals(id);
+					|| FORM_ZONE.equals(id) || FORM_BLINK.equals(id)
+					|| FORM_SIGIL.equals(id) || FORM_SKYFALL.equals(id)
+					|| FORM_WARD.equals(id) || FORM_AURA.equals(id);
 		}
 
 		@Override
@@ -561,7 +733,9 @@ public final class VfxDebugRegistry {
 				}
 				String form = normalizeId(emission.payload().form());
 				if (FORM_BEAM.equals(form) || FORM_FLICK.equals(form) || FORM_CONE.equals(form)
-						|| FORM_ZONE.equals(form) || FORM_BLINK.equals(form)) {
+						|| FORM_ZONE.equals(form) || FORM_BLINK.equals(form)
+						|| FORM_SIGIL.equals(form) || FORM_SKYFALL.equals(form)
+						|| FORM_WARD.equals(form) || FORM_AURA.equals(form)) {
 					anchor = emission.to() != null ? emission.to() : emission.from();
 					break;
 				}

@@ -1,8 +1,13 @@
 package dev.voicesorcery.client.render.vfx;
 
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 
+import com.mojang.blaze3d.platform.Lighting;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 
@@ -15,33 +20,65 @@ import net.fabricmc.fabric.api.client.rendering.v1.world.WorldRenderContext;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.rendertype.RenderType;
+import net.minecraft.client.renderer.state.CameraRenderState;
 import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.core.particles.ParticleType;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.particles.SimpleParticleType;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import org.jetbrains.annotations.Nullable;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
 
 /**
  * Client glue for the migrated Beam/Chain VFX. Receives bounded payloads,
  * drives {@link ActiveSpellVfxManager} tick/particle budgets, captures an
  * immutable extraction snapshot on {@code WorldRenderEvents.END_EXTRACTION},
- * and draws {@link SpellRenderState} during {@code AFTER_ENTITIES}. Cleared by
+ * captures frame camera state during {@code AFTER_ENTITIES}, and draws
+ * {@link SpellRenderState} in the late framegraph pass after clouds/weather
+ * (so clouds never overlay the spell geometry). Cleared by
  * {@link FormVisualClient} on disconnect, world/dimension change and stop.
  */
 public final class ActiveSpellVfxClient {
 	private static final ActiveSpellVfxManager MANAGER = new ActiveSpellVfxManager();
+	private static final SpellVoxelParticleSystem PARTICLES = new SpellVoxelParticleSystem();
+	private static final Set<Long> EMITTED_ONE_SHOTS = new HashSet<>();
+	private static final Set<Long> EMITTED_START_VISUALS = new HashSet<>();
+	private static final Map<Long, Integer> CHAIN_CRACKLE_STEPS = new HashMap<>();
 	private static volatile SpellRenderState.Snapshot lastSnapshot = SpellRenderState.Snapshot.empty();
+	private static volatile float lastParticlePartialTick;
+	private static volatile double[] lastCameraBasis = WardFirstPersonCue.identityBasis();
+	/**
+	 * Copy of the AFTER_ENTITIES frame camera pose (camera-relative modelview
+	 * transform). The late post-cloud VFX pass and offscreen bloom capture reuse
+	 * it so geometry stays pixel-aligned with the frame camera.
+	 */
+	private static volatile @Nullable PoseStack.Pose lastFrameCameraPose;
+	/**
+	 * Copy of the AFTER_ENTITIES camera render state (position + orientation)
+	 * used to billboard/face spell geometry in the late post-cloud pass.
+	 */
+	private static volatile @Nullable CameraRenderState lastFrameCameraState;
+	/**
+	 * First-person beam voxel streams skip this much of the shaft ahead of the
+	 * hand muzzle so near-camera orbit cubes cannot swing across the viewport as
+	 * a second ring/beam. Clamped to 35% of short point-blank beams.
+	 */
+	static final double FIRST_PERSON_VOXEL_START_TRIM = 1.25;
 	/** Maximum downward ray distance for floor bounce decals. */
-	private static final double GROUND_SEARCH_DEPTH = 3.0;
+	private static final double GROUND_SEARCH_DEPTH = 5.0;
 	/** Deeper floor search so grounded Zone fields and Detonate hoops snap to terrain. */
 	private static final double GROUND_FIELD_SEARCH_DEPTH = 8.0;
 	/** Discards vertices for dark non-additive cores during bloom capture. */
@@ -94,6 +131,10 @@ public final class ActiveSpellVfxClient {
 		return MANAGER;
 	}
 
+	public static SpellVoxelParticleSystem particleSystem() {
+		return PARTICLES;
+	}
+
 	public static SpellRenderState.Snapshot lastSnapshot() {
 		return lastSnapshot;
 	}
@@ -123,7 +164,9 @@ public final class ActiveSpellVfxClient {
 		}
 		ClientLevel level = client.level;
 		if (level == null) {
-			if (MANAGER.activeCount() > 0 || MANAGER.oneShotCount() > 0) {
+			if (MANAGER.activeCount() > 0 || MANAGER.oneShotCount() > 0 || PARTICLES.isActive()
+					|| !EMITTED_ONE_SHOTS.isEmpty() || !EMITTED_START_VISUALS.isEmpty()
+					|| !CHAIN_CRACKLE_STEPS.isEmpty()) {
 				clear();
 			}
 			return;
@@ -132,8 +175,25 @@ public final class ActiveSpellVfxClient {
 		double vx = viewer == null ? Double.NaN : viewer.x;
 		double vy = viewer == null ? Double.NaN : viewer.y;
 		double vz = viewer == null ? Double.NaN : viewer.z;
-		List<ParticleSpawn> spawns = MANAGER.tick(localTick, detail, vx, vy, vz);
-		if (detail == null || detail == ClientConfig.VfxDetail.OFF || spawns.isEmpty()) {
+		List<ParticleSpawn> spawns = MANAGER.tick(localTick, detail, vx, vy, vz,
+				wardViewResolver(1.0f));
+		pruneGeckoStates();
+		if (detail == null || detail == ClientConfig.VfxDetail.OFF) {
+			PARTICLES.tick(1.0f / 20.0f, detail);
+			PARTICLES.clear();
+			EMITTED_ONE_SHOTS.clear();
+			EMITTED_START_VISUALS.clear();
+			CHAIN_CRACKLE_STEPS.clear();
+			return;
+		}
+		// Emit BEFORE advancing the voxel simulation: freshly spawned cubes
+		// therefore reach the renderer with ageSec > 0 and a non-zero pop-in
+		// scale on their very first frame instead of progress=0 -> scale=0.
+		PARTICLES.setDetail(detail);
+		PARTICLES.setViewer(vx, vy, vz);
+		emitVoxelEffects(client, localTick, detail, vx, vy, vz);
+		PARTICLES.tick(1.0f / 20.0f, detail);
+		if (spawns.isEmpty()) {
 			return;
 		}
 		for (ParticleSpawn spawn : spawns) {
@@ -141,6 +201,440 @@ public final class ActiveSpellVfxClient {
 			level.addParticle(option, spawn.x(), spawn.y(), spawn.z(),
 					spawn.vx(), spawn.vy(), spawn.vz());
 		}
+	}
+
+	/** Deterministic emissive preset drivers for the R2 voxel/flipbook pools. */
+	private static void emitVoxelEffects(@Nullable Minecraft client, long tick,
+			ClientConfig.VfxDetail detail, double viewerX, double viewerY, double viewerZ) {
+		boolean full = detail == ClientConfig.VfxDetail.FULL;
+		boolean firstPersonCamera = isLocalFirstPersonCamera(client);
+		Vec3 firstPersonEye = firstPersonCamera && client != null && client.player != null
+				? client.player.getEyePosition() : null;
+		int firstPersonPlayerId = firstPersonEye != null && client != null && client.player != null
+				? client.player.getId() : -1;
+		double[] firstPersonBasis = null;
+		if (firstPersonEye != null && client != null && client.player != null) {
+			Vec3 look = client.player.getLookAngle();
+			if (look.lengthSqr() > 1.0E-8) {
+				firstPersonBasis = SpellGeometryUtil.orthonormalBasis(look.x, look.y, look.z);
+			}
+		}
+		int mainArmSide = mainArmSide(client);
+		Set<Long> liveVisualIds = new HashSet<>();
+		for (ActiveSpellVfxManager.ActiveVisual visual : MANAGER.activeVisuals()) {
+			if (visual == null || visual.expired(tick)) {
+				continue;
+			}
+			long visualId = visual.visualId();
+			liveVisualIds.add(visualId);
+			String form = visual.form();
+			EffectVfxProfile profile = visual.profile();
+			double reach = visual.reach();
+			if (ActiveSpellVfxManager.FORM_BEAM.equals(form)) {
+				emitBeamActiveVoxels(visual, tick, detail, full, firstPersonEye,
+						firstPersonPlayerId, firstPersonBasis, mainArmSide, reach);
+			} else if (ActiveSpellVfxManager.FORM_CHAIN.equals(form)) {
+				emitChainActiveVoxels(visual, tick, detail, full, reach);
+			} else if (ActiveSpellVfxManager.FORM_FLICK.equals(form)) {
+				if (emissionCadence(tick, visualId, full ? 2 : 4)) {
+					double tipX = visual.x() + visual.dx() * visual.length();
+					double tipY = visual.y() + visual.dy() * visual.length();
+					double tipZ = visual.z() + visual.dz() * visual.length();
+					double burstRadius = Math.max(0.35,
+							(visual.radius() > 0.05 ? visual.radius() * 0.6
+									: 0.55 * visual.weightScale()));
+					PARTICLES.emitRadialVoxelBurst(visualId, tick, profile,
+							tipX, tipY, tipZ, burstRadius, full ? 4 : 2, reach);
+					if (full && Math.floorMod(tick + visualId, 5L) == 0L) {
+						PARTICLES.emitFlipbook(visualId, tick, profile, tipX, tipY, tipZ,
+								SpellVoxelParticleSystem.Sheet.SPARK,
+								0.42f, 0.74f, 0.22f, 0.0f, true, true, reach);
+					}
+				}
+			} else if (ActiveSpellVfxManager.FORM_CONE.equals(form)
+					|| ActiveSpellVfxManager.FORM_SPLIT.equals(form)
+					|| ActiveSpellVfxManager.FORM_PIERCE.equals(form)) {
+				if (emissionCadence(tick, visualId, full ? 1 : 2)) {
+					double length = Math.max(0.35, visual.length());
+					int count = full ? (ActiveSpellVfxManager.FORM_SPLIT.equals(form) ? 4 : 3) : 2;
+					double radius = Math.max(0.08,
+							(ActiveSpellVfxManager.FORM_CONE.equals(form) ? 0.24 : 0.16)
+									* visual.weightScale());
+					PARTICLES.emitBeamHelixVoxels(visualId, tick, profile,
+							visual.x(), visual.y(), visual.z(),
+							visual.dx(), visual.dy(), visual.dz(),
+							length, count, radius, reach);
+				}
+			} else if (ActiveSpellVfxManager.FORM_ZONE.equals(form)
+					|| ActiveSpellVfxManager.FORM_SIGIL.equals(form)
+					|| ActiveSpellVfxManager.FORM_WARD.equals(form)
+					|| ActiveSpellVfxManager.FORM_SKYFALL.equals(form)
+					|| ActiveSpellVfxManager.FORM_AURA.equals(form)
+					|| ActiveSpellVfxManager.FORM_BLINK.equals(form)
+					|| ActiveSpellVfxManager.FORM_DETONATE.equals(form)) {
+				if (emissionCadence(tick, visualId, full ? 1 : 2)) {
+					boolean blink = ActiveSpellVfxManager.FORM_BLINK.equals(form);
+					double fallbackRadius = switch (form) {
+						case ActiveSpellVfxManager.FORM_SIGIL -> ActiveSpellVfxManager.SIGIL_DEFAULT_EXTENT;
+						case ActiveSpellVfxManager.FORM_WARD -> ActiveSpellVfxManager.WARD_DEFAULT_EXTENT;
+						case ActiveSpellVfxManager.FORM_SKYFALL -> ActiveSpellVfxManager.SKYFALL_DEFAULT_EXTENT;
+						case ActiveSpellVfxManager.FORM_AURA -> ActiveSpellVfxManager.AURA_DEFAULT_EXTENT;
+						case ActiveSpellVfxManager.FORM_BLINK -> ActiveSpellVfxManager.BLINK_DEFAULT_EXTENT;
+						default -> 2.0;
+					};
+					double radius = visual.radius() > 0.05 ? visual.radius() : fallbackRadius;
+					int count = full ? (blink ? 4 : 5) : 2;
+					PARTICLES.emitRisingMotes(visualId, tick, profile,
+							visual.x(), visual.y(), visual.z(), radius, count, !blink, reach);
+				}
+			}
+		}
+		EMITTED_START_VISUALS.retainAll(liveVisualIds);
+		CHAIN_CRACKLE_STEPS.keySet().retainAll(liveVisualIds);
+		Set<Long> liveShotKeys = new HashSet<>();
+		for (ActiveSpellVfxManager.OneShot shot : MANAGER.oneShots()) {
+			if (shot == null) {
+				continue;
+			}
+			long key = shotKey(shot);
+			liveShotKeys.add(key);
+			if (!EMITTED_ONE_SHOTS.add(key)) {
+				continue;
+			}
+			emitOneShotVoxels(shot, tick, detail);
+		}
+		EMITTED_ONE_SHOTS.retainAll(liveShotKeys);
+	}
+
+	/**
+	 * Beam R3 emission: fast-forward tumbling 3D voxel cubes streaming along the
+	 * shaft during Snap-In / Peak Sustain (t &lt; 0.62), plus one-shot spawn pops
+	 * (muzzle SPARK, impact BURST + SPARK flipbooks and a lively radial burst).
+	 */
+	private static void emitBeamActiveVoxels(ActiveSpellVfxManager.ActiveVisual visual,
+			long tick, ClientConfig.VfxDetail detail, boolean full,
+			@Nullable Vec3 firstPersonEye, int firstPersonPlayerId,
+			double[] firstPersonBasis, int mainArmSide, double reach) {
+		long visualId = visual.visualId();
+		EffectVfxProfile profile = visual.profile();
+		double rawLength = visual.length();
+		boolean selfFirstPerson = isSelfFirstPersonBeam(visual.casterEntityId(), firstPersonPlayerId,
+				firstPersonEye, visual.x(), visual.y(), visual.z());
+		// Use the same resolved visual start as BeamGeometryBuilder so the voxel
+		// swarm never spawns at the raw eye origin in first person or before the
+		// non-first-person 0.65-block muzzle trim.
+		double[] startOffset = BeamGeometryBuilder.resolveVisualStart(
+				visual.dx(), visual.dy(), visual.dz(), rawLength, selfFirstPerson,
+				mainArmSide, selfFirstPerson ? firstPersonBasis : null);
+		double sx = visual.x() + startOffset[0];
+		double sy = visual.y() + startOffset[1];
+		double sz = visual.z() + startOffset[2];
+		double vx = visual.dx() - startOffset[0];
+		double vy = visual.dy() - startOffset[1];
+		double vz = visual.dz() - startOffset[2];
+		double visualLength = Math.sqrt(vx * vx + vy * vy + vz * vz);
+		if (visualLength < 1.0E-4) {
+			sx = visual.x();
+			sy = visual.y();
+			sz = visual.z();
+			vx = visual.dx();
+			vy = visual.dy();
+			vz = visual.dz();
+			visualLength = rawLength;
+		}
+		double invLength = visualLength > 1.0E-8 ? 1.0 / visualLength : 0.0;
+		double nx = vx * invLength;
+		double ny = vy * invLength;
+		double nz = vz * invLength;
+		float ageTicks = Math.max(0.0f, (tick - visual.startedAtTick()));
+		float progress = SpellGeometryUtil.clamp01(ageTicks / Math.max(1.0f, visual.durationTicks()));
+		double ws = visual.weightScale();
+		double swarmWs = selfFirstPerson
+				? Math.min(ws, BeamGeometryBuilder.FIRST_PERSON_WEIGHT_CAP) : ws;
+		double swarmTrim = beamSwarmTrim(visualLength, selfFirstPerson);
+		double swarmStartX = sx + nx * swarmTrim;
+		double swarmStartY = sy + ny * swarmTrim;
+		double swarmStartZ = sz + nz * swarmTrim;
+		double swarmLength = Math.max(0.35, visualLength - swarmTrim);
+		boolean firstTick = EMITTED_START_VISUALS.add(visualId);
+		if (firstTick) {
+			// Immediate spawn seed: clamp(round(length * 3.8), 22, 60) tumbling
+			// 3D cube sparks spread across the whole shaft (FULL; ~35% REDUCED).
+			int seedCount = beamSpawnSeedCount(rawLength, detail);
+			if (seedCount > 0) {
+				PARTICLES.emitBeamOrbitSwarm(visualId, tick, profile,
+						swarmStartX, swarmStartY, swarmStartZ, nx, ny, nz,
+						swarmLength, seedCount, swarmWs, true, reach);
+			}
+		}
+		if (progress < 0.62f) {
+			int streamCount = beamStreamVoxelCount(visualId, tick, detail);
+			if (streamCount > 0) {
+				PARTICLES.emitBeamOrbitSwarm(visualId, tick, profile,
+						swarmStartX, swarmStartY, swarmStartZ, nx, ny, nz,
+						swarmLength, streamCount, swarmWs, false, reach);
+			}
+		}
+		if (!firstTick) {
+			return;
+		}
+		float roll = (float) (unitHash(visualId, tick, 0x51A7L) * Math.PI * 2.0);
+		// Muzzle SPARK pop (skipped in first person so casting never blinds the view)
+		// plus subtle muzzle sparks.
+		if (!selfFirstPerson) {
+			PARTICLES.emitFlipbook(visualId, tick, profile, sx, sy, sz,
+					SpellVoxelParticleSystem.Sheet.SPARK,
+					(float) (0.42 * ws), (float) (0.72 * ws), 0.26f, roll, true, true, reach);
+			PARTICLES.emitRadialVoxelBurst(visualId, tick + 11L, profile, sx, sy, sz,
+					Math.max(0.18, 0.24 * ws), scaledDetailCount(4, detail), reach);
+		}
+		// Bolder impact BURST + SPARK flipbook pop and lively radial cube burst.
+		double ex = visual.x() + visual.dx();
+		double ey = visual.y() + visual.dy();
+		double ez = visual.z() + visual.dz();
+		PARTICLES.emitFlipbook(visualId, tick + 1L, profile, ex, ey, ez,
+				SpellVoxelParticleSystem.Sheet.BURST,
+				(float) (1.05 * ws), (float) (1.70 * ws), 0.42f, roll * 0.7f,
+				true, true, reach);
+		PARTICLES.emitFlipbook(visualId, tick + 2L, profile, ex, ey, ez,
+				SpellVoxelParticleSystem.Sheet.SPARK,
+				(float) (0.78 * ws), (float) (1.20 * ws), 0.28f, -roll,
+				true, true, reach);
+		PARTICLES.emitRadialVoxelBurst(visualId, tick + 3L, profile, ex, ey, ez,
+				Math.max(0.55, 0.75 * ws), scaledDetailCount(24, detail), reach);
+	}
+
+	/**
+	 * Chain R3 emission: endpoint SPARK flipbooks + tiny radial burst on hop
+	 * spawn, then 1-2 fast-tumbling CORE/MID voxel cubes popped off a random
+	 * quantized elbow on every 12 FPS crackle step.
+	 */
+	private static void emitChainActiveVoxels(ActiveSpellVfxManager.ActiveVisual visual,
+			long tick, ClientConfig.VfxDetail detail, boolean full, double reach) {
+		long visualId = visual.visualId();
+		EffectVfxProfile profile = visual.profile();
+		double rawLength = visual.length();
+		double ax = visual.x();
+		double ay = visual.y();
+		double az = visual.z();
+		double bx = ax + visual.dx();
+		double by = ay + visual.dy();
+		double bz = az + visual.dz();
+		double ws = visual.weightScale();
+		float roll = (float) (unitHash(visualId, tick, 0xC4A7L) * Math.PI * 2.0);
+		if (EMITTED_START_VISUALS.add(visualId)) {
+			PARTICLES.emitFlipbook(visualId, tick, profile, ax, ay, az,
+					SpellVoxelParticleSystem.Sheet.SPARK,
+					(float) (0.40 * ws), (float) (0.68 * ws), 0.24f, roll,
+					true, true, reach);
+			PARTICLES.emitFlipbook(visualId, tick + 1L, profile, bx, by, bz,
+					SpellVoxelParticleSystem.Sheet.SPARK,
+					(float) (0.50 * ws), (float) (0.78 * ws), 0.26f, -roll,
+					true, true, reach);
+			PARTICLES.emitRadialVoxelBurst(visualId, tick + 2L, profile, bx, by, bz,
+					Math.max(0.25, 0.35 * ws), scaledDetailCount(6, detail), reach);
+		}
+		float ageSec = Math.max(0.0f, (tick - visual.startedAtTick()) / 20.0f);
+		int step = ChainGeometryBuilder.crackleStep(ageSec);
+		Integer lastStep = CHAIN_CRACKLE_STEPS.get(visualId);
+		if (lastStep != null && lastStep.intValue() == step) {
+			return;
+		}
+		CHAIN_CRACKLE_STEPS.put(visualId, step);
+		int segments = ChainGeometryBuilder.segmentCount(rawLength, detail);
+		if (segments <= 1) {
+			return;
+		}
+		int interiorCount = segments - 1;
+		double h = unitHash(visualId, step, 0x12F0C4L);
+		int elbowIndex = 1 + (int) Math.floorMod((long) Math.floor(h * interiorCount * 1000.0),
+				interiorCount);
+		double[] elbow = ChainGeometryBuilder.elbowWorldPosition(visualId, step, elbowIndex,
+				segments, ax, ay, az, visual.dx(), visual.dy(), visual.dz(), rawLength);
+		int crackleCount = full ? (h > 0.5 ? 2 : 1) : 1;
+		PARTICLES.emitChainCrackleVoxels(visualId, tick * 31L + step, profile,
+				elbow[0], elbow[1], elbow[2], crackleCount, reach);
+	}
+
+	/**
+	 * Immediate Beam spawn-seed cube count: {@code clamp(round(length * 3.8),
+	 * 22, 60)} at FULL, ~35% at REDUCED, 0 at OFF.
+	 */
+	static int beamSpawnSeedCount(double length, ClientConfig.VfxDetail detail) {
+		if (detail == null || detail == ClientConfig.VfxDetail.OFF) {
+			return 0;
+		}
+		double safeLength = Double.isFinite(length)
+				? Math.max(0.35, Math.min(64.0, length)) : 4.0;
+		int fullCount = Math.max(22, Math.min(60, (int) Math.round(safeLength * 3.8)));
+		if (detail == ClientConfig.VfxDetail.FULL) {
+			return fullCount;
+		}
+		return Math.max(1, (int) Math.round(fullCount * 0.35));
+	}
+
+	/**
+	 * Per-tick Beam swarm stream count during Snap-In/Sustain (t &lt; 0.62):
+	 * 3-5 fresh cubes per tick at FULL, ~35% at REDUCED, 0 at OFF.
+	 */
+	static int beamStreamVoxelCount(long visualId, long tick, ClientConfig.VfxDetail detail) {
+		if (detail == null || detail == ClientConfig.VfxDetail.OFF) {
+			return 0;
+		}
+		int fullCount = 3 + (int) Math.floor(unitHash(visualId, tick, 0x57EA3L) * 3.0);
+		fullCount = Math.max(3, Math.min(5, fullCount));
+		if (detail == ClientConfig.VfxDetail.FULL) {
+			return fullCount;
+		}
+		return Math.max(1, (int) Math.round(fullCount * 0.35));
+	}
+
+	/** Detail-tier scaling for discrete burst/pop counts (~35% REDUCED, OFF 0). */
+	static int scaledDetailCount(int fullCount, ClientConfig.VfxDetail detail) {
+		if (detail == null || detail == ClientConfig.VfxDetail.OFF || fullCount <= 0) {
+			return 0;
+		}
+		if (detail == ClientConfig.VfxDetail.FULL) {
+			return fullCount;
+		}
+		return Math.max(1, (int) Math.round(fullCount * 0.35));
+	}
+
+	private static boolean isLocalFirstPersonCamera(@Nullable Minecraft client) {
+		if (client == null || client.options == null || client.player == null) {
+			return false;
+		}
+		Entity cameraEntity = client.getCameraEntity();
+		return cameraEntity == client.player && client.options.getCameraType().isFirstPerson();
+	}
+
+	/**
+	 * Near-camera trim for the first-person beam voxel stream. The orbit cubes
+	 * would otherwise swing around the shaft only ~0.7 blocks from the eye,
+	 * projecting as a second large ring/beam across the screen.
+	 */
+	static double beamSwarmTrim(double visualLength, boolean selfFirstPerson) {
+		if (!selfFirstPerson || !Double.isFinite(visualLength) || visualLength <= 0.0) {
+			return 0.0;
+		}
+		return Math.min(FIRST_PERSON_VOXEL_START_TRIM, visualLength * 0.35);
+	}
+
+	/**
+	 * First-person Beam ownership for voxel emission. Real payloads carry the
+	 * caster entity id, so beam aim/seek direction and later camera turns can
+	 * never flip a self cast out of first-person presentation. Eye proximity is
+	 * only a fallback for legacy/debug payloads without caster identity.
+	 */
+	static boolean isSelfFirstPersonBeam(int casterEntityId, int localPlayerId,
+			@Nullable Vec3 firstPersonEye, double originX, double originY, double originZ) {
+		if (firstPersonEye == null) {
+			return false;
+		}
+		if (casterEntityId >= 0) {
+			return localPlayerId >= 0 && casterEntityId == localPlayerId;
+		}
+		double dx = originX - firstPersonEye.x;
+		double dy = originY - firstPersonEye.y;
+		double dz = originZ - firstPersonEye.z;
+		return Double.isFinite(dx) && Double.isFinite(dy) && Double.isFinite(dz)
+				&& dx * dx + dy * dy + dz * dz <= 1.5 * 1.5;
+	}
+
+	private static int mainArmSide(@Nullable Minecraft client) {
+		if (client != null && client.player != null
+				&& client.player.getMainArm() == HumanoidArm.LEFT) {
+			return -1;
+		}
+		return 1;
+	}
+
+	private static void emitOneShotVoxels(ActiveSpellVfxManager.OneShot shot, long tick,
+			ClientConfig.VfxDetail detail) {
+		boolean full = detail == ClientConfig.VfxDetail.FULL;
+		long visualId = shot.visualId();
+		long tickSeed = shot.startedAtTick() >= 0L ? shot.startedAtTick() : tick;
+		EffectVfxProfile profile = shot.profile();
+		String form = shot.form();
+		double reach = shot.reach();
+		double radius = shot.radius() > 0.05 ? shot.radius() : Math.max(0.55, shot.weightScale());
+		if (ActiveSpellVfxManager.FORM_DETONATE.equals(form)) {
+			double burstRadius = Math.max(1.2, radius);
+			PARTICLES.emitRadialVoxelBurst(visualId, tickSeed, profile,
+					shot.x(), shot.y(), shot.z(), burstRadius, full ? 120 : 36, reach);
+			PARTICLES.emitFlipbook(visualId, tickSeed, profile,
+					shot.x(), shot.y() + Math.max(0.15, burstRadius * 0.10), shot.z(),
+					SpellVoxelParticleSystem.Sheet.BURST,
+					(float) (burstRadius * 0.35), (float) (burstRadius * 0.72), 0.62f,
+					0.0f, true, true, reach);
+			return;
+		}
+		if (ActiveSpellVfxManager.FORM_BEAM.equals(form)) {
+			// Beam IMPACT one-shot: bolder BURST + SPARK flipbook pop and lively burst.
+			double burstRadius = radius;
+			PARTICLES.emitRadialVoxelBurst(visualId, tickSeed, profile,
+					shot.x(), shot.y(), shot.z(), burstRadius,
+					scaledDetailCount(24, detail), reach);
+			float roll = (float) (unitHash(visualId, tickSeed, 0x9B1E7L) * Math.PI * 2.0);
+			float burstStart = (float) Math.max(0.70, Math.min(2.0, burstRadius * 0.85));
+			PARTICLES.emitFlipbook(visualId, tickSeed + 1L, profile,
+					shot.x(), shot.y() + 0.06, shot.z(),
+					SpellVoxelParticleSystem.Sheet.BURST,
+					burstStart, burstStart * 1.55f, 0.40f, roll, true, true, reach);
+			float sparkStart = (float) Math.max(0.48, Math.min(1.35, burstRadius * 0.55));
+			PARTICLES.emitFlipbook(visualId, tickSeed + 2L, profile,
+					shot.x(), shot.y() + 0.05, shot.z(),
+					SpellVoxelParticleSystem.Sheet.SPARK,
+					sparkStart, sparkStart * 1.30f, 0.26f, -roll, true, true, reach);
+			return;
+		}
+		int count = full ? 34 : 12;
+		if (ActiveSpellVfxManager.FORM_CHAIN.equals(form)) {
+			count = full ? 22 : 8;
+		} else if (shot.isZonePulse() && ActiveSpellVfxManager.FORM_ZONE.equals(form)) {
+			count = full ? 26 : 10;
+		}
+		double burstRadius = shot.radius() > 0.05
+				? Math.max(0.45, shot.radius()) : Math.max(0.55, shot.weightScale());
+		PARTICLES.emitRadialVoxelBurst(visualId, tickSeed, profile,
+				shot.x(), shot.y(), shot.z(), burstRadius, count, reach);
+		boolean chain = ActiveSpellVfxManager.FORM_CHAIN.equals(form);
+		float spriteScale = chain ? 0.62f
+				: (float) Math.max(0.65, Math.min(2.2, burstRadius * 0.45));
+		PARTICLES.emitFlipbook(visualId, tickSeed + 1L, profile,
+				shot.x(), shot.y() + 0.05, shot.z(),
+				SpellVoxelParticleSystem.Sheet.SPARK,
+				spriteScale * 0.80f, spriteScale * 1.25f, chain ? 0.24f : 0.30f,
+				0.0f, true, true, reach);
+		if (shot.isZonePulse() && ActiveSpellVfxManager.FORM_ZONE.equals(form)) {
+			PARTICLES.emitFlipbook(visualId, tickSeed + 2L, profile,
+					shot.x(), shot.y() + 0.10, shot.z(),
+					SpellVoxelParticleSystem.Sheet.BURST,
+					(float) Math.min(2.5, burstRadius * 0.45),
+					(float) Math.min(3.5, burstRadius * 0.80), 0.42f,
+					0.0f, true, true, reach);
+		}
+	}
+
+	private static boolean emissionCadence(long tick, long visualId, int cadence) {
+		return cadence <= 1 || Math.floorMod(tick + visualId, cadence) == 0L;
+	}
+
+	private static long shotKey(ActiveSpellVfxManager.OneShot shot) {
+		return shot.visualId() * 0x9E3779B97F4A7C15L
+				^ shot.sequence() * 0xBF58476D1CE4E5B9L
+				^ shot.startedAtTick() * 0x94D049BB133111EBL;
+	}
+
+	private static double unitHash(long a, long b, long salt) {
+		long z = a * 0x9E3779B97F4A7C15L ^ b * 0xBF58476D1CE4E5B9L
+				^ salt * 0x94D049BB133111EBL;
+		z ^= z >>> 30;
+		z *= 0xBF58476D1CE4E5B9L;
+		z ^= z >>> 27;
+		z *= 0x94D049BB133111EBL;
+		z ^= z >>> 31;
+		return (z >>> 11) * 0x1.0p-53;
 	}
 
 	/**
@@ -185,12 +679,66 @@ public final class ActiveSpellVfxClient {
 		return ParticleTypes.ENCHANT;
 	}
 
+	private static ActiveSpellVfxManager.WardViewResolver wardViewResolver(float partialTick) {
+		Minecraft client = Minecraft.getInstance();
+		ClientLevel level = client != null ? client.level : null;
+		LocalPlayer player = client != null ? client.player : null;
+		boolean firstPerson = client != null && client.options != null
+				&& client.options.getCameraType().isFirstPerson();
+		Entity cameraEntity = client != null ? client.getCameraEntity() : null;
+		boolean localCamera = player != null && cameraEntity == player;
+		int localPlayerId = player != null ? player.getId() : -1;
+		return new ClientWardViewResolver(level, localPlayerId,
+				firstPerson && localCamera, partialTick);
+	}
+
+	private static final class ClientWardViewResolver implements ActiveSpellVfxManager.WardViewResolver {
+		private final @Nullable ClientLevel level;
+		private final int localPlayerId;
+		private final boolean selfFirstPerson;
+		private final float partialTick;
+
+		ClientWardViewResolver(@Nullable ClientLevel level, int localPlayerId,
+				boolean selfFirstPerson, float partialTick) {
+			this.level = level;
+			this.localPlayerId = localPlayerId;
+			this.selfFirstPerson = selfFirstPerson;
+			this.partialTick = partialTick;
+		}
+
+		@Override
+		public ActiveSpellVfxManager.@Nullable WardAnchor sampleAnchor(int casterEntityId) {
+			if (level == null || casterEntityId < 0) {
+				return null;
+			}
+			Entity entity = level.getEntity(casterEntityId);
+			if (entity == null || entity.isRemoved()) {
+				return null;
+			}
+			Vec3 pos = entity.getPosition(partialTick);
+			Vec3 view = entity.getViewVector(partialTick);
+			return new ActiveSpellVfxManager.WardAnchor(pos.x, pos.y, pos.z,
+					view.x, view.y, view.z);
+		}
+
+		@Override
+		public boolean isSelfFirstPerson(int casterEntityId) {
+			return selfFirstPerson && casterEntityId >= 0 && casterEntityId == localPlayerId;
+		}
+
+		@Override
+		public boolean isFirstPersonCamera() {
+			return selfFirstPerson;
+		}
+	}
+
 	/** Extraction phase: builds an immutable draw snapshot for this frame. */
 	public static void extract(@Nullable WorldExtractionContext context) {
 		ClientConfig.VfxDetail detail = FormVisualClient.currentDetail();
 		long gameTime = FormVisualClient.localTick();
 		if (context == null || detail == null || detail == ClientConfig.VfxDetail.OFF) {
 			lastSnapshot = SpellRenderState.Snapshot.empty(detail, gameTime);
+			lastParticlePartialTick = 0.0f;
 			return;
 		}
 		try {
@@ -219,6 +767,7 @@ public final class ActiveSpellVfxClient {
 		}
 		if (camera == null) {
 			lastSnapshot = SpellRenderState.Snapshot.empty(detail, gameTime);
+			lastParticlePartialTick = 0.0f;
 			return;
 		}
 		// Sub-tick animation time drives smooth full-framerate motion instead of
@@ -244,23 +793,109 @@ public final class ActiveSpellVfxClient {
 		if (!Float.isFinite(partialTick)) {
 			partialTick = 0.0f;
 		}
+		lastParticlePartialTick = partialTick;
 		lastSnapshot = MANAGER.extract(FormVisualClient.localTick(), partialTick, detail,
-				camera.x, camera.y, camera.z, gameTime);
+				camera.x, camera.y, camera.z, gameTime, wardViewResolver(partialTick));
 	}
 
-	/** Draw phase: renders the immutable snapshot captured during extraction. */
-	public static void render(@Nullable WorldRenderContext context) {
-		if (context == null || context.matrices() == null || context.consumers() == null) {
+	/**
+	 * AFTER_ENTITIES phase: records the immutable snapshot's frame camera pose
+	 * and orientation. Actual drawing is deferred to the late post-cloud pass
+	 * (see {@link #renderLatePass()}) so the cloud framegraph pass cannot
+	 * blend over spell geometry.
+	 */
+	public static void captureFrameState(@Nullable WorldRenderContext context) {
+		if (context == null || context.matrices() == null) {
+			lastFrameCameraPose = null;
+			lastFrameCameraState = null;
 			return;
 		}
 		SpellRenderState.Snapshot snapshot = lastSnapshot;
-		if (snapshot == null || snapshot.isEmpty() || snapshot.detail() == ClientConfig.VfxDetail.OFF) {
+		if (snapshot == null || snapshot.detail() == ClientConfig.VfxDetail.OFF
+				|| FormVisualClient.currentDetail() == ClientConfig.VfxDetail.OFF
+				|| (snapshot.isEmpty() && !PARTICLES.isActive())) {
+			lastFrameCameraPose = null;
+			lastFrameCameraState = null;
+			return;
+		}
+		lastFrameCameraPose = context.matrices().last().copy();
+		lastFrameCameraState = copyCameraRenderState(cameraRenderState(context, snapshot), snapshot);
+	}
+
+	/**
+	 * Late framegraph pass draw (after clouds/weather): renders the immutable
+	 * snapshot plus vanilla offscreen bloom, then flushes all batches.
+	 */
+	public static void renderLatePass() {
+		Minecraft minecraft = Minecraft.getInstance();
+		if (minecraft == null) {
+			return;
+		}
+		SpellRenderState.Snapshot snapshot = lastSnapshot;
+		PoseStack.Pose pose = lastFrameCameraPose;
+		CameraRenderState cameraState = lastFrameCameraState;
+		if (snapshot == null || pose == null || snapshot.detail() == ClientConfig.VfxDetail.OFF) {
 			return;
 		}
 		if (FormVisualClient.currentDetail() == ClientConfig.VfxDetail.OFF) {
 			return;
 		}
-		renderSnapshot(snapshot, context.matrices(), context.consumers(), false);
+		if (snapshot.isEmpty() && !PARTICLES.isActive()) {
+			return;
+		}
+		PoseStack matrices = new PoseStack();
+		matrices.last().set(pose);
+		CameraRenderState lateCamera = cameraState != null
+				? cameraState : copyCameraRenderState(null, snapshot);
+		minecraft.gameRenderer.getLighting().setupFor(Lighting.Entry.LEVEL);
+		MultiBufferSource.BufferSource consumers = minecraft.renderBuffers().bufferSource();
+		renderSnapshot(snapshot, matrices, consumers, false, lateCamera);
+		consumers.endBatch();
+		// Vanilla offscreen bloom (bypassed under Iris) composites after the
+		// cloud/weather passes so its glow is not dimmed by clouds either.
+		SpellBloomRenderer.renderLatePass();
+	}
+
+	/** Saved AFTER_ENTITIES frame camera pose for late-pass/bloom capture parity. */
+	static @Nullable PoseStack.Pose frameCameraPose() {
+		PoseStack.Pose pose = lastFrameCameraPose;
+		return pose == null ? null : pose.copy();
+	}
+
+	private static CameraRenderState cameraRenderState(@Nullable WorldRenderContext context,
+			SpellRenderState.Snapshot snapshot) {
+		try {
+			if (context != null && context.worldState() != null
+					&& context.worldState().cameraRenderState != null) {
+				return context.worldState().cameraRenderState;
+			}
+		} catch (RuntimeException ignored) {
+			// Fall back to a minimal state below.
+		}
+		CameraRenderState fallback = new CameraRenderState();
+		fallback.pos = new Vec3(snapshot.cameraX(), snapshot.cameraY(), snapshot.cameraZ());
+		// CameraRenderState defaults orientation to an identity quaternion; keep
+		// "unknown" explicit so cameraBasis() can fall back consistently.
+		fallback.orientation = null;
+		fallback.initialized = true;
+		return fallback;
+	}
+
+	private static CameraRenderState copyCameraRenderState(@Nullable CameraRenderState source,
+			SpellRenderState.Snapshot snapshot) {
+		CameraRenderState copy = new CameraRenderState();
+		if (source != null) {
+			copy.pos = source.pos != null
+					? source.pos : new Vec3(snapshot.cameraX(), snapshot.cameraY(), snapshot.cameraZ());
+			copy.orientation = source.orientation != null
+					? new Quaternionf(source.orientation) : null;
+			copy.initialized = source.initialized;
+		} else {
+			copy.pos = new Vec3(snapshot.cameraX(), snapshot.cameraY(), snapshot.cameraZ());
+			copy.orientation = null;
+			copy.initialized = true;
+		}
+		return copy;
 	}
 
 	/**
@@ -270,30 +905,83 @@ public final class ActiveSpellVfxClient {
 	 */
 	static void renderBloomCapture(SpellRenderState.Snapshot snapshot, PoseStack matrices,
 			MultiBufferSource consumers) {
-		if (snapshot == null || snapshot.isEmpty() || matrices == null || consumers == null) {
+		if (snapshot == null || matrices == null || consumers == null
+				|| snapshot.detail() != ClientConfig.VfxDetail.FULL) {
 			return;
 		}
 		if (FormVisualClient.currentDetail() == ClientConfig.VfxDetail.OFF) {
 			return;
 		}
-		renderSnapshot(snapshot, matrices, consumers, true);
+		if (snapshot.isEmpty() && !PARTICLES.isActive()) {
+			return;
+		}
+		PoseStack.Pose framePose = frameCameraPose();
+		if (framePose != null) {
+			matrices.last().set(framePose);
+		}
+		// Reuse the exact camera position AND orientation captured for the main
+		// draw. CameraRenderState defaults orientation to an identity quaternion,
+		// so building a bare state here made the capture pass derive a world-axis
+		// basis instead of the real camera basis; first-person hand offsets and
+		// billboards then landed in the wrong screen location, shifting the
+		// bloom source away from the visible beam.
+		CameraRenderState captureCamera = copyCameraRenderState(lastFrameCameraState, snapshot);
+		renderSnapshot(snapshot, matrices, consumers, true, captureCamera);
+	}
+
+	private static double[] cameraBasis(@Nullable CameraRenderState cameraState) {
+		Quaternionf orientation = cameraState == null ? null : cameraState.orientation;
+		if (orientation == null) {
+			return WardFirstPersonCue.identityBasis();
+		}
+		Vector3f forward = new Vector3f(0.0f, 0.0f, -1.0f).rotate(orientation);
+		Vector3f right = new Vector3f(1.0f, 0.0f, 0.0f).rotate(orientation);
+		Vector3f up = new Vector3f(0.0f, 1.0f, 0.0f).rotate(orientation);
+		return new double[]{
+				forward.x, forward.y, forward.z,
+				right.x, right.y, right.z,
+				up.x, up.y, up.z
+		};
 	}
 
 	private static void renderSnapshot(SpellRenderState.Snapshot snapshot, PoseStack matrices,
-			MultiBufferSource consumers, boolean captureOnly) {
+			MultiBufferSource consumers, boolean captureOnly, @Nullable CameraRenderState cameraState) {
 		SpellRenderPipelines.init();
 		EffectRampLutManager.ensureBuilt();
 		boolean irisActive = SpellRenderPipelines.isIrisShaderPackActive();
 		if (captureOnly && irisActive) {
 			return;
 		}
+		if (irisActive) {
+			// Spell geometry uses vanilla RenderPipelines.TRANSLUCENT_PARTICLE
+			// under Iris; adapt NEW_ENTITY-style writes to PARTICLE format.
+			consumers = new ParticleFormatBufferSource(consumers);
+		}
+		SubmitNodeCollector geckoCollector = new ImmediateSubmitCollector(consumers);
 		double camX = snapshot.cameraX();
 		double camY = snapshot.cameraY();
 		double camZ = snapshot.cameraZ();
 		Minecraft minecraft = Minecraft.getInstance();
 		ClientLevel level = minecraft != null ? minecraft.level : null;
+		double[] liveCameraBasis;
+		if (captureOnly && (cameraState == null || cameraState.orientation == null)) {
+			// Capture pass builds a minimal camera state; reuse the main view basis
+			// so billboards stay aligned with the real camera orientation.
+			liveCameraBasis = lastCameraBasis;
+		} else {
+			liveCameraBasis = cameraBasis(cameraState);
+			if (!captureOnly) {
+				lastCameraBasis = liveCameraBasis;
+			}
+		}
 
 		for (SpellRenderState.Item item : snapshot.items()) {
+			boolean selfFirstPersonWard = snapshot.isSelfFirstPersonWard(item.visualId());
+			if (selfFirstPersonWard && item.kind() == SpellRenderState.Kind.IMPACT) {
+				// The compact first-person cue flashes instead of a world-space
+				// recoil ripple in front of the caster's camera.
+				continue;
+			}
 			EffectVfxProfile profile = item.profile();
 			EffectRampLutManager.ensureEffect(profile);
 			boolean custom = false;
@@ -341,11 +1029,31 @@ public final class ActiveSpellVfxClient {
 					shellType = coreType;
 				}
 			}
+			// Iris/fallback Beam parity: solid geometry (core prism, rings, node
+			// cubes, impact crystal) uses the clean 1x1 white emissive surface
+			// with vertex-carried Effect colors, while the sparse X-planes use
+			// the thresholded/pre-tinted RGBA mask copy. This prevents the now
+			// 80-85% black masks from punching holes in the core/rings and keeps
+			// pixel planes as crisp floating dashes instead of a full slab.
+			RenderType pixelPlaneType = null;
+			if (item.kind() == SpellRenderState.Kind.BEAM && !custom) {
+				RenderType solidCore = SpellRenderPipelines.solidSurfaceRenderType(
+						profile.additive(), irisActive);
+				RenderType solidShell = SpellRenderPipelines.solidSurfaceRenderType(true, irisActive);
+				if (solidCore != null) {
+					coreType = solidCore;
+				}
+				if (solidShell != null) {
+					shellType = solidShell;
+				}
+				pixelPlaneType = SpellRenderPipelines.pixelPlaneMaskRenderType(profile, irisActive);
+			}
 			if (coreType == null || shellType == null) {
 				continue;
 			}
 			VertexConsumer coreVc;
 			VertexConsumer shellVc;
+			VertexConsumer pixelPlaneVc = null;
 			if (captureOnly) {
 				// shellType is always additive (for additive Effects it is also
 				// the core pipeline; for vortex/rend it is the additive shell).
@@ -355,6 +1063,9 @@ public final class ActiveSpellVfxClient {
 				}
 				shellVc = additiveVc;
 				coreVc = profile.additive() ? additiveVc : NO_OP_CONSUMER;
+				if (pixelPlaneType != null) {
+					pixelPlaneVc = consumers.getBuffer(pixelPlaneType);
+				}
 			} else {
 				VertexConsumer coreRaw = consumers.getBuffer(coreType);
 				VertexConsumer shellRaw = shellType == coreType
@@ -364,6 +1075,10 @@ public final class ActiveSpellVfxClient {
 				}
 				coreVc = coreRaw != null ? coreRaw : shellRaw;
 				shellVc = shellRaw != null ? shellRaw : coreRaw;
+				if (pixelPlaneType != null) {
+					pixelPlaneVc = pixelPlaneType == shellType
+							? shellVc : consumers.getBuffer(pixelPlaneType);
+				}
 			}
 			float ageSec = item.ageSeconds();
 			float scrollU;
@@ -383,6 +1098,7 @@ public final class ActiveSpellVfxClient {
 			double midpointGroundY = Double.NaN;
 			double impactGroundY = Double.NaN;
 			double fieldGroundY = Double.NaN;
+			double auraGroundY = Double.NaN;
 			if (level != null) {
 				if (item.kind() == SpellRenderState.Kind.BEAM) {
 					midpointGroundY = findGroundY(level,
@@ -398,36 +1114,55 @@ public final class ActiveSpellVfxClient {
 					fieldGroundY = findGroundY(level, item.x(), item.y(), item.z(),
 							GROUND_FIELD_SEARCH_DEPTH);
 				}
+				if (item.kind() == SpellRenderState.Kind.AURA
+						|| (item.kind() == SpellRenderState.Kind.IMPACT
+								&& ActiveSpellVfxManager.FORM_AURA.equals(item.form()))) {
+					auraGroundY = findGroundY(level, item.x(), item.y(), item.z());
+				}
 			}
 			float fieldGroundLocalY = Double.isFinite(fieldGroundY)
 					? (float) (fieldGroundY - item.y()) : 0.0f;
+			float auraGroundLocalY = Double.isFinite(auraGroundY)
+					? (float) (auraGroundY - item.y()) : -AuraGeometryBuilder.MODEL_CENTER_Y;
 			VertexConsumer bloomGlowVc = null;
 			VertexConsumer ringGlowVc = null;
 			VertexConsumer bounceGlowVc = null;
-			if (item.kind() == SpellRenderState.Kind.IMPACT) {
+			boolean geckoImpact = item.kind() == SpellRenderState.Kind.IMPACT
+					&& (ActiveSpellVfxManager.FORM_SIGIL.equals(item.form())
+							|| ActiveSpellVfxManager.FORM_WARD.equals(item.form())
+							|| ActiveSpellVfxManager.FORM_SKYFALL.equals(item.form())
+							|| ActiveSpellVfxManager.FORM_AURA.equals(item.form()));
+			if (item.kind() == SpellRenderState.Kind.IMPACT && !geckoImpact) {
 				RenderType ringGlowType = glowOverlayType(
 						profile, SpellRenderPipelines.RING_MASK_TEXTURE, irisActive, custom);
 				if (ringGlowType != null) {
 					ringGlowVc = consumers.getBuffer(ringGlowType);
 				}
 			}
-			if (item.kind() == SpellRenderState.Kind.BEAM) {
-				RenderType bloomType = glowOverlayType(
-						profile, SpellRenderPipelines.BEAM_GRADIENT_TEXTURE, irisActive, custom);
-				if (bloomType != null) {
-					bloomGlowVc = consumers.getBuffer(bloomType);
+			// Wide blurry bloom ribbons are retired in R3: vanilla relies on the
+			// offscreen SpellBloomRenderer capture and Iris uses a dedicated soft
+			// RGBA halo pass (pure-white radial glow.png through emissive EYES)
+			// only when a shaderpack is active.
+			if (irisActive && !captureOnly && item.kind() == SpellRenderState.Kind.BEAM
+					&& snapshot.detail() == ClientConfig.VfxDetail.FULL) {
+				RenderType haloType = SpellRenderPipelines.irisSoftHaloRenderType();
+				if (haloType != null) {
+					bloomGlowVc = consumers.getBuffer(haloType);
 				}
 			}
-			if (item.kind() == SpellRenderState.Kind.BEAM
-					|| item.kind() == SpellRenderState.Kind.IMPACT) {
+			// Beam VFX no longer emits a floor bounce/ground pool. Only the
+			// Flick impact burst still uses the legacy soft ground bounce.
+			boolean flickImpact = item.kind() == SpellRenderState.Kind.IMPACT
+					&& ActiveSpellVfxManager.FORM_FLICK.equals(item.form());
+			if (!captureOnly && flickImpact) {
 				RenderType bounceType = glowOverlayType(
 						profile, SpellRenderPipelines.SOFT_GLOW_TEXTURE, irisActive, custom);
 				if (bounceType != null) {
 					bounceGlowVc = consumers.getBuffer(bounceType);
 				}
-			}
-			if (bounceGlowVc == null) {
-				bounceGlowVc = bloomGlowVc != null ? bloomGlowVc : ringGlowVc;
+				if (bounceGlowVc == null) {
+					bounceGlowVc = ringGlowVc;
+				}
 			}
 			matrices.pushPose();
 			try {
@@ -435,11 +1170,15 @@ public final class ActiveSpellVfxClient {
 						(float) (item.y() - camY),
 						(float) (item.z() - camZ));
 				PoseStack.Pose pose = matrices.last();
+				boolean selfFirstPersonBeam = item.kind() == SpellRenderState.Kind.BEAM
+						&& snapshot.isSelfFirstPersonBeam(item.visualId());
 				switch (item.kind()) {
 					case BEAM -> BeamGeometryBuilder.buildBeam(shellVc, coreVc, bloomGlowVc, bounceGlowVc,
 							pose, item, custom, scrollU, scrollV, camLocalX, camLocalY, camLocalZ,
-							midpointGroundY, impactGroundY, snapshot.detail());
-					case CHAIN -> ChainGeometryBuilder.build(captureOnly ? shellVc : coreVc, pose, item,
+							midpointGroundY, impactGroundY, snapshot.detail(), irisActive,
+							selfFirstPersonBeam, mainArmSide(minecraft), liveCameraBasis,
+							pixelPlaneVc);
+					case CHAIN -> ChainGeometryBuilder.build(shellVc, coreVc, pose, item,
 							custom, scrollU, scrollV, camLocalX, camLocalY, camLocalZ, snapshot.detail());
 					case FLICK -> FlickGeometryBuilder.buildFlick(shellVc, coreVc, pose, item,
 							custom, scrollU, scrollV, camLocalX, camLocalY, camLocalZ,
@@ -465,8 +1204,106 @@ public final class ActiveSpellVfxClient {
 					case DETONATE -> DetonateGeometryBuilder.buildDetonate(shellVc, coreVc, pose, item,
 							custom, scrollU, scrollV, camLocalX, camLocalY, camLocalZ,
 							fieldGroundLocalY, snapshot.detail(), irisActive);
+					case SIGIL -> {
+						// Emit the 5-layer ground composition sequentially by render
+						// type (bounce, dark abyss when non-additive, 3 crisp pixel
+						// decals, FULL-only veil), then render the compact floating
+						// GeckoLib crystal centerpiece.
+						SigilGeometryBuilder.buildSigil(consumers, pose, item, coreType, shellType,
+								custom, scrollU, scrollV, camLocalX, camLocalY, camLocalZ,
+								snapshot.detail(), irisActive, captureOnly);
+						SpellGeckoRenderer.renderVisual(item, matrices, geckoCollector, cameraState,
+								snapshot.detail(), irisActive, captureOnly,
+								camLocalX, camLocalY, camLocalZ);
+					}
+					case WARD -> {
+						if (selfFirstPersonWard) {
+							if (!captureOnly) {
+								WardFirstPersonCue.build(shellVc, pose, item, liveCameraBasis, custom,
+										scrollU, scrollV, snapshot.detail(),
+										camLocalX, camLocalY, camLocalZ);
+							}
+						} else {
+							SpellGeckoRenderer.renderVisual(item, matrices, geckoCollector, cameraState,
+									snapshot.detail(), irisActive, captureOnly,
+									camLocalX, camLocalY, camLocalZ);
+						}
+					}
+					case SKYFALL -> {
+						SkyfallGeometryBuilder.buildAccents(shellVc, pose, item, custom,
+								scrollU, scrollV, camLocalX, camLocalY, camLocalZ,
+								snapshot.detail(), irisActive);
+						SkyfallGeometryBuilder.buildMeteorWakes(shellVc, pose, item, custom,
+								scrollU, scrollV, camLocalX, camLocalY, camLocalZ,
+								snapshot.detail(), irisActive);
+						int volleyCount = Math.max(1, item.count());
+						float meteorScale = SkyfallGeometryBuilder.modelScale(item.radius(),
+								item.weightScale());
+						float endingFade = item.ending()
+								? 1.0f - SpellGeometryUtil.smoothstep(item.progress()) : 1.0f;
+						for (int i = 0; i < volleyCount; i++) {
+							float meteorProgress = SkyfallGeometryBuilder.descentProgress(
+									item.ageTicks(), i, item.delayTicks(), item.intervalTicks());
+							if (meteorProgress <= 0.0f || meteorProgress >= 1.0f) {
+								continue;
+							}
+							double[] nose = SkyfallGeometryBuilder.meteorNoseOffset(item.visualId(), i,
+									volleyCount, item.radius(), item.spacing(), meteorProgress);
+							double[] spawn = SkyfallGeometryBuilder.meteorSpawnOffset(item.visualId(), i,
+									item.radius());
+							Quaternionf orientation = SkyfallGeometryBuilder.alignMinusYToVelocity(
+									-spawn[0], -spawn[1], -spawn[2]);
+							float meteorAgeSeconds = SkyfallGeometryBuilder.meteorAgeSeconds(
+									item.ageTicks(), i, item.delayTicks(), item.intervalTicks());
+							matrices.pushPose();
+							try {
+								matrices.translate((float) nose[0], (float) nose[1], (float) nose[2]);
+								SpellGeckoRenderer.renderModelInstance(item.visualId(),
+										1_000_000L + i, SpellGeckoRenderer.MODEL_SKYFALL, item,
+										matrices, geckoCollector, cameraState, snapshot.detail(),
+										irisActive, captureOnly, meteorAgeSeconds, -1.0f,
+										meteorScale, orientation, endingFade);
+							} finally {
+								matrices.popPose();
+							}
+						}
+					}
+					case AURA -> {
+						AuraGeometryBuilder.buildGroundRing(shellVc, pose, item, auraGroundLocalY,
+								custom, scrollU, scrollV, camLocalX, camLocalY, camLocalZ,
+								snapshot.detail(), irisActive);
+						SpellGeckoRenderer.renderVisual(item, matrices, geckoCollector, cameraState,
+								snapshot.detail(), irisActive, captureOnly,
+								camLocalX, camLocalY, camLocalZ);
+					}
 					case IMPACT -> {
-						if (ActiveSpellVfxManager.FORM_FLICK.equals(item.form())) {
+						if (ActiveSpellVfxManager.FORM_SIGIL.equals(item.form())) {
+							SigilGeometryBuilder.buildTriggerImpact(consumers, pose, item,
+									shellType, custom, scrollU, scrollV, camLocalX, camLocalY,
+									camLocalZ, snapshot.detail(), irisActive, captureOnly);
+						} else if (ActiveSpellVfxManager.FORM_WARD.equals(item.form())) {
+							WardGeometryBuilder.buildImpactRipple(shellVc, pose, item, custom,
+									scrollU, scrollV, camLocalX, camLocalY, camLocalZ,
+									snapshot.detail(), irisActive);
+						} else if (ActiveSpellVfxManager.FORM_SKYFALL.equals(item.form())) {
+							SkyfallGeometryBuilder.buildImpactRipple(shellVc, pose, item, custom,
+									scrollU, scrollV, camLocalX, camLocalY, camLocalZ,
+									snapshot.detail(), irisActive);
+							if (!item.isPulseEvent()) {
+								float triggerAlpha = 1.0f - SpellGeometryUtil.smoothstep(item.progress());
+								float triggerScale = SkyfallGeometryBuilder.modelScale(item.radius(),
+										item.weightScale()) * (1.0f + 0.16f * item.progress());
+								SpellGeckoRenderer.renderModelInstance(item.visualId(),
+										2_000_000L + item.sequence(), SpellGeckoRenderer.MODEL_SKYFALL,
+										item, matrices, geckoCollector, cameraState, snapshot.detail(),
+										irisActive, captureOnly, 0.0f, 0.0f, triggerScale, null,
+										triggerAlpha);
+							}
+						} else if (ActiveSpellVfxManager.FORM_AURA.equals(item.form())) {
+							AuraGeometryBuilder.buildPulseRing(shellVc, pose, item, auraGroundLocalY,
+									custom, scrollU, scrollV, camLocalX, camLocalY, camLocalZ,
+									snapshot.detail(), irisActive);
+						} else if (ActiveSpellVfxManager.FORM_FLICK.equals(item.form())) {
 							FlickGeometryBuilder.buildImpactBurst(shellVc, coreVc, ringGlowVc,
 									bounceGlowVc, pose, item, custom, scrollU, scrollV,
 									camLocalX, camLocalY, camLocalZ, impactGroundY,
@@ -478,7 +1315,8 @@ public final class ActiveSpellVfxClient {
 						} else {
 							BeamGeometryBuilder.buildImpactFlare(shellVc, coreVc, ringGlowVc,
 									bounceGlowVc, pose, item, custom, scrollU, scrollV,
-									camLocalX, camLocalY, camLocalZ, impactGroundY, snapshot.detail());
+									camLocalX, camLocalY, camLocalZ, impactGroundY,
+									snapshot.detail(), irisActive);
 						}
 					}
 				}
@@ -486,6 +1324,9 @@ public final class ActiveSpellVfxClient {
 				matrices.popPose();
 			}
 		}
+		SpellVoxelParticleRenderer.render(PARTICLES, matrices, consumers,
+				camX, camY, camZ, liveCameraBasis, lastParticlePartialTick,
+				snapshot.detail(), captureOnly, irisActive);
 	}
 
 	private static @Nullable RenderType glowOverlayType(EffectVfxProfile profile, Identifier texture,
@@ -495,27 +1336,82 @@ public final class ActiveSpellVfxClient {
 				: SpellRenderPipelines.overlayRenderType(profile, texture, custom);
 	}
 
+	private static void pruneGeckoStates() {
+		Set<Long> liveVisualIds = new HashSet<>();
+		for (ActiveSpellVfxManager.ActiveVisual visual : MANAGER.activeVisuals()) {
+			if (visual.isGeckoForm()) {
+				liveVisualIds.add(visual.visualId());
+			}
+		}
+		for (ActiveSpellVfxManager.OneShot shot : MANAGER.oneShots()) {
+			if (ActiveSpellVfxManager.FORM_SIGIL.equals(shot.form())
+					|| ActiveSpellVfxManager.FORM_WARD.equals(shot.form())
+					|| ActiveSpellVfxManager.FORM_SKYFALL.equals(shot.form())
+					|| ActiveSpellVfxManager.FORM_AURA.equals(shot.form())) {
+				liveVisualIds.add(shot.visualId());
+			}
+		}
+		SpellGeckoRenderer.prune(liveVisualIds);
+	}
+
 	public static void clear() {
 		MANAGER.clear();
+		PARTICLES.clear();
+		EMITTED_ONE_SHOTS.clear();
+		EMITTED_START_VISUALS.clear();
+		CHAIN_CRACKLE_STEPS.clear();
+		lastParticlePartialTick = 0.0f;
+		lastCameraBasis = WardFirstPersonCue.identityBasis();
+		lastFrameCameraPose = null;
+		lastFrameCameraState = null;
 		lastSnapshot = SpellRenderState.Snapshot.empty();
+		SpellGeckoRenderer.clear();
 	}
 
 	/** World/dimension change cleanup; drops the extraction snapshot on transition. */
 	public static void onWorldOrDimensionChange(@Nullable Object world, @Nullable Object dimension) {
 		if (MANAGER.onWorldOrDimensionChange(world, dimension)) {
+			PARTICLES.clear();
+			EMITTED_ONE_SHOTS.clear();
+			EMITTED_START_VISUALS.clear();
+			CHAIN_CRACKLE_STEPS.clear();
+			lastParticlePartialTick = 0.0f;
+			lastCameraBasis = WardFirstPersonCue.identityBasis();
+			lastFrameCameraPose = null;
+			lastFrameCameraState = null;
 			lastSnapshot = SpellRenderState.Snapshot.empty();
+			SpellGeckoRenderer.clear();
 		}
 	}
 
 	/** Disconnect cleanup. */
 	public static void onDisconnect() {
 		MANAGER.onDisconnect();
+		PARTICLES.clear();
+		EMITTED_ONE_SHOTS.clear();
+		EMITTED_START_VISUALS.clear();
+		CHAIN_CRACKLE_STEPS.clear();
+		lastParticlePartialTick = 0.0f;
+		lastCameraBasis = WardFirstPersonCue.identityBasis();
+		lastFrameCameraPose = null;
+		lastFrameCameraState = null;
 		lastSnapshot = SpellRenderState.Snapshot.empty();
+		SpellGeckoRenderer.clear();
 	}
 
 	/** Client stop cleanup. */
 	public static void onClientStop() {
 		MANAGER.onClientStop();
+		PARTICLES.clear();
+		EMITTED_ONE_SHOTS.clear();
+		EMITTED_START_VISUALS.clear();
+		CHAIN_CRACKLE_STEPS.clear();
+		lastParticlePartialTick = 0.0f;
+		lastCameraBasis = WardFirstPersonCue.identityBasis();
+		lastFrameCameraPose = null;
+		lastFrameCameraState = null;
 		lastSnapshot = SpellRenderState.Snapshot.empty();
+		SpellGeckoRenderer.clear();
+		GeckoEffectTextureCache.clear();
 	}
 }

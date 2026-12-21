@@ -49,6 +49,36 @@ class VfxResourceTest {
 	}
 
 	@Test
+	void glowTextureIsPureWhiteRadialWithTransparentBorders() throws Exception {
+		BufferedImage glow = ImageIO.read(VFX.resolve("glow.png").toFile());
+		assertNotNull(glow);
+		assertEquals(64, glow.getWidth());
+		assertEquals(64, glow.getHeight());
+		assertTrue(glow.getColorModel().hasAlpha(), "glow.png must be RGBA");
+		for (int y = 0; y < 64; y++) {
+			for (int x = 0; x < 64; x++) {
+				int argb = glow.getRGB(x, y);
+				assertEquals(0xFFFFFF, argb & 0xFFFFFF,
+						"every glow.png pixel must keep pure white RGB at " + x + "," + y);
+				double r = Math.hypot(x - 31.5, y - 31.5) / 31.0;
+				int alpha = (argb >>> 24) & 0xFF;
+				if (r >= 0.98) {
+					assertEquals(0, alpha,
+							"border/outer glow.png pixel must be fully transparent at " + x + "," + y);
+				} else if (!((x == 31 || x == 32) && (y == 31 || y == 32))) {
+					int expected = (int) Math.round(
+							255.0 * Math.pow(Math.max(0.0, Math.min(1.0, 1.0 - r)), 2.2));
+					assertEquals(expected, alpha, 1,
+							"radial alpha falloff at " + x + "," + y);
+				}
+			}
+		}
+		assertEquals(0xFFFFFFFF, glow.getRGB(31, 31));
+		assertEquals(0xFFFFFFFF, glow.getRGB(32, 32));
+		assertEquals(0x00FFFFFF, glow.getRGB(0, 0));
+	}
+
+	@Test
 	void glyphAtlasHasEightNonEmptyEffectCells() throws Exception {
 		BufferedImage atlas = ImageIO.read(VFX.resolve("glyph_atlas.png").toFile());
 		assertNotNull(atlas);

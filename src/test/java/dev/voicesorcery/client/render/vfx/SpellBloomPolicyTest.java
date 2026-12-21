@@ -84,6 +84,16 @@ class SpellBloomPolicyTest {
 		assertTrue(blurH.contains("uniform sampler2D Sampler0;"));
 		assertTrue(blurV.contains("uniform sampler2D Sampler0;"));
 		assertTrue(composite.contains("uniform sampler2D Sampler0;"));
+		assertTrue(vsh.contains("texCoord0 = UV0;"),
+				"shared bloom fullscreen shader must pass UV0 through unchanged so every pass has zero UV flip");
+		assertFalse(vsh.contains("1.0 - UV0"), "shared fullscreen shader must not mirror U");
+		assertFalse(vsh.contains("UV0.yx"), "shared fullscreen shader must not swap U/V");
+		for (String shader : new String[] { blurH, blurV, composite }) {
+			assertFalse(shader.contains("1.0 - texCoord0.x"),
+					"bloom fragment shaders must not mirror U");
+			assertFalse(shader.contains("texCoord0.yx"),
+					"bloom fragment shaders must not swap U/V");
+		}
 		assertTrue(blurH.contains("textureSize(Sampler0, 0).x"));
 		assertTrue(blurV.contains("textureSize(Sampler0, 0).y"));
 		assertTrue(Files.exists(Path.of("src/client/java/dev/voicesorcery/client/render/vfx/"
@@ -111,10 +121,17 @@ class SpellBloomPolicyTest {
 	void irisFallbackUsesVanillaRecognizedRenderTypesWithAlphaMasks() throws Exception {
 		String pipelines = Files.readString(Path.of(
 				"src/client/java/dev/voicesorcery/client/render/vfx/SpellRenderPipelines.java"));
-		assertTrue(pipelines.contains("RenderTypes.entityTranslucentEmissive"),
-				"non-additive Iris cores must use vanilla ENTITY_TRANSLUCENT_EMISSIVE");
-		assertTrue(pipelines.contains("RenderTypes.eyes("),
-				"Iris additive/glow layers must use vanilla EYES for shaderpack emissive bloom");
+		// Iris additive/emissive/translucent layers use vanilla
+		// TRANSLUCENT_PARTICLE (Photon 1.21.11 maps EYES/entity translucent
+		// pipelines to the opaque solid gbuffer) and never ENERGY_SWIRL/EYES.
+		assertTrue(pipelines.contains("RenderPipelines.TRANSLUCENT_PARTICLE"));
+		assertTrue(pipelines.contains("ParticleFormatVertexConsumer"));
+		assertFalse(pipelines.contains("RenderTypes.eyes("));
+		assertFalse(pipelines.contains("RenderPipelines.EYES"));
+		assertFalse(pipelines.contains("RenderPipelines.ENERGY_SWIRL"));
+		assertFalse(pipelines.contains("buildIrisDepthWritingEmissiveType"));
+		assertTrue(pipelines.contains("irisSoftHaloRenderType()"));
+		assertTrue(pipelines.contains("RenderTypes.entityCutoutNoCull("));
 		assertTrue(pipelines.contains("irisMaskTexture("));
 		assertTrue(pipelines.contains("IRIS_ALPHA_MASK_PREFIX"));
 		assertTrue(pipelines.contains("irisEmissiveType("));
@@ -135,10 +152,51 @@ class SpellBloomPolicyTest {
 		assertTrue(client.contains("SpellRenderPipelines.irisRenderType("));
 		assertTrue(client.contains("SpellRenderPipelines.irisAdditiveRenderType("));
 		assertTrue(client.contains("SpellRenderPipelines.irisOverlayRenderType("));
+		assertTrue(client.contains("SpellRenderPipelines.irisSoftHaloRenderType("));
+		assertTrue(client.contains("ParticleFormatBufferSource"));
+		assertTrue(client.contains("captureFrameState("));
+		assertTrue(client.contains("renderLatePass("));
+		String voiceClient = Files.readString(Path.of(
+				"src/client/java/dev/voicesorcery/client/VoiceSorceryClient.java"));
+		assertTrue(voiceClient.contains("ActiveSpellVfxClient::captureFrameState"));
+		assertFalse(voiceClient.contains("WorldRenderEvents.END_MAIN.register(SpellBloomRenderer"));
+		String mixin = Files.readString(Path.of(
+				"src/client/java/dev/voicesorcery/client/mixin/LevelRendererLatePassMixin.java"));
+		assertTrue(mixin.contains("method_75413"));
+		assertTrue(mixin.contains("ActiveSpellVfxClient.renderLatePass()"));
 	}
 
 	@Test
-	void irisAlphaMasksAreWhiteRgbaWithLuminanceAlpha() throws Exception {
+	void dualRadiusBloomUsesHalfAndQuarterTargetsWithCalibratedGains() throws Exception {
+		String renderer = Files.readString(Path.of(
+				"src/client/java/dev/voicesorcery/client/render/vfx/SpellBloomRenderer.java"));
+		assertTrue(renderer.contains("renderLatePass"));
+		assertTrue(renderer.contains("bloomQuarterPing"));
+		assertTrue(renderer.contains("bloomQuarterPong"));
+		assertTrue(renderer.contains("TIGHT_HALF_GAIN = 0.65f"));
+		assertTrue(renderer.contains("WIDE_QUARTER_GAIN = 0.55f"));
+		assertTrue(renderer.contains("WIDE_BLUR_SPREAD = 2.2f"));
+		assertTrue(renderer.contains("VoiceSorcery spell bloom capture:"));
+		assertTrue(renderer.contains("ActiveSpellVfxClient.frameCameraPose()"));
+		assertTrue(renderer.contains("RenderSystem.getModelViewMatrix()"));
+		assertTrue(renderer.contains("context.matrices()"));
+		String activeClient = Files.readString(Path.of(
+				"src/client/java/dev/voicesorcery/client/render/vfx/ActiveSpellVfxClient.java"));
+		assertTrue(activeClient.contains("copyCameraRenderState(lastFrameCameraState, snapshot)"),
+				"bloom capture must reuse the main draw camera orientation instead of a bare CameraRenderState identity quaternion");
+		assertFalse(activeClient.contains("CameraRenderState captureCamera = new CameraRenderState();"),
+				"capture must not derive first-person hand offsets/billboards from uninitialised identity orientation");
+		String blurH = Files.readString(SHADER_DIR.resolve("spell_bloom_blur_h.fsh"));
+		String blurV = Files.readString(SHADER_DIR.resolve("spell_bloom_blur_v.fsh"));
+		assertTrue(blurH.contains("BLOOM_SPREAD"));
+		assertTrue(blurV.contains("BLOOM_SPREAD"));
+		String composite = Files.readString(SHADER_DIR.resolve("spell_bloom_composite.fsh"));
+		assertTrue(composite.contains("BLOOM_GAIN"));
+		assertFalse(composite.contains("smoothstep(0.22"));
+	}
+
+	@Test
+	void irisAlphaMasksCutOutBelow90AndPreTintEffectStreaksAt085() throws Exception {
 		Path masks = Path.of("src/main/resources/assets/voicesorcery/textures/spells/masks");
 		Path alpha = masks.resolve("alpha");
 		java.util.List<Path> maskFiles;
@@ -147,9 +205,10 @@ class SpellBloomPolicyTest {
 					.sorted()
 					.toList();
 		}
-		assertEquals(17, maskFiles.size(), "expected all 17 bundled masks");
+		assertEquals(24, maskFiles.size(), "expected all 24 bundled masks");
 		for (Path maskFile : maskFiles) {
-			Path alphaFile = alpha.resolve(maskFile.getFileName());
+			String name = maskFile.getFileName().toString();
+			Path alphaFile = alpha.resolve(name);
 			assertTrue(Files.isRegularFile(alphaFile), "missing alpha copy " + alphaFile);
 			BufferedImage source = ImageIO.read(maskFile.toFile());
 			BufferedImage copy = ImageIO.read(alphaFile.toFile());
@@ -158,18 +217,48 @@ class SpellBloomPolicyTest {
 			assertTrue(copy.getColorModel().hasAlpha(), "alpha copy must be RGBA: " + alphaFile);
 			assertEquals(source.getWidth(), copy.getWidth());
 			assertEquals(source.getHeight(), copy.getHeight());
+			String effectId = name.endsWith("_mask.png")
+					? name.substring(0, name.length() - "_mask.png".length())
+					: (name.endsWith("_secondary.png")
+							? name.substring(0, name.length() - "_secondary.png".length()) : "");
+			EffectVfxProfile profile = effectId.isEmpty() ? null : EffectVfxRegistry.resolvePath(effectId);
+			boolean effectMask = profile != null && profile.id().equals(effectId);
+			int midRgb = effectMask ? profile.midColor() : 0xFFFFFF;
+			int coreRgb = effectMask ? profile.coreColor() : 0xFFFFFF;
 			for (int y = 0; y < source.getHeight(); y++) {
 				for (int x = 0; x < source.getWidth(); x++) {
-					int expected = source.getRaster().getSample(x, y, 0);
-					for (int channel = 0; channel < 3; channel++) {
-						assertEquals(255, copy.getRaster().getSample(x, y, channel),
-								"alpha copy RGB must be white at " + x + "," + y + " in " + alphaFile);
+					int lum = source.getRaster().getSample(x, y, 0);
+					int r = copy.getRaster().getSample(x, y, 0);
+					int g = copy.getRaster().getSample(x, y, 1);
+					int b = copy.getRaster().getSample(x, y, 2);
+					int a = copy.getRaster().getSample(x, y, 3);
+					if (lum < IrisMaskTextureCache.LUMINANCE_CUTOFF) {
+						assertEquals(255, r);
+						assertEquals(255, g);
+						assertEquals(255, b);
+						assertEquals(0, a, "lum<90 must be fully transparent at " + x + "," + y);
+					} else if (effectMask) {
+						int tint = lum >= 220 ? coreRgb : midRgb;
+						assertEquals((tint >> 16) & 0xFF, r, "mid/core pre-tint R at " + x + "," + y);
+						assertEquals((tint >> 8) & 0xFF, g, "mid/core pre-tint G at " + x + "," + y);
+						assertEquals(tint & 0xFF, b, "mid/core pre-tint B at " + x + "," + y);
+						assertEquals(IrisMaskTextureCache.STREAK_ALPHA_LEVEL, a,
+								"surviving effect streak alpha must be ~0.85 at " + x + "," + y);
+					} else {
+						assertEquals(255, r);
+						assertEquals(255, g);
+						assertEquals(255, b);
+						assertEquals(lum, a, "shared mask alpha must match luminance at " + x + "," + y);
 					}
-					assertEquals(expected, copy.getRaster().getSample(x, y, 3),
-							"alpha copy alpha must match luminance at " + x + "," + y + " in " + alphaFile);
 				}
 			}
 		}
+		assertEquals(90, IrisMaskTextureCache.LUMINANCE_CUTOFF);
+		assertEquals(0.85f, IrisMaskTextureCache.STREAK_ALPHA, 0.01f);
+		assertFalse(IrisMaskTextureCache.keepsStreakPixel(89));
+		assertTrue(IrisMaskTextureCache.keepsStreakPixel(90));
+		assertEquals(0, IrisMaskTextureCache.irisAlpha(89, true));
+		assertEquals(217, IrisMaskTextureCache.irisAlpha(90, true));
 	}
 
 	@Test

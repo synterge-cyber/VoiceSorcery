@@ -132,7 +132,7 @@ public final class BeamForm {
 				: resolvedOperation.radius();
 		FormVisualEvents.sendBeam(level, origin, impactPoint, () -> FormVisualEvents.beam(
 				visualId, context.effectId(), context.blueprint().mutation(), origin, impactPoint, hits.size(),
-				visualWeight, visualMagnitude), visualExtent);
+				visualWeight, visualMagnitude, caster.getId()), visualExtent);
 		long impactId = FormVisualEvents.nextVisualId();
 		FormVisualEvents.sendNearby(level, impactPoint, () -> FormVisualEvents.beamImpact(
 				impactId, context.effectId(), context.blueprint().mutation(), impactPoint,

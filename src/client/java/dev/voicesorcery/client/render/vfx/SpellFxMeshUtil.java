@@ -603,6 +603,95 @@ final class SpellFxMeshUtil {
 		}
 	}
 
+	/**
+	 * Emits an arc of a feathered 3D ring band (used for rotating telegraph
+	 * markers and broken warning cycles). {@code startAngle}/{@code sweepAngle}
+	 * are in radians; segments must be at least 1.
+	 */
+	static void emitFeatheredArcRing(VertexConsumer vc, PoseStack.Pose pose,
+			float cx, float cy, float cz, double[] basis,
+			float innerR, float outerR, float axialThickness,
+			double startAngle, double sweepAngle, int segments,
+			float alpha, float dissolve, EffectVfxProfile profile,
+			boolean shaderMode, float scrollU, float scrollV, float emissive,
+			double camLocalX, double camLocalY, double camLocalZ) {
+		if (vc == null || alpha <= 0.002f || segments < 1 || innerR <= 0.001f
+				|| outerR <= innerR || dissolve >= 0.999f
+				|| Math.abs(sweepAngle) < 1.0E-5) {
+			return;
+		}
+		float halfT = Math.max(0.002f, axialThickness * 0.5f);
+		float fwdX = (float) basis[0];
+		float fwdY = (float) basis[1];
+		float fwdZ = (float) basis[2];
+		float rampU = 0.68f;
+		float uSpan = Math.max(0.05f, (float) (Math.abs(sweepAngle) / (Math.PI * 2.0)) * 2.0f);
+		for (int i = 0; i < segments; i++) {
+			double t0 = i / (double) segments;
+			double t1 = (i + 1) / (double) segments;
+			double a0 = startAngle + sweepAngle * t0;
+			double a1 = startAngle + sweepAngle * t1;
+			float u0 = (float) (t0 * uSpan);
+			float u1 = (float) (t1 * uSpan);
+			ringVertex(vc, pose, cx, cy, cz, basis, a0, innerR, halfT, u0, 0.0f,
+					fwdX, fwdY, fwdZ, alpha, dissolve, profile, shaderMode,
+					scrollU, scrollV, emissive, rampU, camLocalX, camLocalY, camLocalZ);
+			ringVertex(vc, pose, cx, cy, cz, basis, a0, outerR, halfT, u0, 1.0f,
+					fwdX, fwdY, fwdZ, alpha, dissolve, profile, shaderMode,
+					scrollU, scrollV, emissive, rampU, camLocalX, camLocalY, camLocalZ);
+			ringVertex(vc, pose, cx, cy, cz, basis, a1, outerR, halfT, u1, 1.0f,
+					fwdX, fwdY, fwdZ, alpha, dissolve, profile, shaderMode,
+					scrollU, scrollV, emissive, rampU, camLocalX, camLocalY, camLocalZ);
+			ringVertex(vc, pose, cx, cy, cz, basis, a1, innerR, halfT, u1, 0.0f,
+					fwdX, fwdY, fwdZ, alpha, dissolve, profile, shaderMode,
+					scrollU, scrollV, emissive, rampU, camLocalX, camLocalY, camLocalZ);
+			ringVertex(vc, pose, cx, cy, cz, basis, a0, innerR, -halfT, u0, 0.0f,
+					-fwdX, -fwdY, -fwdZ, alpha, dissolve, profile, shaderMode,
+					scrollU, scrollV, emissive, rampU, camLocalX, camLocalY, camLocalZ);
+			ringVertex(vc, pose, cx, cy, cz, basis, a1, innerR, -halfT, u1, 0.0f,
+					-fwdX, -fwdY, -fwdZ, alpha, dissolve, profile, shaderMode,
+					scrollU, scrollV, emissive, rampU, camLocalX, camLocalY, camLocalZ);
+			ringVertex(vc, pose, cx, cy, cz, basis, a1, outerR, -halfT, u1, 1.0f,
+					-fwdX, -fwdY, -fwdZ, alpha, dissolve, profile, shaderMode,
+					scrollU, scrollV, emissive, rampU, camLocalX, camLocalY, camLocalZ);
+			ringVertex(vc, pose, cx, cy, cz, basis, a0, outerR, -halfT, u0, 1.0f,
+					-fwdX, -fwdY, -fwdZ, alpha, dissolve, profile, shaderMode,
+					scrollU, scrollV, emissive, rampU, camLocalX, camLocalY, camLocalZ);
+			ringVertex(vc, pose, cx, cy, cz, basis, a0, outerR, -halfT, u0, 0.0f,
+					radialX(basis, a0), radialY(basis, a0), radialZ(basis, a0),
+					alpha, dissolve, profile, shaderMode, scrollU, scrollV, emissive,
+					rampU, camLocalX, camLocalY, camLocalZ);
+			ringVertex(vc, pose, cx, cy, cz, basis, a0, outerR, halfT, u0, 1.0f,
+					radialX(basis, a0), radialY(basis, a0), radialZ(basis, a0),
+					alpha, dissolve, profile, shaderMode, scrollU, scrollV, emissive,
+					rampU, camLocalX, camLocalY, camLocalZ);
+			ringVertex(vc, pose, cx, cy, cz, basis, a1, outerR, halfT, u1, 1.0f,
+					radialX(basis, a1), radialY(basis, a1), radialZ(basis, a1),
+					alpha, dissolve, profile, shaderMode, scrollU, scrollV, emissive,
+					rampU, camLocalX, camLocalY, camLocalZ);
+			ringVertex(vc, pose, cx, cy, cz, basis, a1, outerR, -halfT, u1, 0.0f,
+					radialX(basis, a1), radialY(basis, a1), radialZ(basis, a1),
+					alpha, dissolve, profile, shaderMode, scrollU, scrollV, emissive,
+					rampU, camLocalX, camLocalY, camLocalZ);
+			ringVertex(vc, pose, cx, cy, cz, basis, a0, innerR, halfT, u0, 0.0f,
+					-radialX(basis, a0), -radialY(basis, a0), -radialZ(basis, a0),
+					alpha, dissolve, profile, shaderMode, scrollU, scrollV, emissive,
+					rampU, camLocalX, camLocalY, camLocalZ);
+			ringVertex(vc, pose, cx, cy, cz, basis, a0, innerR, -halfT, u0, 1.0f,
+					-radialX(basis, a0), -radialY(basis, a0), -radialZ(basis, a0),
+					alpha, dissolve, profile, shaderMode, scrollU, scrollV, emissive,
+					rampU, camLocalX, camLocalY, camLocalZ);
+			ringVertex(vc, pose, cx, cy, cz, basis, a1, innerR, -halfT, u1, 1.0f,
+					-radialX(basis, a1), -radialY(basis, a1), -radialZ(basis, a1),
+					alpha, dissolve, profile, shaderMode, scrollU, scrollV, emissive,
+					rampU, camLocalX, camLocalY, camLocalZ);
+			ringVertex(vc, pose, cx, cy, cz, basis, a1, innerR, halfT, u1, 0.0f,
+					-radialX(basis, a1), -radialY(basis, a1), -radialZ(basis, a1),
+					alpha, dissolve, profile, shaderMode, scrollU, scrollV, emissive,
+					rampU, camLocalX, camLocalY, camLocalZ);
+		}
+	}
+
 	private static float radialX(double[] basis, double angle) {
 		return (float) (basis[3] * Math.cos(angle) + basis[6] * Math.sin(angle));
 	}

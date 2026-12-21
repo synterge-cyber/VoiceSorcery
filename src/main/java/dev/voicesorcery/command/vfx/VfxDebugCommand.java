@@ -139,6 +139,23 @@ public final class VfxDebugCommand {
 			@Nullable BlinkArrivalResolver blinkArrival,
 			@Nullable Vec3 blinkDeparture
 	) {
+		return plan(hasGamemasterPermission, debugCommandsEnabled, rawForm, rawEffect, rawArgs,
+				origin, lookDirection, chainTargets, blinkArrival, blinkDeparture, -1);
+	}
+
+	public static PlanResult plan(
+			boolean hasGamemasterPermission,
+			boolean debugCommandsEnabled,
+			String rawForm,
+			String rawEffect,
+			String rawArgs,
+			Vec3 origin,
+			Vec3 lookDirection,
+			ChainTargetLocator chainTargets,
+			@Nullable BlinkArrivalResolver blinkArrival,
+			@Nullable Vec3 blinkDeparture,
+			int casterEntityId
+	) {
 		if (!isGatingAllowed(hasGamemasterPermission, debugCommandsEnabled)) {
 			return PlanResult.failure(!hasGamemasterPermission
 					? "VoiceSorcery VFX debug command requires gamemaster permission"
@@ -155,6 +172,10 @@ public final class VfxDebugCommand {
 					+ " (available: " + String.join(", ", VfxDebugRegistry.formIds()) + ")");
 		}
 		ModifierHandler modifierHandler = null;
+		if (spec.triggerPreview() && !VfxDebugRegistry.supportsTriggerPreview(spec.form())) {
+			return PlanResult.failure("Trigger preview is only supported on GeckoLib hybrid forms"
+					+ " (sigil, skyfall, ward, aura)");
+		}
 		if (spec.modifier() != null) {
 			modifierHandler = VfxDebugRegistry.modifier(spec.modifier());
 			if (modifierHandler == null) {
@@ -167,16 +188,20 @@ public final class VfxDebugCommand {
 			}
 		}
 		DebugContext context = new DebugContext(origin, lookDirection, chainTargets, blinkArrival,
-				blinkDeparture);
+				blinkDeparture, casterEntityId);
 		try {
 			List<DebugEmission> emissions = new ArrayList<>(handler.emit(spec, context));
 			if (modifierHandler != null) {
 				emissions = new ArrayList<>(modifierHandler.decorate(List.copyOf(emissions), spec, context));
 			}
+			if (spec.triggerPreview()) {
+				emissions = new ArrayList<>(VfxDebugRegistry.appendTriggerPreview(List.copyOf(emissions)));
+			}
 			String modifierText = spec.modifier() == null ? "none" : spec.modifier();
 			String message = "VFX debug form=" + spec.form()
 					+ " effect=" + spec.effect()
 					+ " modifier=" + modifierText
+					+ (spec.triggerPreview() ? " trigger=true" : "")
 					+ " radius=" + format(spec.radius())
 					+ " range=" + format(spec.range())
 					+ " weight=" + spec.weight()
@@ -217,7 +242,7 @@ public final class VfxDebugCommand {
 				resolveBlinkArrival(level, player, origin, direction, distance);
 		PlanResult result = plan(hasPermission, debugEnabled, rawForm, rawEffect, rawArgs,
 				player.getEyePosition(), player.getLookAngle(), locator, blinkArrival,
-				player.position());
+				player.position(), player.getId());
 		if (!result.success()) {
 			source.sendFailure(Component.literal(result.message()));
 			return 0;

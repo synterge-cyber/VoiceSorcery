@@ -184,18 +184,24 @@ def make_rune_band() -> Canvas:
 
 
 def make_glow() -> Canvas:
+    """Clean pure-white radial RGBA glow with zero-alpha borders and zero seams."""
     c = Canvas(64, 64)
-    cx = cy = 32.0
+    cx = cy = 31.5
     for y in range(64):
         for x in range(64):
-            d = math.hypot(x + 0.5 - cx, y + 0.5 - cy) / 31.0
-            if d < 1.0:
-                core = (1.0 - d) ** 2.2
-                cross = 0.10 * max(0.0, 1.0 - abs(x + 0.5 - cx) / 31.0) ** 3
-                if abs(y + 0.5 - cy) < 10.0:
-                    cross += 0.08 * max(0.0, 1.0 - abs(x + 0.5 - cx) / 31.0) ** 4
-                a = clamp01(core + cross)
-                c.blend(x, y, (255, 255, 255, int(round(a * 235.0))))
+            r = math.hypot(x - cx, y - cy) / 31.0
+            if r >= 0.98:
+                a = 0
+            else:
+                t = clamp01(1.0 - r)
+                a = int(round(255.0 * (t ** 2.2)))
+            # Keep the central 2x2 texels fully opaque so UV (0.5, 0.5)
+            # flat fills (Beam emitPixelGroundPool) stay (255, 255, 255, 255).
+            if x in (31, 32) and y in (31, 32):
+                a = 255
+            # Every pixel keeps pure white RGB, including fully transparent
+            # border texels, so no burned-in black RGB can ever produce boxes.
+            c.px[y][x] = (255, 255, 255, a)
     return c
 
 

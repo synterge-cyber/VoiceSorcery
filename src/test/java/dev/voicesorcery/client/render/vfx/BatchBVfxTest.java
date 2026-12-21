@@ -332,10 +332,12 @@ class BatchBVfxTest {
 			assertTrue(ActiveSpellVfxManager.ownsForm(form));
 			assertTrue(ActiveSpellVfxClient.ownsForm(form));
 		}
-		for (String batchC : List.of("sigil", "skyfall", "ward", "aura")) {
-			assertFalse(ActiveSpellVfxManager.ownsForm(batchC));
-			assertFalse(ActiveSpellVfxClient.ownsForm(batchC));
+		for (String migratedC : List.of("sigil", "ward", "skyfall", "aura")) {
+			assertTrue(ActiveSpellVfxManager.ownsForm(migratedC));
+			assertTrue(ActiveSpellVfxClient.ownsForm(migratedC));
 		}
+		assertFalse(ActiveSpellVfxManager.ownsForm("future_form"));
+		assertFalse(ActiveSpellVfxClient.ownsForm("future_form"));
 		String managerSource = Files.readString(Path.of(
 				"src/client/java/dev/voicesorcery/client/render/vfx/ActiveSpellVfxManager.java"));
 		assertFalse(managerSource.contains("net.minecraft.client.render"),

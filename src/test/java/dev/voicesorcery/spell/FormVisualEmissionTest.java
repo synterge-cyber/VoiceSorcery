@@ -60,6 +60,12 @@ class FormVisualEmissionTest {
 		assertTrue(Math.abs(clamped.dz()) <= FormVisualS2C.MAX_VECTOR);
 		assertEquals(FormVisualS2C.MAX_COUNT, clamped.count());
 		assertEquals("", clamped.mutation());
+		assertEquals(-1, clamped.casterEntityId());
+
+		FormVisualS2C owned = FormVisualEvents.beam(
+				17L, WordRegistry.EMBER, null,
+				new Vec3(1.0, 65.0, 2.0), new Vec3(1.0, 65.0, 12.0), 1, 4, 2.5, 42);
+		assertEquals(42, owned.casterEntityId());
 	}
 
 	@Test

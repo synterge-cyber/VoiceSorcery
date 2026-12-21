@@ -81,9 +81,11 @@ public class VoiceSorceryClient implements ClientModInitializer {
 			FormVisualClient.tick(controllerClient);
 		});
 		WorldRenderEvents.END_EXTRACTION.register(ActiveSpellVfxClient::extract);
-		WorldRenderEvents.AFTER_ENTITIES.register(ActiveSpellVfxClient::render);
+		WorldRenderEvents.AFTER_ENTITIES.register(ActiveSpellVfxClient::captureFrameState);
 		WorldRenderEvents.AFTER_ENTITIES.register(FormVisualRenderer::render);
-		WorldRenderEvents.END_MAIN.register(SpellBloomRenderer::renderEndMain);
+		// ActiveSpellVfxClient.renderLatePass() and SpellBloomRenderer.renderLatePass()
+		// run from the post-cloud late framegraph pass (client mixin), so clouds
+		// never overlay spell geometry or bloom in vanilla/Iris.
 
 		ClientPlayNetworking.registerGlobalReceiver(CastSyncS2C.TYPE, (payload, context) -> {
 			context.client().execute(() -> {

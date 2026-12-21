@@ -275,8 +275,8 @@ class VfxDebugCommandTest {
 
 	@Test
 	void unknownOrMalformedOptionsFormsAndModifiersFailSafely() {
-		assertFalse(plan(true, true, "ward", "ember", "", ORIGIN, LOOK, emptyLocator()).success());
-		assertFalse(plan(true, true, "aura", "ember", "", ORIGIN, LOOK, emptyLocator()).success());
+		assertFalse(plan(true, true, "future_form", "ember", "", ORIGIN, LOOK, emptyLocator()).success());
+		assertFalse(plan(true, true, "sigil", "ember", "split", ORIGIN, LOOK, emptyLocator()).success());
 		assertFalse(plan(true, true, "beam", "ember", "split", ORIGIN, LOOK, emptyLocator()).success());
 		assertFalse(plan(true, true, "beam", "ember", "radius=abc", ORIGIN, LOOK, emptyLocator()).success());
 		assertFalse(plan(true, true, "beam", "ember", "bogus=1", ORIGIN, LOOK, emptyLocator()).success());

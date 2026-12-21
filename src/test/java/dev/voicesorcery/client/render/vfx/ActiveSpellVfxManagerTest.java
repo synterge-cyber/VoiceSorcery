@@ -53,11 +53,11 @@ class ActiveSpellVfxManagerTest {
 		assertTrue(ActiveSpellVfxManager.ownsForm("zone"));
 		assertTrue(ActiveSpellVfxManager.ownsForm("blink"));
 		assertTrue(ActiveSpellVfxManager.ownsForm("detonate"));
+		assertTrue(ActiveSpellVfxManager.ownsForm("sigil"));
+		assertTrue(ActiveSpellVfxManager.ownsForm("ward"));
 		assertTrue(ActiveSpellVfxManager.ownsForm("voicesorcery:beam"));
-		assertFalse(ActiveSpellVfxManager.ownsForm("sigil"));
-		assertFalse(ActiveSpellVfxManager.ownsForm("skyfall"));
-		assertFalse(ActiveSpellVfxManager.ownsForm("ward"));
-		assertFalse(ActiveSpellVfxManager.ownsForm("aura"));
+		assertTrue(ActiveSpellVfxManager.ownsForm("skyfall"));
+		assertTrue(ActiveSpellVfxManager.ownsForm("aura"));
 		assertFalse(ActiveSpellVfxManager.ownsForm(null));
 		assertTrue(ActiveSpellVfxClient.ownsForm("beam"));
 		assertTrue(ActiveSpellVfxClient.ownsForm("voicesorcery:chain"));
@@ -68,8 +68,10 @@ class ActiveSpellVfxManagerTest {
 		assertTrue(ActiveSpellVfxClient.ownsForm("zone"));
 		assertTrue(ActiveSpellVfxClient.ownsForm("blink"));
 		assertTrue(ActiveSpellVfxClient.ownsForm("detonate"));
-		assertFalse(ActiveSpellVfxClient.ownsForm("sigil"));
-		assertFalse(ActiveSpellVfxClient.ownsForm("skyfall"));
+		assertTrue(ActiveSpellVfxClient.ownsForm("sigil"));
+		assertTrue(ActiveSpellVfxClient.ownsForm("voicesorcery:ward"));
+		assertTrue(ActiveSpellVfxClient.ownsForm("skyfall"));
+		assertTrue(ActiveSpellVfxClient.ownsForm("voicesorcery:aura"));
 
 		ActiveSpellVfxManager manager = new ActiveSpellVfxManager();
 		FormVisualS2C cone = new FormVisualS2C(1L, FormVisualS2C.Action.START, "cone", "ember", "",
@@ -151,7 +153,7 @@ class ActiveSpellVfxManagerTest {
 
 		ActiveSpellVfxManager full = new ActiveSpellVfxManager();
 		for (int i = 1; i <= 20; i++) {
-			full.accept(beam(i, "ember", i, 64, 0, 12, 0, 0, 2, 1.0, 0), 1L, VfxDetail.FULL);
+			full.accept(chain(i, "ember", i, 64, 0, 12, 0, 0, 2, 1.0), 1L, VfxDetail.FULL);
 		}
 		List<ActiveSpellVfxManager.ParticleSpawn> fullParticles = full.tick(1L, VfxDetail.FULL);
 		assertTrue(fullParticles.size() <= ActiveSpellVfxManager.MAX_PARTICLES_PER_TICK_FULL);
@@ -159,7 +161,7 @@ class ActiveSpellVfxManagerTest {
 
 		ActiveSpellVfxManager reduced = new ActiveSpellVfxManager();
 		for (int i = 1; i <= 20; i++) {
-			reduced.accept(beam(i, "ember", i, 64, 0, 12, 0, 0, 2, 1.0, 0), 1L, VfxDetail.REDUCED);
+			reduced.accept(chain(i, "ember", i, 64, 0, 12, 0, 0, 2, 1.0), 1L, VfxDetail.REDUCED);
 		}
 		List<ActiveSpellVfxManager.ParticleSpawn> reducedParticles = reduced.tick(1L, VfxDetail.REDUCED);
 		assertTrue(reducedParticles.size() <= ActiveSpellVfxManager.MAX_PARTICLES_PER_TICK_REDUCED);
@@ -167,23 +169,27 @@ class ActiveSpellVfxManagerTest {
 	}
 
 	@Test
-	void beamParticlesSampleFullLengthAndUseAmbientAndImpactIds() {
-		ActiveSpellVfxManager manager = new ActiveSpellVfxManager();
-		manager.accept(beam(5L, "ember", 0, 64, 0, 20, 0, 0, 2, 1.0, 0), 1L, VfxDetail.FULL);
-		List<ActiveSpellVfxManager.ParticleSpawn> particles = manager.tick(1L, VfxDetail.FULL);
-		assertFalse(particles.isEmpty());
-		double minX = Double.MAX_VALUE;
-		double maxX = -Double.MAX_VALUE;
+	void beamNeverSpawnsLegacyVanillaParticleAccents() {
+		for (String effect : new String[]{ "ember", "vortex" }) {
+			ActiveSpellVfxManager manager = new ActiveSpellVfxManager();
+			manager.accept(beam(5L, effect, 0, 64, 0, 20, 0, 0, 2, 1.0, 0), 1L, VfxDetail.FULL);
+			assertTrue(manager.tick(1L, VfxDetail.FULL).isEmpty(),
+					"beam active tick must not spawn vanilla FLAME/portal accents for " + effect);
+			manager.accept(impact(6L, "beam", effect, 0, 64, 0, 2.0, 2, 1.0), 1L, VfxDetail.FULL);
+			assertTrue(manager.tick(2L, VfxDetail.FULL).isEmpty(),
+					"beam impact one-shot must not spawn vanilla LAVA/accent particles for " + effect);
+		}
+		// Non-beam forms keep their bounded vanilla ambient accents.
+		ActiveSpellVfxManager chainManager = new ActiveSpellVfxManager();
+		chainManager.accept(chain(7L, "ember", 0, 64, 0, 8, 0, 0, 2, 1.0), 1L, VfxDetail.FULL);
+		List<ActiveSpellVfxManager.ParticleSpawn> chainParticles = chainManager.tick(1L, VfxDetail.FULL);
+		assertFalse(chainParticles.isEmpty());
 		Set<Identifier> ids = new HashSet<>();
-		for (ActiveSpellVfxManager.ParticleSpawn particle : particles) {
-			minX = Math.min(minX, particle.x());
-			maxX = Math.max(maxX, particle.x());
+		for (ActiveSpellVfxManager.ParticleSpawn particle : chainParticles) {
 			ids.add(particle.particleId());
 		}
-		assertTrue(maxX - minX >= 14.0, "beam particles must span the full resolved length: " + (maxX - minX));
 		assertTrue(ids.contains(EffectVfxRegistry.resolvePath("ember").ambientParticle()));
-		assertTrue(ids.contains(EffectVfxRegistry.resolvePath("ember").impactParticle()));
-		assertTrue(particles.size() <= ActiveSpellVfxManager.MAX_PARTICLES_PER_VISUAL_FULL);
+		assertTrue(chainParticles.size() <= ActiveSpellVfxManager.MAX_PARTICLES_PER_VISUAL_FULL);
 	}
 
 	@Test
@@ -291,6 +297,79 @@ class ActiveSpellVfxManagerTest {
 		assertEquals(0, manager.activeCount());
 		assertEquals(0, manager.oneShotCount());
 		assertTrue(manager.extract(5L, 0.5f, VfxDetail.FULL, 0.0, 64.0, 0.0, 5L).isEmpty());
+	}
+
+	@Test
+	void selfFirstPersonBeamUsesCasterIdentityNotAimDirectionOrCameraMovement() {
+		ActiveSpellVfxManager manager = new ActiveSpellVfxManager();
+		// Beam points down/away from a +Z-looking camera: the old dot-product
+		// heuristic failed and rendered the full-size muzzle ring at the eye.
+		FormVisualS2C payload = new FormVisualS2C(50L, FormVisualS2C.Action.START, "beam", "ember", "",
+				0.0, 64.0, 0.0, -4.0, -4.0, -10.0, 0.0, 0.0, 0.0,
+				0, 0, 0, 1, 2, 1.0, 42);
+		assertTrue(manager.accept(payload, 1L, VfxDetail.FULL));
+
+		BeamTestResolver self = new BeamTestResolver(42, true);
+		SpellRenderState.Snapshot atEye = manager.extract(2L, 0.5f, VfxDetail.FULL,
+				0.0, 64.0, 0.0, 2L, self);
+		assertTrue(atEye.isSelfFirstPersonBeam(50L),
+				"caster identity must win even when the beam aims away from the view");
+
+		SpellRenderState.Snapshot afterMove = manager.extract(2L, 0.5f, VfxDetail.FULL,
+				5.0, 64.0, 0.0, 2L, self);
+		assertTrue(afterMove.isSelfFirstPersonBeam(50L),
+				"moving more than one block must not turn the beam into a world-space cast");
+
+		SpellRenderState.Snapshot otherCaster = manager.extract(2L, 0.5f, VfxDetail.FULL,
+				0.0, 64.0, 0.0, 2L, new BeamTestResolver(99, true));
+		assertFalse(otherCaster.isSelfFirstPersonBeam(50L),
+				"another player's beam near the camera is not a self first-person cast");
+
+		SpellRenderState.Snapshot thirdPerson = manager.extract(2L, 0.5f, VfxDetail.FULL,
+				0.0, 64.0, 0.0, 2L, new BeamTestResolver(42, false));
+		assertFalse(thirdPerson.isSelfFirstPersonBeam(50L),
+				"third-person camera never uses the first-person hand offset");
+	}
+
+	@Test
+	void legacyBeamWithoutCasterIdentityFallsBackToFirstPersonEyeProximity() {
+		ActiveSpellVfxManager near = new ActiveSpellVfxManager();
+		assertTrue(near.accept(beam(60L, "ember", 0.0, 64.0, 0.0, -4.0, -4.0, -10.0, 2, 1.0, 0),
+				1L, VfxDetail.FULL));
+		BeamTestResolver firstPerson = new BeamTestResolver(42, true);
+		assertTrue(near.extract(2L, 0.5f, VfxDetail.FULL, 0.0, 64.0, 0.0, 2L, firstPerson)
+				.isSelfFirstPersonBeam(60L));
+
+		ActiveSpellVfxManager far = new ActiveSpellVfxManager();
+		assertTrue(far.accept(beam(61L, "ember", 10.0, 64.0, 0.0, 0.0, 0.0, 12.0, 2, 1.0, 0),
+				1L, VfxDetail.FULL));
+		assertFalse(far.extract(2L, 0.5f, VfxDetail.FULL, 0.0, 64.0, 0.0, 2L, firstPerson)
+				.isSelfFirstPersonBeam(61L));
+	}
+
+	private static final class BeamTestResolver implements ActiveSpellVfxManager.WardViewResolver {
+		private final int selfEntityId;
+		private final boolean firstPerson;
+
+		BeamTestResolver(int selfEntityId, boolean firstPerson) {
+			this.selfEntityId = selfEntityId;
+			this.firstPerson = firstPerson;
+		}
+
+		@Override
+		public ActiveSpellVfxManager.WardAnchor sampleAnchor(int casterEntityId) {
+			return null;
+		}
+
+		@Override
+		public boolean isSelfFirstPerson(int casterEntityId) {
+			return firstPerson && casterEntityId >= 0 && casterEntityId == selfEntityId;
+		}
+
+		@Override
+		public boolean isFirstPersonCamera() {
+			return firstPerson;
+		}
 	}
 
 	@Test

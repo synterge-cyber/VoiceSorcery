@@ -308,8 +308,26 @@ def validate_effect(path: Path, sound_keys: set[str] | None) -> tuple[str, list[
     return effect_id, errors
 
 
+IRIS_LUMINANCE_CUTOFF = 90
+IRIS_STREAK_ALPHA = 217  # round(255 * 0.85)
+
+
+def load_effect_mid_core_colors() -> dict[str, tuple[tuple[int, int, int], tuple[int, int, int]]]:
+    colors: dict[str, tuple[tuple[int, int, int], tuple[int, int, int]]] = {}
+    for path in sorted(EFFECT_DIR.glob("*.json")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            effect_id = str(data["id"]).strip().lower()
+            mid = parse_hex(data["colors"]["mid"], f"{path.name}.colors.mid")
+            core = parse_hex(data["colors"]["core"], f"{path.name}.colors.core")
+            colors[effect_id] = (mid, core)
+        except Exception:  # noqa: BLE001 - profile validation reports the real error
+            continue
+    return colors
+
+
 def validate_alpha_mask_copies() -> list[str]:
-    """Checks RGBA white-RGB / mask-alpha copies used by Iris fallbacks."""
+    """Checks thresholded/tinted RGBA copies used by Iris fallbacks."""
     errors: list[str] = []
     mask_dir = ASSETS / MASK_DIR_REL
     alpha_dir = ASSETS / ALPHA_MASK_DIR_REL
@@ -317,6 +335,7 @@ def validate_alpha_mask_copies() -> list[str]:
         return [f"mask directory not found: {mask_dir}"]
     if not alpha_dir.is_dir():
         return [f"alpha mask directory not found: {alpha_dir}"]
+    effect_colors = load_effect_mid_core_colors()
     expected = {p.name for p in mask_dir.glob("*.png")}
     actual = {p.name for p in alpha_dir.glob("*.png")}
     missing = sorted(expected - actual)
@@ -328,6 +347,13 @@ def validate_alpha_mask_copies() -> list[str]:
     for name in sorted(expected & actual):
         src_path = mask_dir / name
         dst_path = alpha_dir / name
+        is_effect_mask = False
+        effect_id = ""
+        if name.endswith("_mask.png") or name.endswith("_secondary.png"):
+            candidate = name.split("_", 1)[0]
+            if candidate in effect_colors:
+                is_effect_mask = True
+                effect_id = candidate
         try:
             with Image.open(src_path) as src, Image.open(dst_path) as dst:
                 if dst.format != "PNG" or dst.mode != "RGBA" or dst.size != MASK_SIZE:
@@ -336,14 +362,39 @@ def validate_alpha_mask_copies() -> list[str]:
                         f"RGBA PNG (format={dst.format}, mode={dst.mode}, size={dst.size})"
                     )
                     continue
-                rgb = dst.convert("RGB")
-                if rgb.getextrema() != ((255, 255), (255, 255), (255, 255)):
-                    errors.append(f"{ALPHA_MASK_DIR_REL}/{name} RGB channels must be white")
-                alpha = dst.getchannel("A")
-                if ImageChops.difference(src.convert("L"), alpha).getbbox() is not None:
-                    errors.append(
-                        f"{ALPHA_MASK_DIR_REL}/{name} alpha channel must match source luminance"
-                    )
+                src_px = src.convert("L")
+                dst_px = dst.convert("RGBA")
+                src_w, src_h = src_px.size
+                mid, core = effect_colors.get(effect_id, ((255, 255, 255), (255, 255, 255)))
+                for y in range(src_h):
+                    for x in range(src_w):
+                        lum = src_px.getpixel((x, y))
+                        r, g, b, a = dst_px.getpixel((x, y))
+                        if lum < IRIS_LUMINANCE_CUTOFF:
+                            if (r, g, b, a) != (255, 255, 255, 0):
+                                errors.append(
+                                    f"{ALPHA_MASK_DIR_REL}/{name} pixel {x},{y} "
+                                    "below lum 90 must be (255, 255, 255, 0)"
+                                )
+                                break
+                        elif is_effect_mask:
+                            tint = core if lum >= 220 else mid
+                            if (r, g, b) != tint or a != IRIS_STREAK_ALPHA:
+                                errors.append(
+                                    f"{ALPHA_MASK_DIR_REL}/{name} pixel {x},{y} "
+                                    "must be pre-tinted mid/core at alpha 0.85"
+                                )
+                                break
+                        else:
+                            if (r, g, b) != (255, 255, 255) or a != lum:
+                                errors.append(
+                                    f"{ALPHA_MASK_DIR_REL}/{name} pixel {x},{y} "
+                                    "must stay white RGB with alpha = luminance"
+                                )
+                                break
+                    else:
+                        continue
+                    break
         except OSError as exc:
             errors.append(f"could not validate alpha mask copy {name}: {exc}")
     return errors
@@ -392,7 +443,7 @@ def main() -> int:
     print(
         f"PASS: {len(passed)} effect profiles validated "
         f"({', '.join(sorted(passed))}); masks exist as 128x128 L PNGs "
-        "with matching RGBA alpha copies."
+        "with thresholded/pre-tinted RGBA alpha copies."
     )
     return 0
 

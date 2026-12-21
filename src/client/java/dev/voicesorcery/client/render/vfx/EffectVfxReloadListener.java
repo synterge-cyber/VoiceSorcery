@@ -23,8 +23,10 @@ public final class EffectVfxReloadListener implements ResourceManagerReloadListe
 
 	@Override
 	public void onResourceManagerReload(ResourceManager manager) {
-		// Offscreen bloom targets are recreated lazily on the next frame.
+		// Offscreen bloom targets and generated GeckoLib tint textures are
+		// recreated lazily on the next frame.
 		SpellBloomRenderer.close();
+		GeckoEffectTextureCache.clear();
 		if (manager == null) {
 			EffectVfxRegistry.reload(Map.of());
 			return;

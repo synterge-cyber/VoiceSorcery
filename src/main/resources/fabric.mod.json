@@ -11,6 +11,12 @@
 	"icon": "assets/voicesorcery/icon.png",
 	"environment": "*",
 	"accessWidener": "voicesorcery.accesswidener",
+	"mixins": [
+		{
+			"config": "voicesorcery.client.mixins.json",
+			"environment": "client"
+		}
+	],
 	"entrypoints": {
 		"main": [
 			"dev.voicesorcery.VoiceSorcery"

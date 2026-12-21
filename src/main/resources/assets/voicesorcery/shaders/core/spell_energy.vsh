@@ -31,7 +31,8 @@ void main() {
 
     // UV1 is repurposed in custom-shader mode: x = coreMix * 255,
     // y = raw glowMode integer: 0 standard mesh, 1 textured additive glow,
-    // 2 radial glow, 3 Fresnel sleeve, 4 helix ribbon, 5 3D hoop, 6 core.
+    // 2 radial glow, 3 Fresnel sleeve, 4 helix ribbon, 5 3D hoop, 6 core,
+    // 7 pixel-energy plane, 8 flipbook sheet, 9 ribbon, 10 ring, 11 glow core.
     // Only coreMix is normalized; glowMode is passed through unclamped.
     coreMix = clamp(float(UV1.x) / 255.0, 0.0, 1.0);
     glowMode = float(UV1.y);

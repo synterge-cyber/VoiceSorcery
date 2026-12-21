@@ -186,6 +186,7 @@ class FormVisualPayloadTest {
 		raw.writeVarInt(1);
 		raw.writeVarInt(0);
 		raw.writeDouble(0.0);
+		raw.writeVarInt(-1);
 		FormVisualS2C decoded = FormVisualS2C.STREAM_CODEC.decode(raw);
 		assertEquals(FormVisualS2C.Action.UNKNOWN, decoded.action());
 		assertEquals("zone", decoded.form());

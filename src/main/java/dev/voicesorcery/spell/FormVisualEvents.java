@@ -81,6 +81,12 @@ public final class FormVisualEvents {
 
 	public static FormVisualS2C beam(long visualId, @Nullable Identifier effect, @Nullable Identifier mutation,
 			Vec3 origin, Vec3 endpoint, int count, int weight, double visualMagnitude) {
+		return beam(visualId, effect, mutation, origin, endpoint, count, weight, visualMagnitude, -1);
+	}
+
+	public static FormVisualS2C beam(long visualId, @Nullable Identifier effect, @Nullable Identifier mutation,
+			Vec3 origin, Vec3 endpoint, int count, int weight, double visualMagnitude,
+			int casterEntityId) {
 		Vec3 safeOrigin = origin == null ? Vec3.ZERO : origin;
 		Vec3 offset = endpoint == null ? Vec3.ZERO : endpoint.subtract(safeOrigin);
 		return built(new FormVisualS2C(
@@ -88,7 +94,7 @@ public final class FormVisualEvents {
 				safeOrigin.x, safeOrigin.y, safeOrigin.z,
 				offset.x, offset.y, offset.z,
 				0.0, 0.0, 0.0, SHORT_VISUAL_TICKS, 0, 0, count,
-				weight, visualMagnitude
+				weight, visualMagnitude, casterEntityId
 		));
 	}
 
@@ -225,18 +231,31 @@ public final class FormVisualEvents {
 	public static FormVisualS2C skyfallStart(long visualId, @Nullable Identifier effect, @Nullable Identifier mutation,
 			Vec3 center, double radius, double spacing, int durationTicks, int delayTicks, int intervalTicks,
 			int count) {
+		return skyfallStart(visualId, effect, mutation, center, radius, spacing, durationTicks,
+				delayTicks, intervalTicks, count, 0, 0.0);
+	}
+
+	public static FormVisualS2C skyfallStart(long visualId, @Nullable Identifier effect, @Nullable Identifier mutation,
+			Vec3 center, double radius, double spacing, int durationTicks, int delayTicks, int intervalTicks,
+			int count, int weight, double visualMagnitude) {
 		Vec3 safeCenter = center == null ? Vec3.ZERO : center;
 		return built(new FormVisualS2C(
 				visualId, FormVisualS2C.Action.START, "skyfall", path(effect), path(mutation),
 				safeCenter.x, safeCenter.y, safeCenter.z,
 				0.0, 0.0, 0.0,
-				radius, 0.0, spacing, durationTicks, delayTicks, intervalTicks, count
+				radius, 0.0, spacing, durationTicks, delayTicks, intervalTicks, count,
+				weight, visualMagnitude
 		));
 	}
 
 	public static FormVisualS2C skyfallImpact(long visualId, @Nullable Identifier effect, @Nullable Identifier mutation,
 			Vec3 point, double radius, int count) {
-		return pointImpact(visualId, "skyfall", effect, mutation, point, radius, count);
+		return skyfallImpact(visualId, effect, mutation, point, radius, count, 0, 0.0);
+	}
+
+	public static FormVisualS2C skyfallImpact(long visualId, @Nullable Identifier effect, @Nullable Identifier mutation,
+			Vec3 point, double radius, int count, int weight, double visualMagnitude) {
+		return pointImpact(visualId, "skyfall", effect, mutation, point, radius, count, weight, visualMagnitude);
 	}
 
 	public static FormVisualS2C anchorStart(long visualId, String form, @Nullable Identifier effect,
@@ -332,6 +351,156 @@ public final class FormVisualEvents {
 				0.0, 0.0, 0.0,
 				radius, 0.0, 0.0, 0, 0, 0, 0, weight, visualMagnitude
 		));
+	}
+
+	/**
+	 * Ward START event carrying the resolved extent/duration/weight/magnitude
+	 * plus the outward facing direction ({@code dx/dy/dz}) away from the caster.
+	 */
+	public static FormVisualS2C wardStart(long visualId, @Nullable Identifier effect,
+			@Nullable Identifier mutation, Vec3 center, Vec3 outwardDirection, double extent,
+			int durationTicks, int weight, double visualMagnitude) {
+		return wardStart(visualId, effect, mutation, center, outwardDirection, extent,
+				durationTicks, weight, visualMagnitude, -1);
+	}
+
+	/** Ward START with cosmetic caster entity id for first-person caster detection and follow. */
+	public static FormVisualS2C wardStart(long visualId, @Nullable Identifier effect,
+			@Nullable Identifier mutation, Vec3 center, Vec3 outwardDirection, double extent,
+			int durationTicks, int weight, double visualMagnitude, int casterEntityId) {
+		Vec3 safeCenter = center == null ? Vec3.ZERO : center;
+		Vec3 dir = normalizedDirection(outwardDirection);
+		return built(new FormVisualS2C(
+				visualId, FormVisualS2C.Action.START, "ward", path(effect), path(mutation),
+				safeCenter.x, safeCenter.y, safeCenter.z,
+				dir.x, dir.y, dir.z,
+				extent, 0.0, 0.0, durationTicks, 0, 0, 0, weight, visualMagnitude, casterEntityId
+		));
+	}
+
+	/** Ward periodic PULSE event carrying resolved envelope and facing direction. */
+	public static FormVisualS2C wardPulse(long visualId, @Nullable Identifier effect,
+			@Nullable Identifier mutation, Vec3 center, Vec3 outwardDirection, double extent,
+			int intervalTicks, int weight, double visualMagnitude) {
+		return wardPulse(visualId, effect, mutation, center, outwardDirection, extent,
+				intervalTicks, weight, visualMagnitude, -1);
+	}
+
+	public static FormVisualS2C wardPulse(long visualId, @Nullable Identifier effect,
+			@Nullable Identifier mutation, Vec3 center, Vec3 outwardDirection, double extent,
+			int intervalTicks, int weight, double visualMagnitude, int casterEntityId) {
+		Vec3 safeCenter = center == null ? Vec3.ZERO : center;
+		Vec3 dir = normalizedDirection(outwardDirection);
+		return built(new FormVisualS2C(
+				visualId, FormVisualS2C.Action.PULSE, "ward", path(effect), path(mutation),
+				safeCenter.x, safeCenter.y, safeCenter.z,
+				dir.x, dir.y, dir.z,
+				extent, 0.0, 0.0, 0, 0, intervalTicks, 0, weight, visualMagnitude, casterEntityId
+		));
+	}
+
+	/** Ward block-recoil IMPACT event carrying the resolved envelope and attacker direction. */
+	public static FormVisualS2C wardImpact(long visualId, @Nullable Identifier effect,
+			@Nullable Identifier mutation, Vec3 center, Vec3 outwardDirection, double extent,
+			int count, int weight, double visualMagnitude) {
+		return wardImpact(visualId, effect, mutation, center, outwardDirection, extent,
+				count, weight, visualMagnitude, -1);
+	}
+
+	public static FormVisualS2C wardImpact(long visualId, @Nullable Identifier effect,
+			@Nullable Identifier mutation, Vec3 center, Vec3 outwardDirection, double extent,
+			int count, int weight, double visualMagnitude, int casterEntityId) {
+		Vec3 safeCenter = center == null ? Vec3.ZERO : center;
+		Vec3 dir = normalizedDirection(outwardDirection);
+		return built(new FormVisualS2C(
+				visualId, FormVisualS2C.Action.IMPACT, "ward", path(effect), path(mutation),
+				safeCenter.x, safeCenter.y, safeCenter.z,
+				dir.x, dir.y, dir.z,
+				extent, 0.0, 0.0, 0, 0, 0, count, weight, visualMagnitude, casterEntityId
+		));
+	}
+
+	/** Ward END event carrying the resolved envelope and last outward facing direction. */
+	public static FormVisualS2C wardEnd(long visualId, @Nullable Identifier effect,
+			@Nullable Identifier mutation, Vec3 center, Vec3 outwardDirection, double extent,
+			int weight, double visualMagnitude) {
+		return wardEnd(visualId, effect, mutation, center, outwardDirection, extent,
+				weight, visualMagnitude, -1);
+	}
+
+	public static FormVisualS2C wardEnd(long visualId, @Nullable Identifier effect,
+			@Nullable Identifier mutation, Vec3 center, Vec3 outwardDirection, double extent,
+			int weight, double visualMagnitude, int casterEntityId) {
+		Vec3 safeCenter = center == null ? Vec3.ZERO : center;
+		Vec3 dir = normalizedDirection(outwardDirection);
+		return built(new FormVisualS2C(
+				visualId, FormVisualS2C.Action.END, "ward", path(effect), path(mutation),
+				safeCenter.x, safeCenter.y, safeCenter.z,
+				dir.x, dir.y, dir.z,
+				extent, 0.0, 0.0, 0, 0, 0, 0, weight, visualMagnitude, casterEntityId
+		));
+	}
+
+	/**
+	 * Aura START event carrying the resolved extent/duration/interval/weight/
+	 * magnitude and the caster-centered anchor position.
+	 */
+	public static FormVisualS2C auraStart(long visualId, @Nullable Identifier effect,
+			@Nullable Identifier mutation, Vec3 center, double extent, int durationTicks,
+			int intervalTicks, int weight, double visualMagnitude) {
+		Vec3 safeCenter = center == null ? Vec3.ZERO : center;
+		return built(new FormVisualS2C(
+				visualId, FormVisualS2C.Action.START, "aura", path(effect), path(mutation),
+				safeCenter.x, safeCenter.y, safeCenter.z,
+				0.0, 0.0, 0.0,
+				extent, 0.0, 0.0, durationTicks, 0, intervalTicks, 0, weight, visualMagnitude
+		));
+	}
+
+	/** Aura PULSE event carrying the updated caster-centered anchor position and resolved envelope. */
+	public static FormVisualS2C auraPulse(long visualId, @Nullable Identifier effect,
+			@Nullable Identifier mutation, Vec3 center, double extent, int intervalTicks,
+			int weight, double visualMagnitude) {
+		Vec3 safeCenter = center == null ? Vec3.ZERO : center;
+		return built(new FormVisualS2C(
+				visualId, FormVisualS2C.Action.PULSE, "aura", path(effect), path(mutation),
+				safeCenter.x, safeCenter.y, safeCenter.z,
+				0.0, 0.0, 0.0,
+				extent, 0.0, 0.0, 0, 0, intervalTicks, 0, weight, visualMagnitude
+		));
+	}
+
+	/** Aura IMPACT trigger event at the caster-centered anchor with resolved envelope. */
+	public static FormVisualS2C auraImpact(long visualId, @Nullable Identifier effect,
+			@Nullable Identifier mutation, Vec3 center, double extent, int count,
+			int weight, double visualMagnitude) {
+		Vec3 safeCenter = center == null ? Vec3.ZERO : center;
+		return built(new FormVisualS2C(
+				visualId, FormVisualS2C.Action.IMPACT, "aura", path(effect), path(mutation),
+				safeCenter.x, safeCenter.y, safeCenter.z,
+				0.0, 0.0, 0.0,
+				extent, 0.0, 0.0, 0, 0, 0, count, weight, visualMagnitude
+		));
+	}
+
+	/** Aura END event carrying the last caster-centered position and resolved envelope. */
+	public static FormVisualS2C auraEnd(long visualId, @Nullable Identifier effect,
+			@Nullable Identifier mutation, Vec3 center, double extent,
+			int weight, double visualMagnitude) {
+		Vec3 safeCenter = center == null ? Vec3.ZERO : center;
+		return built(new FormVisualS2C(
+				visualId, FormVisualS2C.Action.END, "aura", path(effect), path(mutation),
+				safeCenter.x, safeCenter.y, safeCenter.z,
+				0.0, 0.0, 0.0,
+				extent, 0.0, 0.0, 0, 0, 0, 0, weight, visualMagnitude
+		));
+	}
+
+	private static Vec3 normalizedDirection(@Nullable Vec3 direction) {
+		if (direction == null || direction.lengthSqr() < 1.0E-8) {
+			return new Vec3(0.0, 0.0, 1.0);
+		}
+		return direction.normalize();
 	}
 
 	private static FormVisualS2C pointImpact(long visualId, String form, @Nullable Identifier effect,

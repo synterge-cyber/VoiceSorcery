@@ -95,24 +95,65 @@ class FormVisualRoutingTest {
 	}
 
 	@Test
-	void unmigratedBatchCFormsStillUseLegacyManager() {
+	void sigilAndWardRouteExclusivelyToActiveManager() {
 		FormVisualManager legacy = new FormVisualManager();
 		ActiveSpellVfxManager active = new ActiveSpellVfxManager();
 
-		assertFalse(ActiveSpellVfxManager.ownsForm("sigil"));
-		assertFalse(ActiveSpellVfxManager.ownsForm("skyfall"));
-		assertFalse(ActiveSpellVfxManager.ownsForm("ward"));
-		assertFalse(ActiveSpellVfxManager.ownsForm("aura"));
+		assertTrue(ActiveSpellVfxManager.ownsForm("sigil"));
+		assertTrue(ActiveSpellVfxManager.ownsForm("ward"));
+		assertTrue(ActiveSpellVfxManager.ownsForm("skyfall"));
+		assertTrue(ActiveSpellVfxManager.ownsForm("aura"));
 		assertTrue(FormVisualClient.route(legacy, active,
 				start(20L, "sigil", "rime", 0, 0, 0, 2.5, 200), 1L, VfxDetail.FULL,
 				0.0, 64.0, 0.0));
 		assertTrue(FormVisualClient.route(legacy, active,
+				start(21L, "ward", "ember", 0, 0, 1, 2.0, 100), 1L, VfxDetail.FULL,
+				0.0, 64.0, 0.0));
+		assertEquals(2, active.activeCount());
+		assertEquals(0, legacy.activeCount());
+		assertEquals(0, legacy.oneShotCount());
+
+		FormVisualManager offLegacy = new FormVisualManager();
+		ActiveSpellVfxManager offActive = new ActiveSpellVfxManager();
+		assertFalse(FormVisualClient.route(offLegacy, offActive,
+				start(22L, "sigil", "rime", 0, 0, 0, 2.5, 200), 1L, VfxDetail.OFF,
+				0.0, 64.0, 0.0));
+		assertFalse(FormVisualClient.route(offLegacy, offActive,
+				start(23L, "ward", "ember", 0, 0, 1, 2.0, 100), 1L, VfxDetail.OFF,
+				0.0, 64.0, 0.0));
+		assertEquals(0, offActive.activeCount());
+		assertEquals(0, offLegacy.activeCount());
+	}
+
+	@Test
+	void skyfallAndAuraRouteExclusivelyToActiveManager() {
+		FormVisualManager legacy = new FormVisualManager();
+		ActiveSpellVfxManager active = new ActiveSpellVfxManager();
+
+		assertTrue(ActiveSpellVfxManager.ownsForm("skyfall"));
+		assertTrue(ActiveSpellVfxManager.ownsForm("aura"));
+		assertTrue(FormVisualClient.route(legacy, active,
 				start(23L, "skyfall", "quake", 0, 0, 0, 2.0, 40), 1L, VfxDetail.FULL,
 				0.0, 64.0, 0.0));
+		assertTrue(FormVisualClient.route(legacy, active,
+				start(24L, "aura", "rime", 0, 0, 0, 3.0, 100), 1L, VfxDetail.FULL,
+				0.0, 64.0, 0.0));
 
-		assertEquals(2, legacy.activeCount());
-		assertEquals(0, active.activeCount());
+		assertEquals(2, active.activeCount());
+		assertEquals(0, legacy.activeCount());
+		assertEquals(0, legacy.oneShotCount());
 		assertEquals(0, active.oneShotCount());
+
+		FormVisualManager offLegacy = new FormVisualManager();
+		ActiveSpellVfxManager offActive = new ActiveSpellVfxManager();
+		assertFalse(FormVisualClient.route(offLegacy, offActive,
+				start(25L, "skyfall", "quake", 0, 0, 0, 2.0, 40), 1L, VfxDetail.OFF,
+				0.0, 64.0, 0.0));
+		assertFalse(FormVisualClient.route(offLegacy, offActive,
+				start(26L, "aura", "rime", 0, 0, 0, 3.0, 100), 1L, VfxDetail.OFF,
+				0.0, 64.0, 0.0));
+		assertEquals(0, offActive.activeCount());
+		assertEquals(0, offLegacy.activeCount());
 	}
 
 	@Test
