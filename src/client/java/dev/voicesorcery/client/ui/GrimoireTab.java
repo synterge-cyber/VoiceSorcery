@@ -213,20 +213,7 @@ public final class GrimoireTab extends TableTab {
 		body.wrapped(rankStatus, page.attuned() && page.activeAttuned() ? UiKit.COLOR_GOOD
 				: page.attuned() ? UiKit.COLOR_WARNING : UiKit.COLOR_MUTED);
 
-		CastInputController controller = CastInputController.instance();
-		CastInputMode activeMode = controller == null ? CastInputMode.KEYBOARD : controller.mode();
-		int channel = activeMode == CastInputMode.VOICE && page.voiceChannelTicks() > 0
-				? page.voiceChannelTicks()
-				: page.channelTicks();
-		int cooldown = activeMode == CastInputMode.VOICE && page.voiceCooldownTicks() > 0
-				? page.voiceCooldownTicks()
-				: page.cooldownTicks();
-		Component stats = Component.translatable(activeMode == CastInputMode.VOICE
-						? "voicesorcery.table.card.stats_voice"
-						: "voicesorcery.table.card.stats",
-				page.weight(), page.castAetherCost(), channel, UiKit.seconds(channel),
-				cooldown, UiKit.seconds(cooldown));
-		body.wrapped(stats, UiKit.COLOR_MUTED);
+		appendCostStats(body, page, activeCastMode());
 		body.wrapped(Component.literal(page.effectSummary()), UiKit.COLOR_INFO);
 		if (page.graph()) {
 			body.wrapped(Component.translatable("voicesorcery.table.grimoire.graph_line",
@@ -353,6 +340,27 @@ public final class GrimoireTab extends TableTab {
 		int border = page.attuned() && page.activeAttuned() ? UiKit.COLOR_ACCENT : UiKit.COLOR_BORDER_MUTED;
 		row.card().setColors(fill, border);
 		return row;
+	}
+
+	private static CastInputMode activeCastMode() {
+		CastInputController controller = CastInputController.instance();
+		return controller == null ? CastInputMode.KEYBOARD : controller.mode();
+	}
+
+	private static void appendCostStats(TableTextBlock body, TableSyncS2C.PageView page,
+			CastInputMode activeMode) {
+		int channel = activeMode == CastInputMode.VOICE && page.voiceChannelTicks() > 0
+				? page.voiceChannelTicks()
+				: page.channelTicks();
+		int cooldown = activeMode == CastInputMode.VOICE && page.voiceCooldownTicks() > 0
+				? page.voiceCooldownTicks()
+				: page.cooldownTicks();
+		Component stats = Component.translatable(activeMode == CastInputMode.VOICE
+						? "voicesorcery.table.card.stats_voice"
+						: "voicesorcery.table.card.stats",
+				page.weight(), page.castAetherCost(), channel, UiKit.seconds(channel),
+				cooldown, UiKit.seconds(cooldown));
+		body.wrapped(stats, UiKit.COLOR_MUTED);
 	}
 
 	private static String searchableText(TableSyncS2C.PageView page) {
