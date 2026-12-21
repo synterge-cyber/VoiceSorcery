@@ -57,6 +57,15 @@ class SyncPayloadCountGuardTest {
 		codex.writeVarInt(0);
 		codex.writeVarInt(-1);
 		assertThrows(IllegalArgumentException.class, () -> GrimoireSyncS2C.STREAM_CODEC.decode(codex));
+
+		RegistryFriendlyByteBuf oversizedPages = newBuffer();
+		oversizedPages.writeVarInt(513);
+		assertThrows(IllegalArgumentException.class, () -> GrimoireSyncS2C.STREAM_CODEC.decode(oversizedPages));
+
+		RegistryFriendlyByteBuf oversizedCodex = newBuffer();
+		oversizedCodex.writeVarInt(0);
+		oversizedCodex.writeVarInt(1025);
+		assertThrows(IllegalArgumentException.class, () -> GrimoireSyncS2C.STREAM_CODEC.decode(oversizedCodex));
 	}
 
 	@Test
