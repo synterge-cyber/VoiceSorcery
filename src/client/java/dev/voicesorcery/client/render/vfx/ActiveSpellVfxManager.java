@@ -903,9 +903,10 @@ public final class ActiveSpellVfxManager {
 				continue;
 			}
 			shot.particlesEmitted = true;
-			if (FORM_BEAM.equals(shot.form())) {
-				// Beam owns its silhouette through crisp 3D voxel cubes and
-				// flipbook pops; never spam vanilla FLAME/LAVA accents.
+			if (FORM_BEAM.equals(shot.form()) || FORM_DETONATE.equals(shot.form())
+					|| FORM_BLINK.equals(shot.form())) {
+				// Beam/Detonate/Blink own their silhouettes through crisp 3D
+				// voxel cubes and flipbook pops; never spam vanilla accents.
 				continue;
 			}
 			if (particles.size() >= budget) {
@@ -937,9 +938,9 @@ public final class ActiveSpellVfxManager {
 			if (visual.expired(currentTick)) {
 				continue;
 			}
-			if (visual.isBeam()) {
+			if (visual.isBeam() || visual.isDetonate() || visual.isBlink()) {
 				// Disable legacy vanilla accent particles (e.g. FLAME/LAVA) on
-				// Beam entirely so the R3 voxel swarm owns the silhouette.
+				// Beam, Detonate and Blink so the R3/R4 voxel swarms own the silhouette.
 				continue;
 			}
 			if (hasViewer && distanceSqToSegment(visual, viewerX, viewerY, viewerZ)

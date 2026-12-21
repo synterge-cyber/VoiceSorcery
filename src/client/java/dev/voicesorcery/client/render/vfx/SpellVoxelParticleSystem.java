@@ -1024,9 +1024,10 @@ public final class SpellVoxelParticleSystem {
 		String effect = effectKey(safeProfile);
 		boolean additive = safeProfile.additive();
 		Random random = seededRandom(visualId, tickSeed, 0xB1257L);
+		Tone[] tones = burstTones(count, additive, random);
 		int spawned = 0;
 		for (int i = 0; i < count; i++) {
-			Tone tone = burstTone(i, count, additive);
+			Tone tone = tones[i];
 			double px;
 			double py;
 			double pz;
@@ -1158,7 +1159,8 @@ public final class SpellVoxelParticleSystem {
 			p.drag = drag;
 			p.gravity = gravity;
 			p.lifetimeSec = lifetime;
-			p.baseScale = clampScale(scaleForTone(random, tone) * scaleFactor);
+			float burstSize = burstScaleForTone(random, tone, safeRadius) * scaleFactor;
+			p.baseScale = clampBurstScale(burstSize, safeRadius);
 			p.profile = safeProfile;
 			p.tone = tone;
 			p.axisOriginX = centerX;
@@ -1176,6 +1178,157 @@ public final class SpellVoxelParticleSystem {
 			p.rotSpeedX = signed(random, spin);
 			p.rotSpeedY = signed(random, spin);
 			p.rotSpeedZ = signed(random, spin);
+			if (addVoxel(p)) {
+				spawned++;
+			}
+		}
+		return spawned;
+	}
+
+	/**
+	 * Spawns Blink departure suction cubes around a waist-height anchor.
+	 * Cubes start on a shell around the anchor with a brief inward velocity
+	 * (plus slight tangential swirl) before shrinking away. Tones are shuffled
+	 * independently of loop index (~35% CORE, ~35% MID, ~30% EDGE/DARK_CORE).
+	 */
+	public int emitInwardVoxelSuction(long visualId, long tickSeed, EffectVfxProfile profile,
+			double cx, double cy, double cz, double extent, int count, double reach) {
+		if (count <= 0 || detail == ClientConfig.VfxDetail.OFF) {
+			return 0;
+		}
+		if (!Double.isFinite(cx) || !Double.isFinite(cy) || !Double.isFinite(cz)) {
+			return 0;
+		}
+		EffectVfxProfile safeProfile = profile == null ? EffectVfxRegistry.FALLBACK : profile;
+		double safeExtent = Double.isFinite(extent) && extent > 0.05
+				? Math.max(0.25, Math.min(8.0, extent)) : 1.25;
+		Random random = seededRandom(visualId, tickSeed, 0x1A5C7L);
+		boolean additive = safeProfile.additive();
+		Tone[] tones = burstTones(count, additive, random);
+		int spawned = 0;
+		for (int i = 0; i < count; i++) {
+			Tone tone = tones[i];
+			double[] dir = randomUnitVector(random);
+			double shellRadius = safeExtent * (0.35 + random.nextDouble() * 0.60);
+			double px = cx + dir[0] * shellRadius;
+			double py = cy + dir[1] * shellRadius * 0.72;
+			double pz = cz + dir[2] * shellRadius;
+			if (!passesCull(px, py, pz, reach)) {
+				continue;
+			}
+			double ox = px - cx;
+			double oy = py - cy;
+			double oz = pz - cz;
+			double len = Math.sqrt(ox * ox + oy * oy + oz * oz);
+			if (len < 1.0E-5) {
+				ox = dir[0];
+				oy = dir[1];
+				oz = dir[2];
+				len = 1.0;
+			}
+			double ux = ox / len;
+			double uy = oy / len;
+			double uz = oz / len;
+			double inward = Math.max(0.9, safeExtent * 1.55)
+					* (0.70 + random.nextDouble() * 0.75);
+			double tangent = 0.22 + random.nextDouble() * 0.40;
+			double tx = -uz;
+			double tz = ux;
+			double tLen = Math.sqrt(tx * tx + tz * tz);
+			if (tLen > 1.0E-5) {
+				tx /= tLen;
+				tz /= tLen;
+			} else {
+				tx = 1.0;
+				tz = 0.0;
+			}
+			VoxelParticle p = new VoxelParticle();
+			p.x = px;
+			p.y = py;
+			p.z = pz;
+			p.vx = -ux * inward + tx * tangent;
+			p.vy = -uy * inward * 0.70 + signed(random, 0.14) + 0.06;
+			p.vz = -uz * inward + tz * tangent;
+			p.drag = 0.94 + random.nextDouble() * 0.03;
+			p.gravity = 0.0;
+			p.lifetimeSec = 0.20f + random.nextFloat() * 0.18f;
+			float size = 0.040f + random.nextFloat() * 0.055f;
+			p.baseScale = Math.max(MIN_VOXEL_SCALE, Math.min(0.115f, size));
+			p.profile = safeProfile;
+			p.tone = tone;
+			p.rotX = random.nextDouble() * Math.PI * 2.0;
+			p.rotY = random.nextDouble() * Math.PI * 2.0;
+			p.rotZ = random.nextDouble() * Math.PI * 2.0;
+			p.rotSpeedX = signed(random, 11.0);
+			p.rotSpeedY = signed(random, 11.0);
+			p.rotSpeedZ = signed(random, 11.0);
+			if (addVoxel(p)) {
+				spawned++;
+			}
+		}
+		return spawned;
+	}
+
+	/**
+	 * Scatters tiny CORE/MID voxel breadcrumb sparks along the travel line
+	 * from departure to arrival for long Blinks. Tones are shuffled
+	 * independently of loop index.
+	 */
+	public int emitBlinkBreadcrumbs(long visualId, long tickSeed, EffectVfxProfile profile,
+			double ax, double ay, double az, double bx, double by, double bz,
+			int count, double reach) {
+		if (count <= 0 || detail == ClientConfig.VfxDetail.OFF) {
+			return 0;
+		}
+		if (!Double.isFinite(ax) || !Double.isFinite(ay) || !Double.isFinite(az)
+				|| !Double.isFinite(bx) || !Double.isFinite(by) || !Double.isFinite(bz)) {
+			return 0;
+		}
+		EffectVfxProfile safeProfile = profile == null ? EffectVfxRegistry.FALLBACK : profile;
+		Random random = seededRandom(visualId, tickSeed, 0xB2EADL);
+		Tone[] tones = new Tone[count];
+		int coreCount = (count + 1) / 2;
+		for (int i = 0; i < count; i++) {
+			tones[i] = i < coreCount ? Tone.CORE : Tone.MID;
+		}
+		for (int i = count - 1; i > 0; i--) {
+			int j = random.nextInt(i + 1);
+			Tone tmp = tones[i];
+			tones[i] = tones[j];
+			tones[j] = tmp;
+		}
+		double dirX = bx - ax;
+		double dirY = by - ay;
+		double dirZ = bz - az;
+		int spawned = 0;
+		for (int i = 0; i < count; i++) {
+			double frac = (i + 0.5 + (random.nextDouble() - 0.5) * 0.40) / count;
+			frac = clamp01(frac);
+			double px = ax + dirX * frac + signed(random, 0.05);
+			double py = ay + dirY * frac + signed(random, 0.05);
+			double pz = az + dirZ * frac + signed(random, 0.05);
+			if (!passesCull(px, py, pz, reach)) {
+				continue;
+			}
+			VoxelParticle p = new VoxelParticle();
+			p.x = px;
+			p.y = py;
+			p.z = pz;
+			p.vx = signed(random, 0.16);
+			p.vy = 0.03 + random.nextDouble() * 0.10;
+			p.vz = signed(random, 0.16);
+			p.drag = 0.92 + random.nextDouble() * 0.04;
+			p.gravity = -(0.12 + random.nextDouble() * 0.18);
+			p.lifetimeSec = 0.35f + random.nextFloat() * 0.35f;
+			p.baseScale = 0.038f + random.nextFloat() * 0.032f;
+			p.profile = safeProfile;
+			p.tone = tones[i];
+			p.rotX = random.nextDouble() * Math.PI * 2.0;
+			p.rotY = random.nextDouble() * Math.PI * 2.0;
+			p.rotZ = random.nextDouble() * Math.PI * 2.0;
+			p.rotSpeedX = signed(random, 10.0);
+			p.rotSpeedY = signed(random, 10.0);
+			p.rotSpeedZ = signed(random, 10.0);
 			if (addVoxel(p)) {
 				spawned++;
 			}
@@ -1428,27 +1581,80 @@ public final class SpellVoxelParticleSystem {
 		return Tone.CORE;
 	}
 
-	private static Tone burstTone(int index, int count, boolean additive) {
-		double fraction = count <= 0 ? 0.5 : (index + 0.5) / count;
-		if (additive) {
-			if (fraction < 0.25) {
-				return Tone.CORE;
-			}
-			if (fraction < 0.75) {
-				return Tone.MID;
-			}
-			return Tone.EDGE;
+	/**
+	 * Exact-count ~35% CORE / ~35% MID / ~30% EDGE (additive) or DARK_CORE
+	 * (non-additive) tone list, Fisher-Yates shuffled independently of loop
+	 * index so bright sparks and saturated/dark debris mix evenly in all
+	 * directions instead of clustering by spawn index.
+	 */
+	static Tone[] burstTones(int count, boolean additive, Random random) {
+		int safeCount = Math.max(0, count);
+		Tone[] result = new Tone[safeCount];
+		if (safeCount == 0) {
+			return result;
 		}
-		if (fraction < 0.22) {
-			return Tone.CORE;
+		int core = Math.round(safeCount * 0.35f);
+		int mid = Math.round(safeCount * 0.35f);
+		int edge = safeCount - core - mid;
+		Tone edgeTone = additive ? Tone.EDGE : Tone.DARK_CORE;
+		int index = 0;
+		for (int i = 0; i < core; i++) {
+			result[index++] = Tone.CORE;
 		}
-		if (fraction < 0.50) {
-			return Tone.MID;
+		for (int i = 0; i < mid; i++) {
+			result[index++] = Tone.MID;
 		}
-		if (fraction < 0.70) {
-			return Tone.EDGE;
+		for (int i = 0; i < edge; i++) {
+			result[index++] = edgeTone;
 		}
-		return Tone.DARK_CORE;
+		Random rng = random == null ? new Random(0L) : random;
+		for (int i = result.length - 1; i > 0; i--) {
+			int j = rng.nextInt(i + 1);
+			Tone tmp = result[i];
+			result[i] = result[j];
+			result[j] = tmp;
+		}
+		return result;
+	}
+
+	/**
+	 * Sublinear radial-burst cube size growth: 1.0 at radius &lt;= 3, rising
+	 * to 1.5 at radius 12 (so the 0.035..0.12 normal range grows modestly to
+	 * a 0.18 ceiling and huge detonations never spawn 0.28 bricks).
+	 */
+	public static float burstSizeScale(double radius) {
+		float r = Double.isFinite(radius) ? (float) Math.max(0.0, Math.min(64.0, radius)) : 1.0f;
+		float norm = clamp01((r - 3.0f) / 9.0f);
+		return 1.0f + 0.5f * (float) Math.sqrt(norm);
+	}
+
+	static float burstMaxScale(double radius) {
+		return Math.min(0.18f, 0.12f * burstSizeScale(radius));
+	}
+
+	static float burstMinScale(double radius) {
+		return Math.min(0.06f, 0.035f * burstSizeScale(radius));
+	}
+
+	private static float burstScaleForTone(Random random, Tone tone, double radius) {
+		float min = burstMinScale(radius);
+		float max = burstMaxScale(radius);
+		float t = random.nextFloat();
+		float fraction = switch (tone == null ? Tone.MID : tone) {
+			case CORE -> 0.05f + t * 0.55f;
+			case MID -> 0.20f + t * 0.70f;
+			case EDGE -> 0.40f + t * 0.60f;
+			case DARK_CORE -> 0.55f + t * 0.45f;
+		};
+		return min + (max - min) * fraction;
+	}
+
+	private static float clampBurstScale(float scale, double radius) {
+		float max = burstMaxScale(radius);
+		if (!Float.isFinite(scale)) {
+			return Math.min(max, 0.08f);
+		}
+		return Math.max(0.035f, Math.min(max, scale));
 	}
 
 	private static Tone moteTone(int index, int count, boolean additive) {

@@ -56,6 +56,8 @@ public final class ActiveSpellVfxClient {
 	private static final SpellVoxelParticleSystem PARTICLES = new SpellVoxelParticleSystem();
 	private static final Set<Long> EMITTED_ONE_SHOTS = new HashSet<>();
 	private static final Set<Long> EMITTED_START_VISUALS = new HashSet<>();
+	/** Deduplicates the single hero Detonate puff/burst per visualId across START + IMPACT. */
+	private static final Set<Long> EMITTED_DETONATE_VISUAL_IDS = new HashSet<>();
 	private static final Map<Long, Integer> CHAIN_CRACKLE_STEPS = new HashMap<>();
 	private static volatile SpellRenderState.Snapshot lastSnapshot = SpellRenderState.Snapshot.empty();
 	private static volatile float lastParticlePartialTick;
@@ -166,6 +168,7 @@ public final class ActiveSpellVfxClient {
 		if (level == null) {
 			if (MANAGER.activeCount() > 0 || MANAGER.oneShotCount() > 0 || PARTICLES.isActive()
 					|| !EMITTED_ONE_SHOTS.isEmpty() || !EMITTED_START_VISUALS.isEmpty()
+					|| !EMITTED_DETONATE_VISUAL_IDS.isEmpty()
 					|| !CHAIN_CRACKLE_STEPS.isEmpty()) {
 				clear();
 			}
@@ -183,6 +186,7 @@ public final class ActiveSpellVfxClient {
 			PARTICLES.clear();
 			EMITTED_ONE_SHOTS.clear();
 			EMITTED_START_VISUALS.clear();
+			EMITTED_DETONATE_VISUAL_IDS.clear();
 			CHAIN_CRACKLE_STEPS.clear();
 			return;
 		}
@@ -265,27 +269,43 @@ public final class ActiveSpellVfxClient {
 							visual.dx(), visual.dy(), visual.dz(),
 							length, count, radius, reach);
 				}
+			} else if (ActiveSpellVfxManager.FORM_BLINK.equals(form)) {
+				// Blink R4: supercharged departure/arrival voxel cube swarms,
+				// SPARK pops and long-range CORE/MID breadcrumb trail on first tick.
+				if (EMITTED_START_VISUALS.add(visualId)) {
+					emitBlinkVoxels(PARTICLES, visualId, tick, profile,
+							visual.x(), visual.y(), visual.z(),
+							visual.dx(), visual.dy(), visual.dz(),
+							visual.radius(), visual.weightScale(), detail, reach);
+				}
+			} else if (ActiveSpellVfxManager.FORM_DETONATE.equals(form)) {
+				// Detonate R4: ONE dynamically scaled hero puff + debris burst.
+				// Deduplicated per visualId against the IMPACT one-shot path.
+				if (EMITTED_START_VISUALS.add(visualId)) {
+					double detRadius = visual.radius() > 0.05
+							? visual.radius() : ActiveSpellVfxManager.DETONATE_DEFAULT_RADIUS;
+					long tickSeed = visual.startedAtTick() >= 0L ? visual.startedAtTick() : tick;
+					emitDetonateVoxelsOnce(EMITTED_DETONATE_VISUAL_IDS, PARTICLES, visualId,
+							tickSeed, profile, visual.x(), visual.y(), visual.z(),
+							detRadius, visual.weightScale(), detail, reach);
+				}
 			} else if (ActiveSpellVfxManager.FORM_ZONE.equals(form)
 					|| ActiveSpellVfxManager.FORM_SIGIL.equals(form)
 					|| ActiveSpellVfxManager.FORM_WARD.equals(form)
 					|| ActiveSpellVfxManager.FORM_SKYFALL.equals(form)
-					|| ActiveSpellVfxManager.FORM_AURA.equals(form)
-					|| ActiveSpellVfxManager.FORM_BLINK.equals(form)
-					|| ActiveSpellVfxManager.FORM_DETONATE.equals(form)) {
+					|| ActiveSpellVfxManager.FORM_AURA.equals(form)) {
 				if (emissionCadence(tick, visualId, full ? 1 : 2)) {
-					boolean blink = ActiveSpellVfxManager.FORM_BLINK.equals(form);
 					double fallbackRadius = switch (form) {
 						case ActiveSpellVfxManager.FORM_SIGIL -> ActiveSpellVfxManager.SIGIL_DEFAULT_EXTENT;
 						case ActiveSpellVfxManager.FORM_WARD -> ActiveSpellVfxManager.WARD_DEFAULT_EXTENT;
 						case ActiveSpellVfxManager.FORM_SKYFALL -> ActiveSpellVfxManager.SKYFALL_DEFAULT_EXTENT;
 						case ActiveSpellVfxManager.FORM_AURA -> ActiveSpellVfxManager.AURA_DEFAULT_EXTENT;
-						case ActiveSpellVfxManager.FORM_BLINK -> ActiveSpellVfxManager.BLINK_DEFAULT_EXTENT;
 						default -> 2.0;
 					};
 					double radius = visual.radius() > 0.05 ? visual.radius() : fallbackRadius;
-					int count = full ? (blink ? 4 : 5) : 2;
+					int count = full ? 5 : 2;
 					PARTICLES.emitRisingMotes(visualId, tick, profile,
-							visual.x(), visual.y(), visual.z(), radius, count, !blink, reach);
+							visual.x(), visual.y(), visual.z(), radius, count, true, reach);
 				}
 			}
 		}
@@ -549,6 +569,156 @@ public final class ActiveSpellVfxClient {
 		return 1;
 	}
 
+	/** Clamped build-size factor used to scale the single Detonate hero puff. */
+	static float detonateSizeFactor(double weightScale) {
+		double ws = Double.isFinite(weightScale)
+				? Math.max(0.75, Math.min(2.25, weightScale)) : 1.0;
+		return (float) Math.max(0.80, Math.min(1.35, 0.85 + 0.18 * (ws - 1.0)));
+	}
+
+	/** Resolved blast radius used for the hero puff, SPARK pop and debris burst. */
+	static float detonateBurstRadius(double radius) {
+		return Math.max(1.2f, DetonateGeometryBuilder.resolvedRadius(radius));
+	}
+
+	/**
+	 * 100%-density Detonate debris count: {@code clamp(round(28 + R * 12),
+	 * 48, 160)} at FULL, ~35% at REDUCED, 0 at OFF.
+	 */
+	static int detonateBurstVoxelCount(double burstRadius, ClientConfig.VfxDetail detail) {
+		if (detail == null || detail == ClientConfig.VfxDetail.OFF) {
+			return 0;
+		}
+		double r = Double.isFinite(burstRadius) ? Math.max(0.0, burstRadius) : 1.0;
+		int fullCount = (int) Math.max(48.0, Math.min(160.0,
+				Math.round(28.0 + r * 12.0)));
+		if (detail == ClientConfig.VfxDetail.FULL) {
+			return fullCount;
+		}
+		return Math.max(1, (int) Math.round(fullCount * 0.35));
+	}
+
+	/**
+	 * Emits the ONE Detonate hero BURST puff (+ FULL-only SPARK flash pop) and
+	 * the full-radius 100%-density debris burst. Deduplicated per visualId so a
+	 * START ActiveVisual and an IMPACT OneShot sharing the id never double-fire.
+	 */
+	static int emitDetonateVoxelsOnce(Set<Long> emittedVisualIds,
+			SpellVoxelParticleSystem system, long visualId, long tickSeed,
+			EffectVfxProfile profile, double x, double y, double z,
+			double radius, double weightScale, ClientConfig.VfxDetail detail, double reach) {
+		if (emittedVisualIds == null || system == null) {
+			return 0;
+		}
+		if (!emittedVisualIds.add(visualId)) {
+			return 0;
+		}
+		return emitDetonateVoxels(system, visualId, tickSeed, profile,
+				x, y, z, radius, weightScale, detail, reach);
+	}
+
+	static int emitDetonateVoxels(SpellVoxelParticleSystem system, long visualId, long tickSeed,
+			EffectVfxProfile profile, double x, double y, double z,
+			double radius, double weightScale, ClientConfig.VfxDetail detail, double reach) {
+		if (system == null || detail == null || detail == ClientConfig.VfxDetail.OFF) {
+			return 0;
+		}
+		float burstRadius = detonateBurstRadius(radius);
+		float sizeFactor = detonateSizeFactor(weightScale);
+		float startScale = burstRadius * 0.95f * sizeFactor;
+		float endScale = burstRadius * 2.15f * sizeFactor;
+		double puffY = y + Math.max(0.25, burstRadius * 0.18);
+		int spawned = 0;
+		// Exactly ONE dynamically scaled 8-frame BURST billboard (no puff ring).
+		spawned += system.emitFlipbook(visualId, tickSeed, profile, x, puffY, z,
+				SpellVoxelParticleSystem.Sheet.BURST,
+				startScale, endScale, 0.58f, 0.0f, true, true, reach);
+		if (detail == ClientConfig.VfxDetail.FULL) {
+			// One quick frame-0 SPARK flash pop at the blast origin.
+			spawned += system.emitFlipbook(visualId, tickSeed + 1L, profile, x, puffY, z,
+					SpellVoxelParticleSystem.Sheet.SPARK,
+					burstRadius * 0.45f, burstRadius * 1.10f, 0.24f, 0.0f,
+					true, true, reach);
+		}
+		int debris = detonateBurstVoxelCount(burstRadius, detail);
+		if (debris > 0) {
+			spawned += system.emitRadialVoxelBurst(visualId, tickSeed, profile,
+					x, y, z, burstRadius, debris, reach);
+		}
+		return spawned;
+	}
+
+	/** Blink departure suction cube count: 24 FULL / 9 REDUCED / 0 OFF. */
+	static int blinkDepartureCount(ClientConfig.VfxDetail detail) {
+		if (detail == null || detail == ClientConfig.VfxDetail.OFF) {
+			return 0;
+		}
+		return detail == ClientConfig.VfxDetail.FULL ? 24 : 9;
+	}
+
+	/** Blink arrival exploding cube count: 36 FULL / 12 REDUCED / 0 OFF. */
+	static int blinkArrivalCount(ClientConfig.VfxDetail detail) {
+		if (detail == null || detail == ClientConfig.VfxDetail.OFF) {
+			return 0;
+		}
+		return detail == ClientConfig.VfxDetail.FULL ? 36 : 12;
+	}
+
+	/**
+	 * Long-range Blink breadcrumb count: FULL detail and distance &gt;= 2.0
+	 * blocks only, {@code clamp(round(distance * 2.0), 6, 20)}.
+	 */
+	static int blinkBreadcrumbCount(double distance, ClientConfig.VfxDetail detail) {
+		if (detail != ClientConfig.VfxDetail.FULL || !Double.isFinite(distance)
+				|| distance < 2.0) {
+			return 0;
+		}
+		return (int) Math.max(6.0, Math.min(20.0, Math.round(distance * 2.0)));
+	}
+
+	/**
+	 * Emits the Blink first-tick cube swarms + SPARK pops: 24/9 inward suction
+	 * cubes at departure waist height, 36/12 outward exploding cubes at arrival
+	 * waist height, bold arrival SPARK pop and FULL-only breadcrumb sparks for
+	 * long teleports.
+	 */
+	static int emitBlinkVoxels(SpellVoxelParticleSystem system, long visualId, long tickSeed,
+			EffectVfxProfile profile, double x, double y, double z,
+			double dx, double dy, double dz, double radius, double weightScale,
+			ClientConfig.VfxDetail detail, double reach) {
+		if (system == null || detail == null || detail == ClientConfig.VfxDetail.OFF) {
+			return 0;
+		}
+		float extent = BlinkGeometryBuilder.resolvedExtent(radius);
+		double ax = x + dx;
+		double ay = y + dy;
+		double az = z + dz;
+		int spawned = 0;
+		int departure = blinkDepartureCount(detail);
+		if (departure > 0) {
+			spawned += system.emitInwardVoxelSuction(visualId, tickSeed, profile,
+					x, y + 1.0, z, extent, departure, reach);
+			spawned += system.emitFlipbook(visualId, tickSeed, profile,
+					x, y + 1.0, z, SpellVoxelParticleSystem.Sheet.SPARK,
+					extent * 0.45f, extent * 0.85f, 0.22f, 0.0f, true, true, reach);
+		}
+		int arrival = blinkArrivalCount(detail);
+		if (arrival > 0) {
+			spawned += system.emitRadialVoxelBurst(visualId, tickSeed + 1L, profile,
+					ax, ay + 1.0, az, Math.max(0.90, extent), arrival, reach);
+			spawned += system.emitFlipbook(visualId, tickSeed + 1L, profile,
+					ax, ay + 1.0, az, SpellVoxelParticleSystem.Sheet.SPARK,
+					extent * 0.65f, extent * 1.45f, 0.28f, 0.0f, true, true, reach);
+		}
+		double distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+		int crumbs = blinkBreadcrumbCount(distance, detail);
+		if (crumbs > 0) {
+			spawned += system.emitBlinkBreadcrumbs(visualId, tickSeed + 2L, profile,
+					x, y + 1.0, z, ax, ay + 1.0, az, crumbs, reach);
+		}
+		return spawned;
+	}
+
 	private static void emitOneShotVoxels(ActiveSpellVfxManager.OneShot shot, long tick,
 			ClientConfig.VfxDetail detail) {
 		boolean full = detail == ClientConfig.VfxDetail.FULL;
@@ -559,14 +729,11 @@ public final class ActiveSpellVfxClient {
 		double reach = shot.reach();
 		double radius = shot.radius() > 0.05 ? shot.radius() : Math.max(0.55, shot.weightScale());
 		if (ActiveSpellVfxManager.FORM_DETONATE.equals(form)) {
-			double burstRadius = Math.max(1.2, radius);
-			PARTICLES.emitRadialVoxelBurst(visualId, tickSeed, profile,
-					shot.x(), shot.y(), shot.z(), burstRadius, full ? 120 : 36, reach);
-			PARTICLES.emitFlipbook(visualId, tickSeed, profile,
-					shot.x(), shot.y() + Math.max(0.15, burstRadius * 0.10), shot.z(),
-					SpellVoxelParticleSystem.Sheet.BURST,
-					(float) (burstRadius * 0.35), (float) (burstRadius * 0.72), 0.62f,
-					0.0f, true, true, reach);
+			double detRadius = shot.radius() > 0.05
+					? shot.radius() : ActiveSpellVfxManager.DETONATE_DEFAULT_RADIUS;
+			emitDetonateVoxelsOnce(EMITTED_DETONATE_VISUAL_IDS, PARTICLES, visualId,
+					tickSeed, profile, shot.x(), shot.y(), shot.z(),
+					detRadius, shot.weightScale(), detail, reach);
 			return;
 		}
 		if (ActiveSpellVfxManager.FORM_BEAM.equals(form)) {
@@ -1029,14 +1196,17 @@ public final class ActiveSpellVfxClient {
 					shellType = coreType;
 				}
 			}
-			// Iris/fallback Beam parity: solid geometry (core prism, rings, node
-			// cubes, impact crystal) uses the clean 1x1 white emissive surface
-			// with vertex-carried Effect colors, while the sparse X-planes use
-			// the thresholded/pre-tinted RGBA mask copy. This prevents the now
-			// 80-85% black masks from punching holes in the core/rings and keeps
+			// Iris/fallback solid-surface parity for Beam, Blink and Detonate:
+			// solid geometry (core prisms/cubes, rings, node gems, impact
+			// crystals) uses the clean 1x1 white emissive surface with
+			// vertex-carried Effect colors, while sparse pixel planes use the
+			// thresholded/pre-tinted RGBA mask copy. This prevents the now
+			// 80-85% black masks from punching holes in solid geometry and keeps
 			// pixel planes as crisp floating dashes instead of a full slab.
 			RenderType pixelPlaneType = null;
-			if (item.kind() == SpellRenderState.Kind.BEAM && !custom) {
+			if ((item.kind() == SpellRenderState.Kind.BEAM
+					|| item.kind() == SpellRenderState.Kind.BLINK
+					|| item.kind() == SpellRenderState.Kind.DETONATE) && !custom) {
 				RenderType solidCore = SpellRenderPipelines.solidSurfaceRenderType(
 						profile.additive(), irisActive);
 				RenderType solidShell = SpellRenderPipelines.solidSurfaceRenderType(true, irisActive);
@@ -1143,24 +1313,29 @@ public final class ActiveSpellVfxClient {
 			// offscreen SpellBloomRenderer capture and Iris uses a dedicated soft
 			// RGBA halo pass (pure-white radial glow.png through emissive EYES)
 			// only when a shaderpack is active.
-			if (irisActive && !captureOnly && item.kind() == SpellRenderState.Kind.BEAM
+			if (irisActive && !captureOnly
+					&& (item.kind() == SpellRenderState.Kind.BEAM
+							|| item.kind() == SpellRenderState.Kind.DETONATE)
 					&& snapshot.detail() == ClientConfig.VfxDetail.FULL) {
 				RenderType haloType = SpellRenderPipelines.irisSoftHaloRenderType();
 				if (haloType != null) {
 					bloomGlowVc = consumers.getBuffer(haloType);
 				}
 			}
-			// Beam VFX no longer emits a floor bounce/ground pool. Only the
-			// Flick impact burst still uses the legacy soft ground bounce.
+			// Beam VFX no longer emits a floor bounce/ground pool. The Flick
+			// impact burst keeps its legacy soft ground bounce, while Detonate
+			// emits its crisp 2-band pixel scorch on bounceGlowVc OUTSIDE the
+			// captureOnly bloom pass so terrain tints without blooming like lava.
 			boolean flickImpact = item.kind() == SpellRenderState.Kind.IMPACT
 					&& ActiveSpellVfxManager.FORM_FLICK.equals(item.form());
-			if (!captureOnly && flickImpact) {
+			boolean detonateScorch = item.kind() == SpellRenderState.Kind.DETONATE;
+			if (!captureOnly && (flickImpact || detonateScorch)) {
 				RenderType bounceType = glowOverlayType(
 						profile, SpellRenderPipelines.SOFT_GLOW_TEXTURE, irisActive, custom);
 				if (bounceType != null) {
 					bounceGlowVc = consumers.getBuffer(bounceType);
 				}
-				if (bounceGlowVc == null) {
+				if (bounceGlowVc == null && flickImpact) {
 					bounceGlowVc = ringGlowVc;
 				}
 			}
@@ -1198,12 +1373,14 @@ public final class ActiveSpellVfxClient {
 					case ZONE_PULSE -> ZoneGeometryBuilder.buildPulse(shellVc, coreVc, pose, item,
 							custom, scrollU, scrollV, camLocalX, camLocalY, camLocalZ,
 							fieldGroundLocalY, snapshot.detail(), irisActive);
-					case BLINK -> BlinkGeometryBuilder.buildBlink(shellVc, coreVc, pose, item,
-							custom, scrollU, scrollV, camLocalX, camLocalY, camLocalZ,
+					case BLINK -> BlinkGeometryBuilder.buildBlink(shellVc, coreVc, pixelPlaneVc,
+							pose, item, custom, scrollU, scrollV,
+							camLocalX, camLocalY, camLocalZ,
 							snapshot.detail(), irisActive);
-					case DETONATE -> DetonateGeometryBuilder.buildDetonate(shellVc, coreVc, pose, item,
-							custom, scrollU, scrollV, camLocalX, camLocalY, camLocalZ,
-							fieldGroundLocalY, snapshot.detail(), irisActive);
+					case DETONATE -> DetonateGeometryBuilder.buildDetonate(shellVc, coreVc,
+							bloomGlowVc, bounceGlowVc, pose, item, custom, scrollU, scrollV,
+							camLocalX, camLocalY, camLocalZ,
+							fieldGroundLocalY, snapshot.detail(), irisActive, liveCameraBasis);
 					case SIGIL -> {
 						// Emit the 5-layer ground composition sequentially by render
 						// type (bounce, dark abyss when non-additive, 3 crisp pixel
@@ -1359,6 +1536,7 @@ public final class ActiveSpellVfxClient {
 		PARTICLES.clear();
 		EMITTED_ONE_SHOTS.clear();
 		EMITTED_START_VISUALS.clear();
+		EMITTED_DETONATE_VISUAL_IDS.clear();
 		CHAIN_CRACKLE_STEPS.clear();
 		lastParticlePartialTick = 0.0f;
 		lastCameraBasis = WardFirstPersonCue.identityBasis();
@@ -1374,6 +1552,7 @@ public final class ActiveSpellVfxClient {
 			PARTICLES.clear();
 			EMITTED_ONE_SHOTS.clear();
 			EMITTED_START_VISUALS.clear();
+			EMITTED_DETONATE_VISUAL_IDS.clear();
 			CHAIN_CRACKLE_STEPS.clear();
 			lastParticlePartialTick = 0.0f;
 			lastCameraBasis = WardFirstPersonCue.identityBasis();
@@ -1390,6 +1569,7 @@ public final class ActiveSpellVfxClient {
 		PARTICLES.clear();
 		EMITTED_ONE_SHOTS.clear();
 		EMITTED_START_VISUALS.clear();
+		EMITTED_DETONATE_VISUAL_IDS.clear();
 		CHAIN_CRACKLE_STEPS.clear();
 		lastParticlePartialTick = 0.0f;
 		lastCameraBasis = WardFirstPersonCue.identityBasis();
@@ -1405,6 +1585,7 @@ public final class ActiveSpellVfxClient {
 		PARTICLES.clear();
 		EMITTED_ONE_SHOTS.clear();
 		EMITTED_START_VISUALS.clear();
+		EMITTED_DETONATE_VISUAL_IDS.clear();
 		CHAIN_CRACKLE_STEPS.clear();
 		lastParticlePartialTick = 0.0f;
 		lastCameraBasis = WardFirstPersonCue.identityBasis();

@@ -89,20 +89,51 @@ class BatchBVfxTest {
 				> BlinkGeometryBuilder.anchorRadius(2.0, 1.0f));
 		assertTrue(BlinkGeometryBuilder.anchorRadius(4.0, 2.25f)
 				> BlinkGeometryBuilder.anchorRadius(4.0, 0.75f));
-		assertTrue(BlinkGeometryBuilder.departureRingRadius(4.0, 1.0f, 0.30f)
-				< BlinkGeometryBuilder.departureRingRadius(4.0, 1.0f, 0.0f));
-		assertTrue(BlinkGeometryBuilder.arrivalRingRadius(4.0, 1.0f, 0.70f)
-				> BlinkGeometryBuilder.arrivalRingRadius(4.0, 1.0f, 0.15f));
-		assertTrue(BlinkGeometryBuilder.cylinderHeight(20.0, 1.5f)
-				> BlinkGeometryBuilder.cylinderHeight(2.0, 1.5f));
-		assertEquals(BlinkGeometryBuilder.cylinderHeight(4.0, 1.5f) * 0.5f * 1.025f,
-				BlinkGeometryBuilder.arrivalFlashHeight(4.0, 1.5f, 0.5f), 1.0E-5f,
-				"arrival flash cylinder height is halved");
+		assertEquals(0.72f * 4.0f, BlinkGeometryBuilder.sealInnerRadius(4.0), 1.0E-5f);
+		assertEquals(0.86f * 4.0f, BlinkGeometryBuilder.sealOuterRadius(4.0), 1.0E-5f);
+
+		// Departure seal rapidly contracts 1.05 -> 0.15 and Bayer-dissolves 0..1.
+		assertEquals(1.05f, BlinkGeometryBuilder.departureSealScale(0.0f), 1.0E-6f);
+		assertTrue(BlinkGeometryBuilder.departureSealScale(0.20f)
+				< BlinkGeometryBuilder.departureSealScale(0.05f));
+		assertEquals(0.15f, BlinkGeometryBuilder.departureSealScale(0.45f), 1.0E-5f);
+		assertEquals(0.0f, BlinkGeometryBuilder.departureSealDissolve(0.0f), 1.0E-6f);
+		assertEquals(1.0f, BlinkGeometryBuilder.departureSealDissolve(0.45f), 1.0E-6f);
+
+		// Arrival seal snaps open 0.20 -> 1.08 -> 1.00, holds, expands 18% and dissolves.
+		assertEquals(0.0f, BlinkGeometryBuilder.arrivalSealScale(0.0f), 1.0E-6f);
+		assertEquals(0.20f, BlinkGeometryBuilder.arrivalSealScale(0.08f), 1.0E-5f);
+		float arrivalPeak = 0.0f;
+		for (float p = 0.08f; p <= 0.25f; p += 0.005f) {
+			arrivalPeak = Math.max(arrivalPeak, BlinkGeometryBuilder.arrivalSealScale(p));
+		}
+		assertEquals(1.08f, arrivalPeak, 0.02f, "arrival seal overshoots to ~1.08");
+		assertEquals(1.0f, BlinkGeometryBuilder.arrivalSealScale(0.25f), 1.0E-5f);
+		assertEquals(1.0f, BlinkGeometryBuilder.arrivalSealScale(0.55f), 1.0E-5f);
+		assertTrue(BlinkGeometryBuilder.arrivalSealScale(0.80f) > 1.0f);
+		assertEquals(1.18f, BlinkGeometryBuilder.arrivalSealScale(1.0f), 1.0E-5f,
+				"arrival seal expands 18% during dissolve");
+		assertEquals(0.0f, BlinkGeometryBuilder.arrivalSealDissolve(0.55f), 1.0E-6f);
+		assertEquals(1.0f, BlinkGeometryBuilder.arrivalSealDissolve(1.0f), 1.0E-6f);
+
+		// 5-frame vertical warp half-width pinches from 0.36*extent down to 0.03.
+		assertEquals(0.36f * 4.0f, BlinkGeometryBuilder.warpHalfWidth(4.0, 0), 1.0E-5f);
+		float prevWidth = Float.MAX_VALUE;
+		for (int frame = 0; frame < 5; frame++) {
+			float width = BlinkGeometryBuilder.warpHalfWidth(4.0, frame);
+			assertTrue(width < prevWidth, "warp step " + frame + " pinches crisply");
+			prevWidth = width;
+		}
+		assertEquals(0.03f, BlinkGeometryBuilder.warpHalfWidth(4.0, 4), 1.0E-6f);
+		assertEquals(2.35f * 0.85f, BlinkGeometryBuilder.warpHeight(0.75f), 1.0E-5f);
+		assertEquals(2.35f * 1.30f, BlinkGeometryBuilder.warpHeight(2.25f), 1.0E-5f);
+		assertTrue(BlinkGeometryBuilder.departureCoreScale(0.0f)
+				> BlinkGeometryBuilder.departureCoreScale(0.30f));
+		assertEquals(0.0f, BlinkGeometryBuilder.departureCoreScale(0.45f), 1.0E-6f);
+		assertEquals(0.0f, BlinkGeometryBuilder.arrivalCoreScale(0.0f), 1.0E-6f);
+		assertTrue(BlinkGeometryBuilder.arrivalCoreScale(0.30f) > 0.9f);
 		assertTrue(BlinkGeometryBuilder.ringBandWidth(20.0, 1.0f)
 				> BlinkGeometryBuilder.ringBandWidth(2.0, 1.0f));
-		assertTrue(BlinkGeometryBuilder.slipstreamAlpha(0.0f)
-				> BlinkGeometryBuilder.slipstreamAlpha(0.12f));
-		assertEquals(0.0f, BlinkGeometryBuilder.slipstreamAlpha(0.25f), 1.0E-6f);
 		assertEquals(0.0f, BlinkGeometryBuilder.arrivalCameraFade(0.55), 1.0E-6f);
 		assertEquals(0.0f, BlinkGeometryBuilder.arrivalCameraFade(0.30), 1.0E-6f);
 		assertEquals(0.45f, BlinkGeometryBuilder.arrivalCameraFade(1.0), 1.0E-5f);
@@ -110,18 +141,23 @@ class BatchBVfxTest {
 	}
 
 	@Test
-	void detonateScalesToResolvedRadiusWithNoiseDissolveAndNearCameraSafety() {
+	void detonateScalesToResolvedRadiusWithCrispLayersAndNearCameraSafety() {
 		assertEquals(6.0f, DetonateGeometryBuilder.resolvedRadius(0.0), 1.0E-6f);
+		assertEquals(0.75f, DetonateGeometryBuilder.resolvedRadius(0.2), 1.0E-6f);
 		assertEquals(FormVisualS2C.MAX_RADIUS,
 				DetonateGeometryBuilder.resolvedRadius(999.0), 1.0E-6f);
-		assertEquals(3.0f, DetonateGeometryBuilder.shockwaveRadius(20.0, 0.0f), 1.0E-4f);
+		assertEquals(20.0f * 0.12f, DetonateGeometryBuilder.shockwaveRadius(20.0, 0.0f), 1.0E-4f);
+		assertEquals(20.0f, DetonateGeometryBuilder.shockwaveRadius(20.0, 0.88f), 1.0E-4f);
 		assertEquals(20.0f, DetonateGeometryBuilder.shockwaveRadius(20.0, 1.0f), 1.0E-4f);
-		assertEquals(64.0f, DetonateGeometryBuilder.shockwaveRadius(64.0, 1.0f), 1.0E-4f);
+		assertEquals(64.0f, DetonateGeometryBuilder.shockwaveRadius(64.0, 0.88f), 1.0E-4f);
 		assertTrue(DetonateGeometryBuilder.shockwaveRadius(20.0, 0.5f)
 				> DetonateGeometryBuilder.shockwaveRadius(20.0, 0.2f));
+		assertEquals(0.0f, DetonateGeometryBuilder.shockwaveDissolve(0.55f), 1.0E-6f);
+		assertTrue(DetonateGeometryBuilder.shockwaveDissolve(0.75f) > 0.0f);
+		assertEquals(1.0f, DetonateGeometryBuilder.shockwaveDissolve(0.88f), 1.0E-6f);
 		assertEquals(0.0f, DetonateGeometryBuilder.dissolveAt(0.45f), 1.0E-6f);
 		assertTrue(DetonateGeometryBuilder.dissolveAt(0.75f) > 0.0f);
-		assertTrue(DetonateGeometryBuilder.dissolveAt(0.95f)
+		assertTrue(DetonateGeometryBuilder.dissolveAt(0.90f)
 				> DetonateGeometryBuilder.dissolveAt(0.75f));
 		assertTrue(DetonateGeometryBuilder.hoopBandWidth(64.0, 1.0f)
 				> DetonateGeometryBuilder.hoopBandWidth(6.0, 1.0f));
@@ -134,28 +170,34 @@ class BatchBVfxTest {
 				"camera inside the expanding shell is attenuated");
 		assertEquals(1.0f, DetonateGeometryBuilder.shellCameraFade(30.0, 20.0f), 1.0E-6f);
 
-		// Billowing fireball helpers: deformation grows with progress and stays bounded.
-		assertTrue(DetonateGeometryBuilder.billowAmplitude(0.0f) >= 0.20f);
-		assertTrue(DetonateGeometryBuilder.billowAmplitude(1.0f) <= 0.40f);
-		assertTrue(DetonateGeometryBuilder.billowAmplitude(0.8f)
-				> DetonateGeometryBuilder.billowAmplitude(0.1f));
-		assertTrue(DetonateGeometryBuilder.lobeAmplitude(0.8f)
-				> DetonateGeometryBuilder.lobeAmplitude(0.1f));
-		assertTrue(DetonateGeometryBuilder.mainBodyRadius(20.0f, 0.5f)
-				> DetonateGeometryBuilder.mainBodyRadius(20.0f, 0.1f));
-		assertTrue(DetonateGeometryBuilder.mainBodyRadius(20.0f, 0.5f) < 20.0f);
-		assertTrue(DetonateGeometryBuilder.shockEnvelopeAlpha(0.0f)
-				> DetonateGeometryBuilder.shockEnvelopeAlpha(0.4f));
-		assertEquals(0.0f, DetonateGeometryBuilder.shockEnvelopeAlpha(0.8f), 1.0E-6f);
-		assertEquals(4, DetonateGeometryBuilder.lobeCount(VfxDetail.FULL));
-		assertEquals(2, DetonateGeometryBuilder.lobeCount(VfxDetail.REDUCED));
-		assertEquals(0, DetonateGeometryBuilder.lobeCount(VfxDetail.OFF));
+		// Snappy blocky core: punches in over 0..0.12, shrinks to zero by 0.38.
+		assertEquals(0.15f, DetonateGeometryBuilder.coreHalfExtent(6.0f, 1.0f, 0.0f), 1.0E-6f);
+		assertTrue(DetonateGeometryBuilder.coreHalfExtent(6.0f, 1.0f, 0.12f) > 2.0f);
+		assertTrue(DetonateGeometryBuilder.coreHalfExtent(6.0f, 1.35f, 0.12f)
+				> DetonateGeometryBuilder.coreHalfExtent(6.0f, 0.85f, 0.12f));
+		assertTrue(DetonateGeometryBuilder.coreHalfExtent(6.0f, 1.0f, 0.25f)
+				< DetonateGeometryBuilder.coreHalfExtent(6.0f, 1.0f, 0.12f));
+		assertEquals(0.0f, DetonateGeometryBuilder.coreHalfExtent(6.0f, 1.0f, 0.38f), 1.0E-6f);
+		assertEquals(0.0f, DetonateGeometryBuilder.coreDissolve(0.05f), 0.0f);
+		assertTrue(DetonateGeometryBuilder.coreDissolve(0.25f) > 0.0f);
+		assertEquals(1.0f, DetonateGeometryBuilder.coreDissolve(0.38f), 1.0E-6f);
 
-		float noise = SpellFxMeshUtil.billowNoise(0.3, 0.5, 0.8, 1.2f, 0.4f);
-		assertTrue(noise >= -1.0f && noise <= 1.0f);
-		assertEquals(noise, SpellFxMeshUtil.billowNoise(0.3, 0.5, 0.8, 1.2f, 0.4f), 0.0f);
-		assertTrue(Math.abs(noise - SpellFxMeshUtil.billowNoise(0.3, 0.5, 0.8, 2.4f, 0.4f))
-				> 1.0E-4f);
+		// Sublinear clamped node gems and stepped scorch/halo fade helpers.
+		float nodeSmall = DetonateGeometryBuilder.nodeHalfExtent(2.0, 1.0f);
+		float nodeLarge = DetonateGeometryBuilder.nodeHalfExtent(64.0, 1.0f);
+		assertTrue(nodeSmall >= 0.04f && nodeLarge <= 0.11f);
+		assertTrue(nodeLarge > nodeSmall && nodeLarge - nodeSmall < 0.06f,
+				"node gem growth stays modest and sublinear");
+		assertTrue(DetonateGeometryBuilder.nodeHalfExtent(6.0, 1.3f)
+				> DetonateGeometryBuilder.nodeHalfExtent(6.0, 0.8f));
+		assertEquals(1.0f, DetonateGeometryBuilder.scorchFade(0.35f), 1.0E-6f);
+		assertTrue(DetonateGeometryBuilder.scorchFade(0.70f) > 0.0f);
+		assertEquals(0.0f, DetonateGeometryBuilder.scorchFade(1.0f), 1.0E-6f);
+		assertTrue(DetonateGeometryBuilder.haloAlpha(0.0f) <= 0.32f);
+		assertTrue(DetonateGeometryBuilder.haloAlpha(0.20f)
+				< DetonateGeometryBuilder.haloAlpha(0.0f));
+		assertEquals(0.0f, DetonateGeometryBuilder.haloAlpha(0.45f), 1.0E-6f);
+		assertEquals(0.99f, DetonateGeometryBuilder.weightScale(2), 1.0E-6f);
 	}
 
 	@Test
@@ -245,12 +287,9 @@ class BatchBVfxTest {
 		assertEquals(10.0, item.dx(), 1.0E-9);
 		assertEquals(3.0, item.radius(), 1.0E-9);
 		List<ActiveSpellVfxManager.ParticleSpawn> particles = manager.tick(11L, VfxDetail.FULL);
-		assertFalse(particles.isEmpty());
-		assertTrue(particles.size() <= ActiveSpellVfxManager.maxParticlesPerTick(VfxDetail.FULL));
-		for (ActiveSpellVfxManager.ParticleSpawn spawn : particles) {
-			assertTrue(Double.isFinite(spawn.x()) && Double.isFinite(spawn.y())
-					&& Double.isFinite(spawn.z()));
-		}
+		assertTrue(particles.isEmpty(),
+				"Blink R4 owns its silhouette through voxels/flipbooks; no legacy vanilla accent spam");
+		assertTrue(manager.lastTickParticleCount() <= ActiveSpellVfxManager.maxParticlesPerTick(VfxDetail.FULL));
 		manager.tick(25L, VfxDetail.FULL);
 		assertNull(manager.activeVisual(5L));
 	}

@@ -24,21 +24,56 @@ class MagnitudeVfxTest {
 	}
 
 	@Test
-	void detonateFormIsAcceptedAndBurstParticlesSpanFullRadiusAtEveryQualitySetting() {
+	void detonateFormIsAcceptedAndVoxelBurstScalesWithResolvedRadiusAtEveryQualitySetting() {
 		for (ClientConfig.VfxDetail detail : List.of(ClientConfig.VfxDetail.FULL,
 				ClientConfig.VfxDetail.REDUCED)) {
 			ActiveSpellVfxManager manager = new ActiveSpellVfxManager();
 			assertTrue(manager.accept(detonateImpact(0.0, 0.0, 20.0), 1L, detail));
 			assertEquals(1, manager.oneShotCount());
-			List<ActiveSpellVfxManager.ParticleSpawn> particles = manager.tick(1L, detail);
-			assertFalse(particles.isEmpty());
-			assertTrue(particles.size() <= ActiveSpellVfxManager.maxParticlesPerTick(detail));
-			double maxDistance = 0.0;
-			for (ActiveSpellVfxManager.ParticleSpawn spawn : particles) {
-				maxDistance = Math.max(maxDistance, Math.hypot(spawn.x(), spawn.z()));
+			assertTrue(manager.tick(1L, detail).isEmpty(),
+					"Detonate R4 disables legacy vanilla accent particle spam at " + detail);
+			assertTrue(manager.lastTickParticleCount() <= ActiveSpellVfxManager.maxParticlesPerTick(detail));
+
+			SpellVoxelParticleSystem system = new SpellVoxelParticleSystem();
+			system.setDetail(detail);
+			EffectVfxProfile ember = EffectVfxRegistry.resolvePath("ember");
+			float burstRadius = ActiveSpellVfxClient.detonateBurstRadius(20.0);
+			int spawned = ActiveSpellVfxClient.emitDetonateVoxels(system, 7L, 1L, ember,
+					0.0, 64.0, 0.0, 20.0, 1.35, detail, 64.0);
+			assertTrue(spawned > 0);
+			long bursts = system.sprites().stream()
+					.filter(sprite -> sprite.sheet == SpellVoxelParticleSystem.Sheet.BURST)
+					.count();
+			assertEquals(1L, bursts, "exactly ONE hero BURST puff per Detonate");
+			assertEquals(detail == ClientConfig.VfxDetail.FULL ? 1L : 0L,
+					system.sprites().stream()
+							.filter(sprite -> sprite.sheet == SpellVoxelParticleSystem.Sheet.SPARK)
+							.count(), "SPARK flash pop is FULL-only");
+			assertEquals(ActiveSpellVfxClient.detonateBurstVoxelCount(burstRadius, detail),
+					system.voxelCount(), "100%-density debris budget at " + detail);
+			float sizeFactor = ActiveSpellVfxClient.detonateSizeFactor(1.35);
+			SpellVoxelParticleSystem.FlipbookSprite puff = system.sprites().stream()
+					.filter(sprite -> sprite.sheet == SpellVoxelParticleSystem.Sheet.BURST)
+					.findFirst().orElseThrow();
+			assertEquals(burstRadius * 0.95f * sizeFactor, puff.startScale, 1.0E-4f);
+			assertEquals(burstRadius * 2.15f * sizeFactor, puff.endScale, 1.0E-4f);
+			assertEquals(0.58f, puff.lifetimeSec, 1.0E-6f);
+			assertTrue(puff.additive && puff.dissolveTail);
+			assertEquals(64.0 + Math.max(0.25, burstRadius * 0.18), puff.y, 1.0E-4);
+
+			// Simulate a short window: debris spreads across a large share of the blast.
+			for (int tick = 0; tick < 8; tick++) {
+				system.tick(0.05f, detail);
 			}
-			assertTrue(maxDistance >= 10.0,
-					"particle sampling must visibly span the resolved 20-block extent at " + detail
+			double maxDistance = 0.0;
+			for (SpellVoxelParticleSystem.VoxelParticle particle : system.voxels()) {
+				maxDistance = Math.max(maxDistance,
+						Math.sqrt(particle.x * particle.x
+								+ (particle.y - 64.0) * (particle.y - 64.0)
+								+ particle.z * particle.z));
+			}
+			assertTrue(maxDistance >= burstRadius * 0.55,
+					"20-block detonate debris must span the resolved radius at " + detail
 							+ " (max=" + maxDistance + ")");
 		}
 		ActiveSpellVfxManager off = new ActiveSpellVfxManager();
@@ -53,18 +88,23 @@ class MagnitudeVfxTest {
 				ClientConfig.VfxDetail.REDUCED)) {
 			ActiveSpellVfxManager manager = new ActiveSpellVfxManager();
 			assertTrue(manager.accept(detonateImpact(0.0, 0.0, 64.0), 1L, detail));
-			List<ActiveSpellVfxManager.ParticleSpawn> particles = manager.tick(1L, detail);
-			assertFalse(particles.isEmpty());
-			assertTrue(particles.size() <= ActiveSpellVfxManager.maxParticlesPerTick(detail));
-			double maxDistance = 0.0;
-			for (ActiveSpellVfxManager.ParticleSpawn spawn : particles) {
-				maxDistance = Math.max(maxDistance, Math.hypot(spawn.x(), spawn.z()));
-				assertTrue(Double.isFinite(spawn.x()) && Double.isFinite(spawn.y())
-						&& Double.isFinite(spawn.z()));
+			assertTrue(manager.tick(1L, detail).isEmpty());
+			SpellVoxelParticleSystem system = new SpellVoxelParticleSystem();
+			system.setDetail(detail);
+			EffectVfxProfile ember = EffectVfxRegistry.resolvePath("ember");
+			float burstRadius = ActiveSpellVfxClient.detonateBurstRadius(64.0);
+			ActiveSpellVfxClient.emitDetonateVoxels(system, 8L, 1L, ember,
+					0.0, 64.0, 0.0, 64.0, 1.0, detail, 80.0);
+			assertTrue(system.voxelCount() > 0);
+			assertTrue(system.voxelCount() <= SpellVoxelParticleSystem.maxVoxels(detail));
+			assertTrue(system.voxelCount()
+					== ActiveSpellVfxClient.detonateBurstVoxelCount(burstRadius, detail));
+			for (SpellVoxelParticleSystem.VoxelParticle particle : system.voxels()) {
+				assertTrue(Double.isFinite(particle.x) && Double.isFinite(particle.y)
+						&& Double.isFinite(particle.z));
+				assertTrue(particle.baseScale <= 0.1801f,
+						"huge detonations never spawn 0.28-block bricks");
 			}
-			assertTrue(maxDistance >= 30.0,
-					"64-block detonate particles must span the resolved radius at " + detail
-							+ " (max=" + maxDistance + ")");
 		}
 	}
 
@@ -83,14 +123,19 @@ class MagnitudeVfxTest {
 		assertEquals(6.0, DetonateGeometryBuilder.resolvedRadius(item.radius()), 1.0E-9);
 		assertEquals(6.0, DetonateGeometryBuilder.resolvedRadius(0.0), 1.0E-9,
 				"zero/absent detonate radius defaults to the v0.2.2 6-block size-0 burst");
-		List<ActiveSpellVfxManager.ParticleSpawn> particles = manager.tick(1L, ClientConfig.VfxDetail.FULL);
-		assertFalse(particles.isEmpty());
-		double maxDistance = 0.0;
-		for (ActiveSpellVfxManager.ParticleSpawn spawn : particles) {
-			maxDistance = Math.max(maxDistance, Math.hypot(spawn.x(), spawn.z()));
-		}
-		assertTrue(maxDistance >= 2.5 && maxDistance <= 6.5,
-				"6-block detonate particles stay inside/at its resolved extent: " + maxDistance);
+		assertTrue(manager.tick(1L, ClientConfig.VfxDetail.FULL).isEmpty(),
+				"Detonate R4 disables legacy vanilla particle spam");
+		SpellVoxelParticleSystem system = new SpellVoxelParticleSystem();
+		system.setDetail(ClientConfig.VfxDetail.FULL);
+		ActiveSpellVfxClient.emitDetonateVoxels(system, 9L, 1L,
+				EffectVfxRegistry.resolvePath("ember"), 0.0, 64.0, 0.0,
+				6.0, 1.0, ClientConfig.VfxDetail.FULL, 64.0);
+		assertEquals(2, system.spriteCount(), "one hero BURST + one FULL-only SPARK pop");
+		assertEquals(1L, system.sprites().stream()
+				.filter(sprite -> sprite.sheet == SpellVoxelParticleSystem.Sheet.BURST)
+				.count());
+		assertEquals(ActiveSpellVfxClient.detonateBurstVoxelCount(6.0f, ClientConfig.VfxDetail.FULL),
+				system.voxelCount());
 	}
 
 	@Test
