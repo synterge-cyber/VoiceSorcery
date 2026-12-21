@@ -23,7 +23,8 @@ import org.jetbrains.annotations.Nullable;
  * attachment object is mutable and serialized as part of the player's NBT.
  */
 public final class PlayerProgress {
-	public static final int CURRENT_SCHEMA_VERSION = 1;
+	/** Schema 2 adds the per-page {@code cast_stats} map (CR-001). */
+	public static final int CURRENT_SCHEMA_VERSION = 2;
 	public static final long NO_CAST_TICK = -1_000_000L;
 	/** Stable id for the built-in Flick cantrip; it is never a stored forged page. */
 	public static final UUID CANTRIP_PAGE_ID = UUID.fromString("00000000-0000-4000-8000-00000000ca47");
@@ -32,6 +33,7 @@ public final class PlayerProgress {
 	private final Set<Identifier> knownWords = new LinkedHashSet<>();
 	private final Map<String, CodexEntry> codex = new LinkedHashMap<>();
 	private final Map<UUID, GrimoirePage> pages = new LinkedHashMap<>();
+	private final Map<UUID, PageCastStats> castStats = new LinkedHashMap<>();
 	private final Map<UUID, String> spokenAliases = new LinkedHashMap<>();
 	private final List<UUID> attunedOrder = new ArrayList<>();
 	private boolean cantripEnrolled;
@@ -147,8 +149,51 @@ public final class PlayerProgress {
 			attunedOrder.remove(pageId);
 			cooldownEndTicks.remove(pageId);
 			spokenAliases.remove(pageId);
+			castStats.remove(pageId);
 		}
 		return removed;
+	}
+
+	/** Per-page cast statistics keyed by owned page UUID; unknown pages have no entry. */
+	public Map<UUID, PageCastStats> castStats() {
+		return Collections.unmodifiableMap(castStats);
+	}
+
+	public PageCastStats castStats(UUID pageId) {
+		PageCastStats stats = pageId == null ? null : castStats.get(pageId);
+		return stats == null ? PageCastStats.NONE : stats;
+	}
+
+	/**
+	 * Records one server-validated completed cast for an owned page. The built-in
+	 * cantrip and unknown page ids are ignored so no orphan statistics persist.
+	 */
+	public boolean recordCompletedCast(@Nullable UUID pageId, int channelTicks) {
+		if (pageId == null || !pages.containsKey(pageId)) {
+			return false;
+		}
+		PageCastStats updated = castStats(pageId).plusCompletedCast(channelTicks);
+		if (updated.isEmpty()) {
+			castStats.remove(pageId);
+		} else {
+			castStats.put(pageId, updated);
+		}
+		return true;
+	}
+
+	private void replaceCastStats(Map<UUID, PageCastStats> entries) {
+		castStats.clear();
+		if (entries == null) {
+			return;
+		}
+		for (Map.Entry<UUID, PageCastStats> entry : entries.entrySet()) {
+			UUID id = entry.getKey();
+			PageCastStats stats = entry.getValue();
+			if (id == null || stats == null || stats.isEmpty() || !pages.containsKey(id)) {
+				continue;
+			}
+			castStats.put(id, stats);
+		}
 	}
 
 	/** Spoken (voice recognition) names are separate from page display names. */
@@ -349,6 +394,7 @@ public final class PlayerProgress {
 		knownWords.clear();
 		codex.clear();
 		pages.clear();
+		castStats.clear();
 		attunedOrder.clear();
 		cantripEnrolled = false;
 		aether = 0;
@@ -372,6 +418,25 @@ public final class PlayerProgress {
 			double regenAccumulator,
 			boolean firstAttunementComplete
 	) {
+		copyFromData(knownWords, codex, pages, Map.of(), spokenAliases, attunedOrder,
+				cantripEnrolled, aether, cooldownEndTicks, lastCastActivityTick,
+				regenAccumulator, firstAttunementComplete);
+	}
+
+	public void copyFromData(
+			Set<Identifier> knownWords,
+			Map<String, CodexEntry> codex,
+			Map<UUID, GrimoirePage> pages,
+			Map<UUID, PageCastStats> castStats,
+			Map<UUID, String> spokenAliases,
+			List<UUID> attunedOrder,
+			boolean cantripEnrolled,
+			int aether,
+			Map<UUID, Long> cooldownEndTicks,
+			long lastCastActivityTick,
+			double regenAccumulator,
+			boolean firstAttunementComplete
+	) {
 		this.knownWords.clear();
 		if (knownWords != null) {
 			this.knownWords.addAll(knownWords);
@@ -381,6 +446,7 @@ public final class PlayerProgress {
 		if (pages != null) {
 			this.pages.putAll(pages);
 		}
+		replaceCastStats(castStats);
 		this.spokenAliases.clear();
 		if (spokenAliases != null) {
 			for (Map.Entry<UUID, String> entry : spokenAliases.entrySet()) {

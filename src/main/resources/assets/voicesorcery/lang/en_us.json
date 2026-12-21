@@ -225,6 +225,7 @@
   "voicesorcery.table.grimoire.status.inactive": "Attuned (stored, inactive - beyond wand cap)",
   "voicesorcery.table.grimoire.status.unattuned": "Not attuned",
   "voicesorcery.table.grimoire.rank_status": "Rank %s · %s",
+  "voicesorcery.table.grimoire.cast_stats": "Cast history: %s completed · %s s total channel",
   "voicesorcery.table.grimoire.trials_header": "Trials: %s / %s complete (2 needed)",
   "voicesorcery.table.grimoire.trial_line": "- %s: %s",
   "voicesorcery.table.grimoire.trial_done": "Done",

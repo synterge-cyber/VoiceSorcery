@@ -513,6 +513,7 @@ public final class TableRequestHandler {
 			List<TableSyncS2C.MutationOptionView> options = new ArrayList<>();
 			List<String> trials = page.trials().stream().map(Identifier::toString).toList();
 			List<String> completed = page.completedTrials().stream().map(Identifier::toString).toList();
+			dev.voicesorcery.progression.PageCastStats castStats = progress.castStats(page.id());
 			if (page.isLegacyBlueprint() && page.effectiveBlueprint() != null) {
 				stats = safePreview(model, page.effectiveBlueprint());
 				voiceStats = safeVoicePreview(stats, voice);
@@ -545,7 +546,8 @@ public final class TableRequestHandler {
 						pageShout.shoutCooldownTicks(), pageShout.shoutChannelTicks(),
 						pageShout.shoutAreaBlocks(), pageShout.shoutExpectedDamage(),
 						false, "", "", 0, 0, 0, 0, 0, true, "", "", true,
-						pageTags.formTags(), pageTags.effectTags()));
+						pageTags.formTags(), pageTags.effectTags(),
+						castStats.completedCasts(), castStats.totalChannelTicks()));
 			} else {
 				GraphPageStats graph = graphPageStats(page, serverConfig, capsTier, profile);
 				SpellWordUsage.Tags pageTags = page.effectiveSource() instanceof SpellProgram program
@@ -568,7 +570,8 @@ public final class TableRequestHandler {
 						SpellDocumentCodec.encode(page.effectiveSource()), page.rulesVersion(),
 						graph.complexityUsed(), graph.complexityLimit(), graph.powerUsed(), graph.powerLimit(),
 						graph.budgetWithin(), graph.requiredTier(), graph.shareCode(), true,
-						pageTags.formTags(), pageTags.effectTags()));
+						pageTags.formTags(), pageTags.effectTags(),
+						castStats.completedCasts(), castStats.totalChannelTicks()));
 			}
 		}
 

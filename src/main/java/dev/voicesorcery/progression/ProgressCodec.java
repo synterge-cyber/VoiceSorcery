@@ -70,6 +70,26 @@ public final class ProgressCodec {
 		}
 	}
 
+	/** Schema-2 per-page cast statistics; absent fields default to zero for schema 0/1 saves. */
+	private record CastStatsData(
+			long completedCasts,
+			long totalChannelTicks
+	) {
+		private static final Codec<CastStatsData> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+				Codec.LONG.optionalFieldOf("completed_casts", 0L).forGetter(CastStatsData::completedCasts),
+				Codec.LONG.optionalFieldOf("total_channel_ticks", 0L)
+						.forGetter(CastStatsData::totalChannelTicks)
+		).apply(instance, CastStatsData::new));
+
+		private static CastStatsData from(PageCastStats stats) {
+			return new CastStatsData(stats.completedCasts(), stats.totalChannelTicks());
+		}
+
+		private PageCastStats toStats() {
+			return new PageCastStats(completedCasts, totalChannelTicks);
+		}
+	}
+
 	private record PageData(
 			String id,
 			String name,
@@ -230,10 +250,13 @@ public final class ProgressCodec {
 			Map<String, Long> cooldowns,
 			long lastCastActivityTick,
 			double regenAccumulator,
-			boolean firstAttunementComplete
+			boolean firstAttunementComplete,
+			Map<String, CastStatsData> castStats
 	) {
 		private static final Codec<Map<String, CodexData>> CODEX_MAP = Codec.unboundedMap(Codec.STRING, CodexData.CODEC);
 		private static final Codec<List<PageData>> PAGE_LIST = Codec.list(PageData.CODEC);
+		private static final Codec<Map<String, CastStatsData>> CAST_STATS_MAP =
+				Codec.unboundedMap(Codec.STRING, CastStatsData.CODEC);
 		private static final Codec<ProgressData> CODEC = RecordCodecBuilder.create(instance -> instance.group(
 				Codec.INT.optionalFieldOf("schema_version", 0).forGetter(ProgressData::schemaVersion),
 				STRING_LIST.optionalFieldOf("known_words", List.of()).forGetter(ProgressData::knownWords),
@@ -249,7 +272,8 @@ public final class ProgressCodec {
 						.forGetter(ProgressData::lastCastActivityTick),
 				Codec.DOUBLE.optionalFieldOf("regen_accumulator", 0.0).forGetter(ProgressData::regenAccumulator),
 				Codec.BOOL.optionalFieldOf("first_attunement_complete", false)
-						.forGetter(ProgressData::firstAttunementComplete)
+						.forGetter(ProgressData::firstAttunementComplete),
+				CAST_STATS_MAP.optionalFieldOf("cast_stats", Map.of()).forGetter(ProgressData::castStats)
 		).apply(instance, ProgressData::new));
 
 		private static ProgressData from(PlayerProgress progress) {
@@ -271,6 +295,12 @@ public final class ProgressCodec {
 			}
 			Map<String, Long> cooldowns = new LinkedHashMap<>();
 			progress.cooldownEndTicks().forEach((id, endTick) -> cooldowns.put(id.toString(), endTick));
+			Map<String, CastStatsData> stats = new LinkedHashMap<>();
+			progress.castStats().forEach((id, pageStats) -> {
+				if (id != null && pageStats != null && !pageStats.isEmpty()) {
+					stats.put(id.toString(), CastStatsData.from(pageStats));
+				}
+			});
 			return new ProgressData(
 					PlayerProgress.CURRENT_SCHEMA_VERSION,
 					known,
@@ -283,7 +313,8 @@ public final class ProgressCodec {
 					cooldowns,
 					progress.lastCastActivityTick(),
 					progress.regenAccumulator(),
-					progress.firstAttunementComplete()
+					progress.firstAttunementComplete(),
+					stats
 			);
 		}
 
@@ -341,14 +372,31 @@ public final class ProgressCodec {
 				} catch (RuntimeException ignored) {
 				}
 			}
+			Map<UUID, PageCastStats> statsMap = new LinkedHashMap<>();
+			if (castStats != null) {
+				for (Map.Entry<String, CastStatsData> entry : castStats.entrySet()) {
+					if (entry.getKey() == null || entry.getValue() == null) {
+						continue;
+					}
+					try {
+						UUID id = UUID.fromString(entry.getKey());
+						PageCastStats stats = entry.getValue().toStats();
+						if (pagesMap.containsKey(id) && !stats.isEmpty()) {
+							statsMap.put(id, stats);
+						}
+					} catch (RuntimeException ignored) {
+					}
+				}
+			}
 			boolean migratedFirstAttunement = firstAttunementComplete;
-			if (loadedSchema < PlayerProgress.CURRENT_SCHEMA_VERSION && cantripEnrolled) {
+			if (loadedSchema == 0 && cantripEnrolled) {
 				migratedFirstAttunement = true;
 			}
 			progress.copyFromData(
 					known,
 					entries,
 					pagesMap,
+					statsMap,
 					aliasMap,
 					order,
 					cantripEnrolled,
