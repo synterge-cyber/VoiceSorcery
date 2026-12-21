@@ -40,7 +40,10 @@ public record VoiceStateS2C(boolean available, List<AliasEntry> aliases) impleme
 	private static VoiceStateS2C read(RegistryFriendlyByteBuf buffer) {
 		boolean available = buffer.readBoolean();
 		int count = buffer.readVarInt();
-		List<AliasEntry> entries = new ArrayList<>(Math.min(count, 512));
+		if (count < 0 || count > 512) {
+			throw new IllegalArgumentException("Invalid voice alias count: " + count);
+		}
+		List<AliasEntry> entries = new ArrayList<>(count);
 		for (int i = 0; i < count; i++) {
 			entries.add(new AliasEntry(buffer.readUUID(), buffer.readUtf(64)));
 		}

@@ -100,18 +100,18 @@ public record ProgressSyncS2C(
 		int maxAether = buffer.readVarInt();
 		boolean firstAttune = buffer.readBoolean();
 		boolean cantrip = buffer.readBoolean();
-		int knownCount = buffer.readVarInt();
-		List<String> known = new ArrayList<>(Math.min(knownCount, 64));
+		int knownCount = readBoundedCount(buffer, 64, "known words");
+		List<String> known = new ArrayList<>(knownCount);
 		for (int i = 0; i < knownCount; i++) {
 			known.add(buffer.readUtf(128));
 		}
-		int attunedCount = buffer.readVarInt();
-		List<UUID> attuned = new ArrayList<>(Math.min(attunedCount, 256));
+		int attunedCount = readBoundedCount(buffer, 256, "attuned pages");
+		List<UUID> attuned = new ArrayList<>(attunedCount);
 		for (int i = 0; i < attunedCount; i++) {
 			attuned.add(buffer.readUUID());
 		}
-		int cooldownCount = buffer.readVarInt();
-		List<CooldownEntry> cooldowns = new ArrayList<>(Math.min(cooldownCount, 512));
+		int cooldownCount = readBoundedCount(buffer, 512, "cooldowns");
+		List<CooldownEntry> cooldowns = new ArrayList<>(cooldownCount);
 		for (int i = 0; i < cooldownCount; i++) {
 			cooldowns.add(new CooldownEntry(buffer.readUUID(), buffer.readLong()));
 		}
@@ -136,6 +136,14 @@ public record ProgressSyncS2C(
 				buffer.readVarInt(),
 				buffer.readVarInt()
 		);
+	}
+
+	private static int readBoundedCount(RegistryFriendlyByteBuf buffer, int max, String label) {
+		int count = buffer.readVarInt();
+		if (count < 0 || count > max) {
+			throw new IllegalArgumentException("Invalid progress " + label + " count: " + count);
+		}
+		return count;
 	}
 
 	@Override
