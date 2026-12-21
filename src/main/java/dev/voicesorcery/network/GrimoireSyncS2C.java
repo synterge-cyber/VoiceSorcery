@@ -226,8 +226,8 @@ public record GrimoireSyncS2C(
 	}
 
 	private static GrimoireSyncS2C read(RegistryFriendlyByteBuf buffer) {
-		int pageCount = buffer.readVarInt();
-		List<PageView> pages = new ArrayList<>(Math.min(pageCount, 512));
+		int pageCount = readBoundedCount(buffer, 512, "pages");
+		List<PageView> pages = new ArrayList<>(pageCount);
 		for (int i = 0; i < pageCount; i++) {
 			pages.add(new PageView(
 					buffer.readUUID(),
@@ -271,8 +271,8 @@ public record GrimoireSyncS2C(
 					buffer.readVarLong()
 			));
 		}
-		int codexCount = buffer.readVarInt();
-		List<CodexView> codex = new ArrayList<>(Math.min(codexCount, 1024));
+		int codexCount = readBoundedCount(buffer, 1024, "codex");
+		List<CodexView> codex = new ArrayList<>(codexCount);
 		for (int i = 0; i < codexCount; i++) {
 			codex.add(new CodexView(
 					buffer.readUtf(128),
@@ -307,12 +307,20 @@ public record GrimoireSyncS2C(
 	}
 
 	private static List<String> readStrings(RegistryFriendlyByteBuf buffer, int max) {
-		int count = buffer.readVarInt();
-		List<String> values = new ArrayList<>(Math.min(count, max));
+		int count = readBoundedCount(buffer, max, "strings");
+		List<String> values = new ArrayList<>(count);
 		for (int i = 0; i < count; i++) {
 			values.add(buffer.readUtf(128));
 		}
 		return values;
+	}
+
+	private static int readBoundedCount(RegistryFriendlyByteBuf buffer, int max, String label) {
+		int count = buffer.readVarInt();
+		if (count < 0 || count > max) {
+			throw new IllegalArgumentException("Invalid grimoire " + label + " count: " + count);
+		}
+		return count;
 	}
 
 	@Override
