@@ -296,6 +296,7 @@ public final class ProgressionService {
 		for (GrimoirePage page : progress.pages().values()) {
 			List<String> trials = page.trials().stream().map(Identifier::toString).toList();
 			List<String> completed = page.completedTrials().stream().map(Identifier::toString).toList();
+			PageCastStats castStats = progress.castStats(page.id());
 			if (page.isLegacyBlueprint()) {
 				CostModel.Preview stats = safePreview(model, page.effectiveBlueprint());
 				CostModel.Preview voiceStats = safeVoicePreview(stats, config.voice);
@@ -312,7 +313,8 @@ public final class ProgressionService {
 						shout.supported(), shout.reason(), shout.shoutAetherCost(),
 						shout.shoutCooldownTicks(), shout.shoutChannelTicks(),
 						shout.shoutAreaBlocks(), shout.shoutExpectedDamage(),
-						false, "", "", 0, 0, 0, 0, 0, true, "", "", true));
+						false, "", "", 0, 0, 0, 0, 0, true, "", "", true,
+						castStats.completedCasts(), castStats.totalChannelTicks()));
 			} else {
 				GraphStats graph = graphStats(page, config, tier, profile);
 				pages.add(new GrimoireSyncS2C.PageView(
@@ -330,7 +332,8 @@ public final class ProgressionService {
 						true, SpellDocumentCodec.encode(page.source()),
 						SpellDocumentCodec.encode(page.effectiveSource()), page.rulesVersion(),
 						graph.complexityUsed(), graph.complexityLimit(), graph.powerUsed(), graph.powerLimit(),
-						graph.budgetWithin(), graph.requiredTier(), graph.shareCode(), true));
+						graph.budgetWithin(), graph.requiredTier(), graph.shareCode(), true,
+						castStats.completedCasts(), castStats.totalChannelTicks()));
 			}
 		}
 		List<GrimoireSyncS2C.CodexView> codex = new ArrayList<>();

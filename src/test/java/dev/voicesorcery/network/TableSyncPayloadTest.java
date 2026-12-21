@@ -32,7 +32,7 @@ class TableSyncPayloadTest {
 				10, 24, true, "", 23, 44, 19, 12.5, 5.0,
 				false, "", "", 1, 0, 0, 0, 0, true, "", "VS1-page", true,
 				List.of("voicesorcery:rime", "voicesorcery:flick", "voicesorcery:flick", " "),
-				List.of("voicesorcery:ember", "voicesorcery:cinder"));
+				List.of("voicesorcery:ember", "voicesorcery:cinder"), 3L, 72L);
 		TableSyncS2C.CodexView codex = new TableSyncS2C.CodexView(
 				"sig", blueprint, 1L, 1, 1, true, "", true, 3, 6, 16, 32, "summary",
 				false, "", 1, "VS1-codex",
@@ -51,6 +51,8 @@ class TableSyncPayloadTest {
 		TableSyncS2C.PageView decodedPage = decoded.pages().get(0);
 		assertEquals(List.of("voicesorcery:flick", "voicesorcery:rime"), decodedPage.formTags());
 		assertEquals(List.of("voicesorcery:cinder", "voicesorcery:ember"), decodedPage.effectTags());
+		assertEquals(3L, decodedPage.completedCasts());
+		assertEquals(72L, decodedPage.totalChannelTicks());
 		TableSyncS2C.CodexView decodedCodex = decoded.codex().get(0);
 		assertEquals(List.of("voicesorcery:flick", "voicesorcery:rime"), decodedCodex.formTags());
 		assertEquals(List.of("voicesorcery:ember"), decodedCodex.effectTags());
@@ -64,6 +66,8 @@ class TableSyncPayloadTest {
 				true, true, 0, 3, 6, 16, 32, "summary", false, List.of(), 10, 24);
 		assertTrue(legacyPage.formTags().isEmpty());
 		assertTrue(legacyPage.effectTags().isEmpty());
+		assertEquals(0L, legacyPage.completedCasts());
+		assertEquals(0L, legacyPage.totalChannelTicks());
 		TableSyncS2C.CodexView legacyCodex = new TableSyncS2C.CodexView(
 				"sig", blueprint, 1L, 1, 1, true, "", true, 3, 6, 16, 32, "summary");
 		assertTrue(legacyCodex.formTags().isEmpty());

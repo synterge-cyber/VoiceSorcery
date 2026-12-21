@@ -227,6 +227,10 @@ public final class GrimoireTab extends TableTab {
 				page.weight(), page.castAetherCost(), channel, UiKit.seconds(channel),
 				cooldown, UiKit.seconds(cooldown));
 		body.wrapped(stats, UiKit.COLOR_MUTED);
+		body.wrapped(Component.translatable("voicesorcery.table.grimoire.cast_stats",
+				page.completedCasts(),
+				UiKit.seconds((int) Math.min(Integer.MAX_VALUE, page.totalChannelTicks()))),
+				UiKit.COLOR_MUTED);
 		body.wrapped(Component.literal(page.effectSummary()), UiKit.COLOR_INFO);
 		if (page.graph()) {
 			body.wrapped(Component.translatable("voicesorcery.table.grimoire.graph_line",
