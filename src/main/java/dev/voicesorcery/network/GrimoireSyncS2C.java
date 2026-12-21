@@ -55,7 +55,9 @@ public record GrimoireSyncS2C(
 			boolean budgetWithin,
 			String requiredTier,
 			String shareCode,
-			boolean codexAvailable
+			boolean codexAvailable,
+			long completedCasts,
+			long totalChannelTicks
 	) {
 		public PageView {
 			displayName = displayName == null ? "" : displayName;
@@ -81,6 +83,29 @@ public record GrimoireSyncS2C(
 			powerLimit = Math.max(0, powerLimit);
 			requiredTier = requiredTier == null ? "" : requiredTier;
 			shareCode = shareCode == null ? "" : shareCode;
+			completedCasts = Math.max(0L, completedCasts);
+			totalChannelTicks = Math.max(0L, totalChannelTicks);
+		}
+
+		/** Backwards-compatible constructor for fixtures predating CR-001 cast statistics. */
+		public PageView(UUID id, String displayName, Blueprint blueprint, Blueprint effectiveBlueprint,
+				int rank, List<String> trials, List<String> completedTrials, String mutation,
+				String forgeBiome, long createdAt, boolean attuned, boolean activeAttuned, int weight,
+				int castAetherCost, int channelTicks, int cooldownTicks, int voiceChannelTicks,
+				int voiceCooldownTicks, boolean shoutAvailable, String shoutReason, int shoutAetherCost,
+				int shoutCooldownTicks, int shoutChannelTicks, double shoutAreaBlocks,
+				double shoutExpectedDamage, boolean graph, String documentJson,
+				String effectiveDocumentJson, int rulesVersion, int complexityUsed,
+				int complexityLimit, int powerUsed, int powerLimit, boolean budgetWithin,
+				String requiredTier, String shareCode, boolean codexAvailable) {
+			this(id, displayName, blueprint, effectiveBlueprint, rank, trials, completedTrials,
+					mutation, forgeBiome, createdAt, attuned, activeAttuned, weight, castAetherCost,
+					channelTicks, cooldownTicks, voiceChannelTicks, voiceCooldownTicks,
+					shoutAvailable, shoutReason, shoutAetherCost, shoutCooldownTicks,
+					shoutChannelTicks, shoutAreaBlocks, shoutExpectedDamage,
+					graph, documentJson, effectiveDocumentJson, rulesVersion, complexityUsed,
+					complexityLimit, powerUsed, powerLimit, budgetWithin, requiredTier, shareCode,
+					codexAvailable, 0L, 0L);
 		}
 
 		public PageView(UUID id, String displayName, Blueprint blueprint, Blueprint effectiveBlueprint,
@@ -183,6 +208,8 @@ public record GrimoireSyncS2C(
 			buffer.writeUtf(page.requiredTier(), 64);
 			buffer.writeUtf(page.shareCode(), 44000);
 			buffer.writeBoolean(page.codexAvailable());
+			buffer.writeVarLong(page.completedCasts());
+			buffer.writeVarLong(page.totalChannelTicks());
 		}
 		buffer.writeVarInt(codex.size());
 		for (CodexView entry : codex) {
@@ -239,7 +266,9 @@ public record GrimoireSyncS2C(
 					buffer.readBoolean(),
 					buffer.readUtf(64),
 					buffer.readUtf(44000),
-					buffer.readBoolean()
+					buffer.readBoolean(),
+					buffer.readVarLong(),
+					buffer.readVarLong()
 			));
 		}
 		int codexCount = readBoundedCount(buffer, 1024, "codex");

@@ -544,6 +544,7 @@ public final class CastService {
 		progress.spendAether(session.preview().aetherCost());
 		progress.setCooldown(session.pageId(), now + session.preview().cooldownTicks());
 		progress.markCastActivity(now);
+		progress.recordCompletedCast(session.pageId(), session.preview().channelTicks());
 		castsCompleted++;
 		lastOutcomes.put(session.playerId(), new Outcome(
 				session.pageId(),

@@ -92,11 +92,22 @@ class CastPayloadCodecTest {
 				List.of(), List.of(), "", "", 123L, true, true,
 				4, 8, 12, 54, 7, 41
 		);
-		GrimoireSyncS2C sync = new GrimoireSyncS2C(List.of(page),
+		GrimoireSyncS2C.PageView tracked = new GrimoireSyncS2C.PageView(
+				page.id(), "Quiet Blink", blueprint, blueprint, 0,
+				List.of(), List.of(), "", "", 123L, true, true,
+				4, 8, 12, 54, 7, 41, false, "", 0, 0, 0, 0.0, 0.0,
+				false, "", "", 0, 0, 0, 0, 0, true, "", "", true, 5L, 96L
+		);
+		assertEquals(0L, page.completedCasts());
+		assertEquals(0L, page.totalChannelTicks());
+		GrimoireSyncS2C sync = new GrimoireSyncS2C(List.of(tracked),
 				List.of(new GrimoireSyncS2C.CodexView("sig", blueprint, 123L, 1)), 999L);
 		RegistryFriendlyByteBuf buffer = newBuffer();
 		GrimoireSyncS2C.STREAM_CODEC.encode(buffer, sync);
-		assertEquals(sync, GrimoireSyncS2C.STREAM_CODEC.decode(buffer));
+		GrimoireSyncS2C decoded = GrimoireSyncS2C.STREAM_CODEC.decode(buffer);
+		assertEquals(sync, decoded);
+		assertEquals(5L, decoded.pages().get(0).completedCasts());
+		assertEquals(96L, decoded.pages().get(0).totalChannelTicks());
 	}
 
 	@Test

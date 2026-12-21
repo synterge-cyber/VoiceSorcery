@@ -116,7 +116,9 @@ public record TableSyncS2C(
 			String shareCode,
 			boolean codexAvailable,
 			List<String> formTags,
-			List<String> effectTags
+			List<String> effectTags,
+			long completedCasts,
+			long totalChannelTicks
 	) {
 		public PageView {
 			displayName = displayName == null ? "" : displayName;
@@ -146,6 +148,30 @@ public record TableSyncS2C(
 			shareCode = shareCode == null ? "" : shareCode;
 			formTags = normalizeTags(formTags);
 			effectTags = normalizeTags(effectTags);
+			completedCasts = Math.max(0L, completedCasts);
+			totalChannelTicks = Math.max(0L, totalChannelTicks);
+		}
+
+		/** Backwards-compatible constructor for fixtures predating CR-001 cast statistics. */
+		public PageView(UUID id, String displayName, Blueprint blueprint, Blueprint effectiveBlueprint,
+				int rank, List<String> trials, List<String> completedTrials, String mutation,
+				String forgeBiome, long createdAt, boolean attuned, boolean activeAttuned,
+				int attunedIndex, int weight, int castAetherCost, int channelTicks, int cooldownTicks,
+				String effectSummary, boolean trialsComplete, List<MutationOptionView> mutationOptions,
+				int voiceChannelTicks, int voiceCooldownTicks, boolean shoutAvailable, String shoutReason,
+				int shoutAetherCost, int shoutCooldownTicks, int shoutChannelTicks, double shoutAreaBlocks,
+				double shoutExpectedDamage, boolean graph, String documentJson, String effectiveDocumentJson,
+				int rulesVersion, int complexityUsed, int complexityLimit, int powerUsed, int powerLimit,
+				boolean budgetWithin, String requiredTier, String shareCode, boolean codexAvailable,
+				List<String> formTags, List<String> effectTags) {
+			this(id, displayName, blueprint, effectiveBlueprint, rank, trials, completedTrials,
+					mutation, forgeBiome, createdAt, attuned, activeAttuned, attunedIndex, weight,
+					castAetherCost, channelTicks, cooldownTicks, effectSummary, trialsComplete,
+					mutationOptions, voiceChannelTicks, voiceCooldownTicks, shoutAvailable, shoutReason,
+					shoutAetherCost, shoutCooldownTicks, shoutChannelTicks, shoutAreaBlocks,
+					shoutExpectedDamage, graph, documentJson, effectiveDocumentJson, rulesVersion,
+					complexityUsed, complexityLimit, powerUsed, powerLimit, budgetWithin, requiredTier,
+					shareCode, codexAvailable, formTags, effectTags, 0L, 0L);
 		}
 
 		/** Backwards-compatible constructor for fixtures predating structured tags. */
@@ -544,6 +570,8 @@ public record TableSyncS2C(
 		buffer.writeBoolean(page.codexAvailable());
 		writeStrings(buffer, page.formTags());
 		writeStrings(buffer, page.effectTags());
+		buffer.writeVarLong(page.completedCasts());
+		buffer.writeVarLong(page.totalChannelTicks());
 	}
 
 	private static PageView readPage(RegistryFriendlyByteBuf buffer) {
@@ -602,13 +630,15 @@ public record TableSyncS2C(
 		boolean codexAvailable = buffer.readBoolean();
 		List<String> formTags = readTags(buffer);
 		List<String> effectTags = readTags(buffer);
+		long completedCasts = buffer.readVarLong();
+		long totalChannelTicks = buffer.readVarLong();
 		return new PageView(id, displayName, blueprint, effective, rank, trials, completed, mutation, biome,
 				createdAt, attuned, active, attunedIndex, weight, aetherCost, channel, cooldown, summary,
 				trialsComplete, options, voiceChannel, voiceCooldown,
 				shoutAvailable, shoutReason, shoutAether, shoutCooldown, shoutChannel, shoutArea, shoutDamage,
 				graph, documentJson, effectiveDocumentJson, rulesVersion, complexityUsed, complexityLimit,
 				powerUsed, powerLimit, budgetWithin, requiredTier, shareCode, codexAvailable,
-				formTags, effectTags);
+				formTags, effectTags, completedCasts, totalChannelTicks);
 	}
 
 	private static void writeMaterials(RegistryFriendlyByteBuf buffer, List<MaterialView> materials) {

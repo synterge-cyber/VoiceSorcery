@@ -77,6 +77,8 @@ class ProgressCodecTest {
 		progress.setSpokenAlias(PlayerProgress.CANTRIP_PAGE_ID, "flick cantrip");
 		progress.setCooldown(PAGE_A, 9999L);
 		progress.setCooldown(PlayerProgress.CANTRIP_PAGE_ID, 8888L);
+		progress.recordCompletedCast(PAGE_A, 24);
+		progress.recordCompletedCast(PAGE_A, 16);
 
 		CompoundTag encoded = encode(progress);
 		PlayerProgress decoded = decode(encoded);
@@ -95,6 +97,8 @@ class ProgressCodecTest {
 		assertEquals("fire dart", decoded.spokenAlias(PAGE_A));
 		assertEquals("flick cantrip", decoded.spokenAlias(PlayerProgress.CANTRIP_PAGE_ID));
 		assertEquals(2, decoded.codex().size());
+		assertEquals(new PageCastStats(2L, 40L), decoded.castStats(PAGE_A));
+		assertEquals(PageCastStats.NONE, decoded.castStats(PAGE_B));
 
 		CodexEntry decodedBase = decoded.codexEntry(baseEntry.signature());
 		assertNotNull(decodedBase);
@@ -161,6 +165,92 @@ class ProgressCodecTest {
 		assertEquals(0, decodedPage.rank());
 		assertEquals(3, decodedPage.trials().size());
 		assertEquals(BlueprintCodec.encode(fireDart), BlueprintCodec.encode(decodedPage.effectiveBlueprint()));
+	}
+
+	@Test
+	void schemaOneSaveMigratesToSchemaTwoWithEmptyCastStats() {
+		Blueprint fireDart = Blueprint.forged(WordRegistry.FLICK, WordRegistry.EMBER, List.of(), 1, 0);
+		CompoundTag schemaOne = new CompoundTag();
+		schemaOne.putInt("schema_version", 1);
+		schemaOne.putInt("aether", 37);
+		schemaOne.putBoolean("first_attunement_complete", true);
+		CompoundTag page = new CompoundTag();
+		page.putString("id", PAGE_A.toString());
+		page.putString("name", "Legacy Dart");
+		page.putString("blueprint", BlueprintCodec.encode(fireDart));
+		page.putString("effective_blueprint", BlueprintCodec.encode(fireDart));
+		page.putLong("created_at", 42L);
+		net.minecraft.nbt.ListTag pages = new net.minecraft.nbt.ListTag();
+		pages.add(page);
+		schemaOne.put("pages", pages);
+
+		PlayerProgress decoded = decode(schemaOne);
+		assertFalse(decoded.isBlocked());
+		assertEquals(2, decoded.schemaVersion());
+		assertEquals(2, PlayerProgress.CURRENT_SCHEMA_VERSION);
+		assertTrue(decoded.castStats().isEmpty());
+		assertEquals(PageCastStats.NONE, decoded.castStats(PAGE_A));
+		assertNotNull(decoded.page(PAGE_A));
+
+		CompoundTag reencoded = encode(decoded);
+		assertEquals(2, reencoded.getIntOr("schema_version", -1));
+		PlayerProgress redecoded = decode(reencoded);
+		assertEquals(2, redecoded.schemaVersion());
+		assertTrue(redecoded.castStats().isEmpty());
+		assertEquals(37, redecoded.aether());
+		assertNotNull(redecoded.page(PAGE_A));
+	}
+
+	@Test
+	void schemaOneSavePreservesExplicitFalseFirstAttunement() {
+		Blueprint fireDart = Blueprint.forged(WordRegistry.FLICK, WordRegistry.EMBER, List.of(), 1, 0);
+		CompoundTag schemaOne = new CompoundTag();
+		schemaOne.putInt("schema_version", 1);
+		schemaOne.putBoolean("cantrip_enrolled", true);
+		schemaOne.putBoolean("first_attunement_complete", false);
+		net.minecraft.nbt.ListTag pages = new net.minecraft.nbt.ListTag();
+		CompoundTag page = new CompoundTag();
+		page.putString("id", PAGE_A.toString());
+		page.putString("name", "Legacy Dart");
+		page.putString("blueprint", BlueprintCodec.encode(fireDart));
+		pages.add(page);
+		schemaOne.put("pages", pages);
+
+		PlayerProgress decoded = decode(schemaOne);
+		assertFalse(decoded.isBlocked());
+		assertTrue(decoded.cantripEnrolled());
+		assertFalse(decoded.firstAttunementComplete());
+		assertEquals(2, decoded.schemaVersion());
+		assertTrue(decoded.castStats().isEmpty());
+		assertNotNull(decoded.page(PAGE_A));
+	}
+
+	@Test
+	void castStatsIgnoreOrphanKeysAndNegativeValues() {
+		Blueprint fireDart = Blueprint.forged(WordRegistry.FLICK, WordRegistry.EMBER, List.of(), 1, 0);
+		CompoundTag root = new CompoundTag();
+		root.putInt("schema_version", 2);
+		net.minecraft.nbt.ListTag pages = new net.minecraft.nbt.ListTag();
+		CompoundTag page = new CompoundTag();
+		page.putString("id", PAGE_A.toString());
+		page.putString("name", "Tracked");
+		page.putString("blueprint", BlueprintCodec.encode(fireDart));
+		pages.add(page);
+		root.put("pages", pages);
+		CompoundTag stats = new CompoundTag();
+		CompoundTag known = new CompoundTag();
+		known.putLong("completed_casts", -3L);
+		known.putLong("total_channel_ticks", 12L);
+		stats.put(PAGE_A.toString(), known);
+		CompoundTag orphan = new CompoundTag();
+		orphan.putLong("completed_casts", 4L);
+		stats.put(PAGE_B.toString(), orphan);
+		root.put("cast_stats", stats);
+
+		PlayerProgress decoded = decode(root);
+		assertEquals(new PageCastStats(0L, 12L), decoded.castStats(PAGE_A));
+		assertEquals(PageCastStats.NONE, decoded.castStats(PAGE_B));
+		assertFalse(decoded.castStats().containsKey(PAGE_B));
 	}
 
 	@Test
